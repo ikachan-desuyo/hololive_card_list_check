@@ -1,7 +1,7 @@
-# 📚 Hololive Card Web Tools v4.25.0
-# 📚 ホロライブカードWebツール v4.25.0
+# 📚 Hololive Card Web Tools v4.27.0
+# 📚 ホロライブカードWebツール v4.27.0
 
-[![Version](https://img.shields.io/badge/version-4.25.0-blue.svg)](https://github.com/ikachan-desuyo/hololive_card_list_check)
+[![Version](https://img.shields.io/badge/version-4.27.0-blue.svg)](https://github.com/ikachan-desuyo/hololive_card_list_check)
 [![PWA](https://img.shields.io/badge/PWA-ready-green.svg)](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps)
 [![Offline](https://img.shields.io/badge/offline-support-orange.svg)](https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API)
 
@@ -68,13 +68,13 @@
 
 ## 🎮 バトルシミュレーター v2 (`battle_simulator_v2.html`)
 
-ES Modules で構築された、公式総合ルール（ver.1.9.0）準拠の対戦シミュレーターです。
+ES Modules で構築された、公式総合ルール（ver.1.10.1）準拠の対戦シミュレーターです。
 
 ### ✅ 機能
-- **完全決定論ゲームエンジン (`battle_simulator_v2/core/`)**: DOM非依存の決定ポイント方式（`engine.actions()` → `engine.apply(id)`）とシード固定乱数により、同一シード・同一手順から盤面を100%再現
-- **3D盤面UI & 操作 (`battle_simulator_v2/ui/`)**: CSS 3D Transform による立体盤面、ドラッグ&ドロップ操作、カードインスペクタ、「↩ 1手戻す」、リプレイの保存・再生・JSON入出力
-- **2層式カード効果システム**: 手書き効果定義（`cards/*.js` 999種）＋定型テキストを自動解釈するテキストコンパイラ（`core/effects/text-compiler.js`）
-- **CPU / AI (`core/ai/`)**: ヒューリスティック評価に加え、再生ベースのモンテカルロ先読み（`LookaheadAI`）、デッキからの主役ライン・必要エール色自動導出（`gameplan.js`）、テーマ別デッキプロファイル（`deck-profiles.js`）を搭載（ソロ専用）
+- **完全決定論ゲームエンジン (`battle_simulator_v2/core/`)**: DOM非依存の決定ポイント方式（`engine.actions()` → `engine.apply(id)`）とシード固定乱数により、同一シード・同一手順から盤面を100%再現。`core/rules/`（進行・アクション・コスト・パフォーマンス・チェックタイミング）と `core/effects/`（ランナー・共通操作・4層継続効果・置換調停・テキストコンパイラ）にモジュール分割
+- **3D盤面UI & 操作 (`battle_simulator_v2/ui/`)**: CSS 3D Transform による立体盤面（`board.js`）、ポインタドラッグ&ドロップ（`pointer-dnd.js`）、カードインスペクタ（`inspector.js`）、演出オーバーレイ（`fx-overlay.js`）、リプレイ管理（`replays.js`）、オンラインUI（`online-ui.js`）、「↩ 1手戻す」、難易度選択UI
+- **全1,529種100%カバレッジ（3層効果システム）**: 手書き効果定義（`cards/*.js` **1,230種**・`cards/index.js` 全登録）＋定型テキストを自動解釈するテキストコンパイラ（`core/effects/text-compiler.js` **63種**）＋ネイティブ処理（エクストラ能力のみ **47種**・純バニラ **189種**）＝ **未実装 0種**
+- **CPU / AI (`core/ai/`)**: 公開観測からの相手デッキ予測（`belief.js`）＋完全フェア不完全情報決定化（`determinize.js`）＋勝率予測モンテカルロ先読み（`lookahead.js`: Sequential Halving・CRN）を搭載。**難易度4段階（`easy` / `normal` / `hard` / `master`）**、主役ライン・必要エール色自動導出（`gameplan.js`）、テーマ別デッキプロファイル21種（`deck-profiles.js`）に対応（ソロ専用）
 - **オンライン対戦・観戦（β）(`battle_simulator_v2/online/`)**: Firebase Realtime Database を中継ハブとして手順ID列を同期するフレンド1対1対戦および観戦機能（P2視点自動切替・途中入室追従対応。詳細は `battle_simulator_v2/online/README.md` 参照）
 
 ---
@@ -126,15 +126,20 @@ python -m http.server 8000
 ├── css/                            # 各ツールのスタイルシート
 ├── js/                             # 各ツールのスクリプト & 共通ユーティリティ
 ├── battle_simulator_v2/            # バトルシミュレーター v2 (ES Modules)
-│   ├── core/                       #   ゲームエンジン・効果基盤・CPU AI
-│   ├── cards/                      #   カード別効果定義 (index.js + 各カードJS)
-│   ├── ui/                         #   3D盤面描画・アプリ制御・リプレイ
+│   ├── core/                       #   ゲームエンジン本体 (engine/cards/constants/deck-rules/knowledge/rng/zones)
+│   │   ├── rules/                  #     進行・ターン・コスト・アクション・パフォーマンス・チェックタイミング
+│   │   ├── effects/                #     効果ランナー・コンテキスト・4層継続効果・置換調停・テキストコンパイラ
+│   │   ├── ai/                     #     不完全情報決定化・BeliefState・先読み・評価・デッキプロファイル
+│   │   └── ai_frozen/              #     A/Bテスト用凍結ベースライン
+│   ├── cards/                      #   カード別効果定義 (index.js + 全1,230ファイル)
+│   ├── ui/                         #   3D盤面・DnD・インスペクタ・FX・リプレイ・オンラインUI・ビルド監視
 │   ├── online/                     #   Firebase オンライン対戦・観戦 (β)
-│   ├── tests/                      #   ルールテスト・カバレッジ・AI評価ハーネス
-│   ├── test_deck/                  #   テスト用サンプルデッキ & manifest.json
-│   └── docs/                       #   ルール仕様書・効果実装状況・監査記録
+│   ├── tests/                      #   ルール/カード/UI/AIテスト・カバレッジ・A/B・自己対戦ハーネス
+│   ├── test_deck/                  #   テスト用サンプルデッキ (21種) & manifest.json
+│   └── docs/                       #   ルール仕様書 (ver.1.10.1)・効果実装状況・監査記録
 ├── json_file/
-│   ├── card_data.json              # カードマスターデータ (3,304件 / 1,530番号)
+│   ├── card_data.json              # カードマスターデータ (3,304件 / 有効1,529番号)
+│   ├── deck_rules.json             # 共通デッキ構築ルール定義
 │   └── release_dates.json          # 商品リリース日情報
 ├── card_list_update/               # 公式サイトからのカード情報収集クローラー (Python)
 ├── scripts/                        # ヘッドレステスト・分析・保守スクリプト (PS1/Python)
@@ -165,14 +170,14 @@ python -m http.server 8000
 
 ## 🏠 Main Page (`index.html`)
 
-Unofficial fan-made Progressive Web App (PWA) suite and battle simulator for the **Hololive Official Card Game** (`v4.25.0`), built with pure static HTML, CSS, and JavaScript (no build step or framework required).
+Unofficial fan-made Progressive Web App (PWA) suite and battle simulator for the **Hololive Official Card Game** (`v4.27.0`), built with pure static HTML, CSS, and JavaScript (no build step or framework required).
 
 Available tools from the landing page:
 - **🃏 Card List (`card_list.html`)**: Browse, filter, and track card ownership with hiragana/katakana & case-normalized search, chip filters, statistics dashboard, and CSV import/export.
 - **📚 Binder Collection (`binder_collection.html` / `collection_binder.html`)**: Manage multiple virtual binders with custom covers, layouts, and drag-and-drop card arrangement.
 - **🗂️ Card Detail Search (`holoca_skill_page.html`)**: Advanced skill-text and attribute filtering with keyword highlighting and grouped views.
-- **⚔️ Deck Builder (`deck_builder.html`)**: Build and validate decks with drag-and-drop controls; saved decks automatically integrate with Battle Simulator v2.
-- **🎮 Battle Simulator v2 (`battle_simulator_v2.html`)**: Rule-accurate 3D tabletop simulator featuring a deterministic seeded engine, 999 handwritten card implementations + automated text compiler, Monte Carlo Lookahead AI with deck gameplan/profile layers, replay export/import, undo support, and Firebase-backed online friend battles & spectating (beta).
+- **⚔️ Deck Builder (`deck_builder.html`)**: Build and validate decks with official deck-building rules and drag-and-drop controls; saved decks automatically integrate with Battle Simulator v2.
+- **🎮 Battle Simulator v2 (`battle_simulator_v2.html`)**: Rule-accurate 3D tabletop simulator (ver.1.10.1) featuring a modular deterministic engine (`core/rules/*`, `core/effects/*`), 100% coverage across all 1,529 valid unique cards (1,230 handwritten definitions + 63 compiled + 236 native), imperfect-information determinized Monte Carlo Lookahead AI with `BeliefState` opponent deck prediction and 4 difficulty presets (`easy`/`normal`/`hard`/`master`), 21 sample decks & profiles, replay export/import, undo support, and Firebase-backed online friend battles & spectating (beta).
 
 ---
 

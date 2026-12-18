@@ -1,35 +1,22 @@
-/**
- * やめなー (hBP04-102) サポート・マスコット
- * このマスコットが付いているホロメンのアーツ+10。
- * ◆#5期生を持つ1st以上のホロメンに付いていたら能力追加:
- *   [バックポジション限定]このマスコットが付いているホロメンは相手からダメージを受けない。
- * マスコットは、自分のホロメン1人につき1枚だけ付けられる（エンジン側の装着ルールで担保）。
- *
- * 実装:
- *  - attached.artsPlus で常時アーツ+10。
- *  - attached.damageDelta で、付け先が「#5期生」を持つ 1st以上（=bloomLevel が Debut 以外）かつ
- *    バックポジションにいる時のみ、被ダメージを大きく軽減（-100000）して実質「ダメージを受けない」を表現。
- *    最終ダメージは engine 側で Math.max(0, dmg + delta) にクランプされる。
- *
- * 保留: なし
- */
+/** やめなー (hBP04-102) サポート・マスコット */
+import { hasBloomLevel } from '../core/effects/matchers.js';
+
 export default {
   number: 'hBP04-102',
+  ai: { roleTags: ['wall'], synergyWith: { tags: ['5期生'] } },
   attached: {
-    artsPlus() {
-      return 10;
-    },
-    // holomem=付いているホロメン, zone=その位置, engine, kind, attacker
-    damageDelta(holomem, zone) {
-      const top = holomem.stack[0];
-      const tags = top.tags || [];
-      const is5ki = tags.includes('5期生');
-      // 「1st以上」= Debut より上（1st / 2nd / Buzz の 1st系）。Debut は対象外。
-      const is1stOrAbove = top.bloomLevel && top.bloomLevel !== 'Debut';
-      if (is5ki && is1stOrAbove && zone === 'back') {
-        return -100000; // バックポジション限定で相手からダメージを受けない
+    artsPlus: () => 10,
+    damageImmune(holomem, zone, engine, _kind, attacker) {
+      if (zone !== 'back') return false;
+      const is5ki = (holomem.stack[0].tags || []).includes('5期生');
+      if (!is5ki || (!hasBloomLevel(engine, holomem, '1st') && !hasBloomLevel(engine, holomem, '2nd'))) return false;
+      const ownerIdx = engine.state.players.findIndex((p) => engine._stageHolomems(p).includes(holomem));
+      if (ownerIdx < 0) return true;
+      if (attacker) {
+        const atkOwner = engine.state.players.findIndex((p) => engine._stageHolomems(p).includes(attacker));
+        if (atkOwner >= 0) return atkOwner !== ownerIdx;
       }
-      return 0;
+      return engine.state.turnPlayer !== ownerIdx;
     },
   },
 };

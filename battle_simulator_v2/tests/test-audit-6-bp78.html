@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>Audit-6: hBP07・hBP08 再監査テスト</title>
+  <style>
+    body { font-family: 'Segoe UI', sans-serif; max-width: 1020px; margin: 2em auto; background: #1b1b2f; color: #eee; }
+    .pass { color: #6ee76e; }
+    .fail { color: #ff6b6b; font-weight: bold; }
+    #summary { font-size: 1.3em; margin: 1em 0; }
+    #metrics { background: #16213e; padding: 10px 14px; border-radius: 6px; margin: 1em 0; font-family: monospace; white-space: pre-wrap; }
+    li { margin: 4px 0; }
+  </style>
+</head>
+<body>
+  <h1>Audit-6: hBP07・hBP08（全214ファイル + autoFull 6種）再監査検証テスト</h1>
+  <div id="summary">実行中...</div>
+  <div id="metrics"></div>
+  <ul id="results"></ul>
+  <script type="module">
+    import { CardLibrary } from '../core/cards.js';
+    import { EffectRegistry } from '../core/effects/registry.js';
+    import { compileCard } from '../core/effects/text-compiler.js';
+    import { Engine } from '../core/engine.js';
+    import { pushHoloPower } from '../core/zones.js';
+    import { processDown } from '../core/rules/check-timing.js';
+    import { matchCard } from '../core/effects/matchers.js';
+
+    const AUTO_FULL_HBP08 = new Set(['hBP08-010', 'hBP08-017', 'hBP08-036', 'hBP08-063', 'hBP08-075', 'hBP08-089']);
+    const ALL_FILES = [
+      ...Array.from({ length: 110 }, (_, i) => `hBP07-${String(i + 1).padStart(3, '0')}`),
+      ...Array.from({ length: 110 }, (_, i) => `hBP08-${String(i + 1).padStart(3, '0')}`).filter((n) => !AUTO_FULL_HBP08.has(n)),
+    ];
+
+    function assert(cond, msg = 'assertion failed') {
+      if (!cond) throw new Error(msg);
+    }
+    function assertEq(actual, expected, msg = '') {
+      if (actual !== expected) {
+        throw new Error(`${msg ? msg + ': ' : ''}expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+      }
+    }
+
+    let uidSeq = 1;
+    function makeCheer(color = '赤', id) {
+      return { uid: id || `ch_${uidSeq++}`, kind: 'cheer', color, name: `${color}エール`, number: `CHEER-${color}` };
+    }
+    function makeHolomemCard(overrides = {}) {
+      const color = overrides.color || '白';
+      return {
+        uid: `hm_${uidSeq++}`,
+        kind: 'holomen',
+        name: overrides.name || 'テストホロメン',
+        number: overrides.number || 'TEST-001',
+        color,
+        colors: overrides.colors || [color],
+        bloomLevel: overrides.bloomLevel || 'Debut',
+        hp: overrides.hp || 100,
+        tags: overrides.tags || [],
+        batonTouch: overrides.batonTouch || ['無色'],
+        buzz: !!overrides.buzz,
+        ...overrides,
+      };
+    }
+    function makeSupportCard(overrides = {}) {
+      return {
+        uid: `sp_${uidSeq++}`,
+        kind: 'support',
+        supportType: overrides.supportType || 'イベント',
+        name: overrides.name || 'テストサポート',
+        number: overrides.number || 'TEST-SP',
+        tags: overrides.tags || [],
+        limited: !!overrides.limited,
+        ...overrides,
+      };
+    }
+    function makeEngine(seed = 42) {
+      const mkDeck = (tag) => ({
+        oshi: { uid: `oshi_${tag}`, kind: 'oshi', name: `推し${tag}`, number: `OSHI-${tag}`, color: '白', colors: ['白'], life: 5 },
+        deck: [],
+        cheerDeck: [],
+      });
+      const e = new Engine({ decks: [mkDeck('0'), mkDeck('1')], seed, names: ['P1', 'P2'], registry: new EffectRegistry() });
+      e.state.turn = 3;
+      e.state.turnPlayer = 0;
+      e.state.step = 'main';
+      e.state.players[0].life = [makeCheer('白'), makeCheer('白'), makeCheer('白'), makeCheer('白'), makeCheer('白')];
+      e.state.players[1].life = [makeCheer('白'), makeCheer('白'), makeCheer('白'), makeCheer('白'), makeCheer('白')];
+      return e;
+    }
+    function driveGen(gen, responder) {
+      const yielded = [];
+      let step = gen.next();
+      let guard = 0;
+      while (!step.done) {
+        if (++guard > 60) throw new Error('generator exceeded 60 yields');
+        const req = step.value;
+        yielded.push(req);
+        const ans = responder ? responder(req, yielded.length - 1, yielded) : undefined;
+        step = gen.next(ans);
+      }
+      return { value: step.value, yielded };
+    }
+    function optsOf(req) { return req?.buildOptions ? req.buildOptions() : []; }
+    function isOptional(req) { return optsOf(req).some((o) => o.id === 'skip'); }
+    function firstVal(req) {
+      const opts = optsOf(req);
+      const nonSkip = opts.find((o) => o.id !== 'skip');
+      return nonSkip ? nonSkip.value : opts[0]?.value;
+    }
+
+    const results = [];
+    const failed = [];
+    async function testAsync(name, fn) {
+      try {
+        await fn();
+        results.push({ name, ok: true });
+      } catch (e) {
+        results.push({ name, ok: false, error: e?.message || String(e) });
+        failed.push(name);
+        console.error(`FAIL: ${name}`, e);
+      }
+    }
+
+    async function runAll() {
+      const lib = await CardLibrary.load('../../json_file/card_data.json');
+      const loadedDefs = new Map();
+
+      // 1. 全214ファイル import + static lint
+      await testAsync('全214ファイル import / default.number / 静的リント検査', async () => {
+        assertEq(ALL_FILES.length, 214, 'file count');
+        const errs = [];
+        for (const num of ALL_FILES) {
+          const mod = await import(`../cards/${num}.js`);
+          const def = mod.default;
+          if (!def || def.number !== num) errs.push(`${num}: number mismatch`);
+          loadedDefs.set(num, def);
+          const res = await fetch(`../cards/${num}.js`);
+          const src = await res.text();
+          const nc = src.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' ')).replace(/(^|[^:])\/\/.*$/gm, '$1');
+          if (num !== 'hBP08-003' && /\.color\s*(?:===|!==|==|!=)\s*['"](白|緑|赤|青|紫|黄|無色)/.test(nc)) errs.push(`${num}: colorRaw`);
+          if (/\.color\b[^;\n]*\.includes\(/.test(nc)) errs.push(`${num}: colorIncludes`);
+          if (/\.bloomLevel\s*(?:===|!==|==|!=)/.test(nc) && num !== 'hBP07-110' && num !== 'hBP08-104') errs.push(`${num}: bloomRaw`);
+          if (/\b(?!art|support|skill|oshi)[a-zA-Z0-9_$\[\]\.]*\.name\s*(?:===|!==)\s*/.test(nc)) errs.push(`${num}: nameRaw`);
+          if (/nameAliases|-100000|_extraTurnPending/.test(nc)) errs.push(`${num}: forbidden`);
+          if (/holoPower\.(shift|splice|push|pop)\(|\.life\.(shift|splice)\(|\.deck\.(shift|splice|pop)\(/.test(nc)) errs.push(`${num}: rawZone`);
+        }
+        assert(errs.length === 0, errs.join('; '));
+      });
+
+      // 2. autoFull 6種 (hBP08-010/017/036/063/075/089) コンパイル検査
+      await testAsync('autoFull 6種 compileCard 検証', async () => {
+        for (const num of AUTO_FULL_HBP08) {
+          const card = lib.byNumber.get(num);
+          assert(!!card, `card ${num} exists`);
+          const def = compileCard(card);
+          assert(!!def, `compiled ${num}`);
+          for (const kw of card.keywords || []) {
+            if (kw.subtype === 'ブルームエフェクト') assert(!!def.bloomEffect, `${num}: bloomEffect`);
+            if (kw.subtype === 'コラボエフェクト') assert(!!def.collabEffect, `${num}: collabEffect`);
+          }
+          for (const art of card.arts || []) {
+            if (art.description) assert(!!def.arts?.[art.name], `${num}: art ${art.name}`);
+          }
+        }
+      });
+
+      // 3. 推しスキル/SP推しスキル 過剰 canUse 排除
+      await testAsync('推しスキル/SP推しスキル 過剰canUse排除 (hBP07-002/004/005/006/007, hBP08-001..007)', async () => {
+        const nums = ['hBP07-002', 'hBP07-004', 'hBP07-005', 'hBP07-006', 'hBP07-007',
+                      'hBP08-001', 'hBP08-002', 'hBP08-003', 'hBP08-004', 'hBP08-005', 'hBP08-006', 'hBP08-007'];
+        const e = makeEngine();
+        await e.registry.preload(nums, lib);
+        for (const n of nums) {
+          const d = e.registry.get(n);
+          if (n !== 'hBP08-006' && d.oshiSkill) assert(d.oshiSkill.canUse === undefined || d.oshiSkill.canUse(e, 0) === true, `${n}.oshiSkill.canUse must not block`);
+          if (d.spOshiSkill) assert(d.spOshiSkill.canUse === undefined || d.spOshiSkill.canUse(e, 0) === true, `${n}.spOshiSkill.canUse must not block`);
+        }
+        // hBP07-004: 0 back Debut Haato -> still buffs Haato +50
+        const p0 = e.state.players[0];
+        const haato = e._createHolomem(makeHolomemCard({ name: '赤井はあと' }), 0);
+        p0.center = haato;
+        driveGen(e.registry.get('hBP07-004').oshiSkill.run(e._effectContext(0)), firstVal);
+        assertEq(e.effects.artsBonus(haato, 0), 50, 'hBP07-004 buffs Haato even with 0 back Debut');
+
+        // hBP07-005 SP: non-2nd center does nothing (no extra turn queued)
+        p0.center = e._createHolomem(makeHolomemCard({ name: 'オーロ・クロニー', bloomLevel: 'Debut' }), 0);
+        driveGen(e.registry.get('hBP07-005').spOshiSkill.run(e._effectContext(0)));
+        assertEq((e.state.extraTurnQueue || []).length, 0, 'hBP07-005 SP no extra turn when center is Debut');
+
+        // hBP07-006: no downed last opp turn -> does not search deck
+        p0.downedCardsLastOppTurn = [];
+        p0.deck = [makeSupportCard({ supportType: 'イベント', name: 'EV' })];
+        const r6 = driveGen(e.registry.get('hBP07-006').oshiSkill.run(e._effectContext(0)), firstVal);
+        assertEq(r6.yielded.length, 0, 'hBP07-006 does not search when no down last opp turn');
+
+        // hBP08-005 Q642: hand=0 and hand=1 both run safely with no damage
+        const p1 = e.state.players[1];
+        p1.center = e._createHolomem(makeHolomemCard({ bloomLevel: '1st', hp: 100 }), 1);
+        p0.hand = [];
+        driveGen(e.registry.get('hBP08-005').oshiSkill.run(e._effectContext(0)), firstVal);
+        assertEq(p1.center.damage, 0, 'hBP08-005 hand=0 no damage');
+        p0.hand = [makeSupportCard({ name: 'H1' })];
+        p0.archive = [];
+        driveGen(e.registry.get('hBP08-005').oshiSkill.run(e._effectContext(0)), firstVal);
+        assertEq(p0.archive.length, 1, 'hBP08-005 hand=1 archived 1');
+        assertEq(p1.center.damage, 0, 'hBP08-005 hand=1 no damage');
+
+        // hBP08-006: [-X] only requires holoPower > 0 (not opp stage > 0)
+        p0.holoPower = [];
+        assertEq(e.registry.get('hBP08-006').oshiSkill.canUse(e, 0), false, 'hBP08-006 blocked at 0 holoPower');
+        pushHoloPower(p0, makeSupportCard({ name: 'HP' }));
+        p1.center = null; p1.back = [];
+        assertEq(e.registry.get('hBP08-006').oshiSkill.canUse(e, 0), true, 'hBP08-006 allowed at 1 holoPower even if opp stage empty');
+
+        // hBP08-007 SP: non-Kanade center still schedules end-of-turn archive of 3 cheers
+        const e7 = makeEngine();
+        await e7.registry.preload(['hBP08-007'], lib);
+        const q0 = e7.state.players[0];
+        q0.center = e7._createHolomem(makeHolomemCard({ name: '別ホロメン' }), 0);
+        q0.center.cheers = [makeCheer('黄')];
+        q0.cheerDeck = [makeCheer('黄'), makeCheer('黄'), makeCheer('黄')];
+        driveGen(e7.registry.get('hBP08-007').spOshiSkill.run(e7._effectContext(0)));
+        assertEq(q0.center.cheers.length, 1, 'hBP08-007 SP did not send cheers to non-Kanade');
+        assertEq((e7.state.endOfTurnEffects || []).length, 1, 'hBP08-007 SP still scheduled endOfTurn archive');
+        // hBP08-007 endOfTurn oshiSkill: only checks centerArtsUsedNamesThisTurn
+        q0.centerArtsUsedNamesThisTurn = [];
+        assertEq(e7.registry.get('hBP08-007').onEndOfTurnOshiSkill.canUse(e7, 0), false, '007 EoT false before art');
+        q0.centerArtsUsedNamesThisTurn = ['音乃瀬奏'];
+        assertEq(e7.registry.get('hBP08-007').onEndOfTurnOshiSkill.canUse(e7, 0), true, '007 EoT true once Kanade used center art');
+      });
+
+      // 4. Q580 / Q581 (hBP07-002 SP + Zecretary/BAZO) & Q582/Q583 (hBP07-003)
+      await testAsync('Q580/Q581 (hBP07-002 SP) & Q582/Q583 (hBP07-003)', async () => {
+        const e = makeEngine();
+        await e.registry.preload(['hBP07-002', 'hBP07-003', 'hBP07-105', 'hBP07-108'], lib);
+        const p0 = e.state.players[0];
+        const kaela = e._createHolomem(makeHolomemCard({ name: 'カエラ・コヴァルスキア', tags: ['ID3期生'] }), 0);
+        const zeta = e._createHolomem(makeHolomemCard({ name: 'ベスティア・ゼータ', tags: ['ID3期生'] }), 0);
+        p0.center = kaela;
+        p0.archive = [makeSupportCard({ name: 'Zecretary', number: 'hBP07-108', supportType: 'ファン' })];
+        const r580 = driveGen(e.registry.get('hBP07-002').spOshiSkill.run(e._effectContext(0)), firstVal);
+        assertEq(kaela.attachments.length, 0, 'Q580: Zecretary cannot attach to Kaela');
+
+        // Q581: 3 BAZOs in archive -> only 1 can attach to Zeta (mascot limit 1)
+        p0.center = zeta;
+        p0.archive = [
+          makeSupportCard({ name: 'BAZO', number: 'hBP07-105', supportType: 'マスコット' }),
+          makeSupportCard({ name: 'BAZO', number: 'hBP07-105', supportType: 'マスコット' }),
+          makeSupportCard({ name: 'BAZO', number: 'hBP07-105', supportType: 'マスコット' }),
+        ];
+        driveGen(e.registry.get('hBP07-002').spOshiSkill.run(e._effectContext(0)), firstVal);
+        assertEq(zeta.attachments.length, 1, 'Q581: only 1 BAZO attached (mascot limit)');
+        assertEq(e.effects.artsBonus(zeta, 0), 10, 'only BAZO +10, not SP +100');
+
+        // Q582/Q583: hBP07-003 mandatory pick (not optional)
+        p0.deck = [makeSupportCard({ name: 'C1' })];
+        const r582 = driveGen(e.registry.get('hBP07-003').oshiSkill.run(e._effectContext(0)), (req) => {
+          if (req.kind === 'chooseCard') assertEq(isOptional(req), false, 'Q582: must not be optional');
+          return firstVal(req);
+        });
+        assert(r582.yielded.some((q) => q.kind === 'chooseCard'), 'Q582 yielded chooseCard');
+      });
+
+      // 5. Q584 / Q587 / Q774 (hBP07-004, 039, 042, 096)
+      await testAsync('Q774 hBP07-096 (センターのみはあと使用可) & hBP07-039/042', async () => {
+        const e = makeEngine();
+        await e.registry.preload(['hBP07-004', 'hBP07-039', 'hBP07-042', 'hBP07-096'], lib);
+        const p0 = e.state.players[0];
+        const haatoCenter = e._createHolomem(makeHolomemCard({ name: '赤井はあと' }), 0);
+        p0.center = haatoCenter;
+        p0.back = [];
+        assertEq(e.registry.get('hBP07-096').support.canUse(e._effectContext(0)), true, 'Q774: playable with center-only Haato');
+        driveGen(e.registry.get('hBP07-096').support.run(e._effectContext(0)), firstVal);
+        const costRed = e.effects.artsCostReduction(haatoCenter, 0);
+        assertEq(costRed['無色'], 1, 'Q774: center Haato got colorless -1');
+
+        p0.center = null;
+        assertEq(e.registry.get('hBP07-096').support.canUse(e._effectContext(0)), false, 'blocked when 0 Haato anywhere');
+
+        // hBP07-042 after returnHolomemToDeck
+        p0.center = haatoCenter;
+        p0.back = [e._createHolomem(makeHolomemCard({ name: '赤井はあと', bloomLevel: 'Debut' }), 0)];
+        p0.holomemReturnedToDeckThisTurn = false;
+        driveGen(e.registry.get('hBP07-096').support.run(e._effectContext(0)), firstVal);
+        assertEq(p0.holomemReturnedToDeckThisTurn, true, 'returnedToDeck recorded');
+        assertEq(e.registry.get('hBP07-042').arts['幸せへの旅路'].dmgBonus(e._effectContext(0)), 50, 'hBP07-042 +50');
+      });
+
+      // 6. hBP07-014 overflow uses downedInfo.holomem
+      await testAsync('hBP07-014: downedInfo.holomem のオーバー分だけ特殊ダメージ', async () => {
+        const e = makeEngine();
+        await e.registry.preload(['hBP07-014'], lib);
+        const p0 = e.state.players[0];
+        const p1 = e.state.players[1];
+        p0.center = e._createHolomem(makeHolomemCard({ name: '角巻わため', number: 'hBP07-014', bloomLevel: '2nd' }), 0);
+        const c1 = e._createHolomem(makeHolomemCard({ hp: 100 }), 1); c1.damage = 130; // overflow 30
+        const b1 = e._createHolomem(makeHolomemCard({ hp: 100, bloomLevel: '2nd' }), 1); b1.damage = 200; // unrelated 100
+        const b2 = e._createHolomem(makeHolomemCard({ hp: 200, bloomLevel: '2nd' }), 1);
+        p1.center = c1; p1.back = [b1, b2];
+        const ctx = e._effectContext(0, { sourceHolomem: p0.center, downedInfo: { holomem: c1, ownerIdx: 1 } });
+        driveGen(e.registry.get('hBP07-014').arts['脳天直撃わためハンマー！'].onDownDealt(ctx), (req) => {
+          const opts = optsOf(req);
+          return opts.find((o) => o.label?.includes('テスト') && o.value?.holomem === b2)?.value || firstVal(req);
+        });
+        assertEq(b2.damage, 30, 'overflow is 30 (from c1), not 100 (from b1)');
+      });
+
+      // 7. hBP07-029 Q593: lethal hit does not heal or consume T1
+      await testAsync('Q593 hBP07-029: 致死ダメージ時は回復・T1消費しない', async () => {
+        const e = makeEngine();
+        await e.registry.preload(['hBP07-029'], lib);
+        const p0 = e.state.players[0];
+        const mio = e._createHolomem(makeHolomemCard({ name: '大神ミオ', number: 'hBP07-029', hp: 200 }), 0);
+        mio.attachments = [makeSupportCard({ name: 'FAN', supportType: 'ファン' })];
+        mio.damage = 200;
+        p0.center = mio;
+        e.state.turnPlayer = 1;
+        e.registry.get('hBP07-029').onDamageReceivedForced(mio, e, 0);
+        assertEq(mio.damage, 200, 'lethal hit does not heal');
+        assertEq(e.state.modifiers.filter((m) => m.kind === 'oncePerTurnUsed').length, 0, 'T1 not consumed');
+        mio.damage = 100;
+        e.registry.get('hBP07-029').onDamageReceivedForced(mio, e, 0);
+        assertEq(mio.damage, 50, 'non-lethal hit heals 50');
+      });
+
+      // 8. hBP07-067 / 070 / 085 (4.1.2.3 upTo:true + hBP07-070 mandatory choose)
+      await testAsync('4.1.2.3: hBP07-067/070/085 optional + hBP07-070 アーツ対象選択強制', async () => {
+        const e = makeEngine();
+        await e.registry.preload(['hBP07-067', 'hBP07-070', 'hBP07-085'], lib);
+        const p0 = e.state.players[0];
+        p0.deck = [makeHolomemCard({ name: 'AZKi', tags: ['料理'] }), makeHolomemCard({ name: '不知火フレア', tags: ['料理'] })];
+        for (const n of ['hBP07-067', 'hBP07-070', 'hBP07-085']) {
+          const def = e.registry.get(n);
+          const fn = def.bloomEffect?.run || def.collabEffect?.run;
+          driveGen(fn(e._effectContext(0)), (req) => {
+            if (req.kind === 'chooseCard') assertEq(isOptional(req), true, `${n} must be optional (4.1.2.3)`);
+            return null;
+          });
+        }
+        p0.center = e._createHolomem(makeHolomemCard({ name: '癒月ちょこ', tags: ['料理'] }), 0);
+        p0.supportsPlayedThisTurn = [makeSupportCard({ supportType: 'イベント', tags: ['食べ物'] })];
+        driveGen(e.registry.get('hBP07-070').arts['がんばって美味しいの作るね♡'].run(e._effectContext(0)), (req) => {
+          if (req.kind === 'chooseHolomem') assertEq(isOptional(req), false, 'hBP07-070 art choose must be mandatory');
+          return firstVal(req);
+        });
+      });
+
+      // 9. hBP07-088 & hBP08-024 owner check
+      await testAsync('hBP07-088 / hBP08-024: auraDamageImmune 所有者チェック', async () => {
+        const e = makeEngine();
+        await e.registry.preload(['hBP07-088', 'hBP08-024'], lib);
+        const p0 = e.state.players[0];
+        const p1 = e.state.players[1];
+        const opp88 = e._createHolomem(makeHolomemCard({ name: '笑虎', number: 'hBP07-088', bloomLevel: '1st' }), 1);
+        const myFg = e._createHolomem(makeHolomemCard({ name: '自', bloomLevel: '1st', tags: ['FLOW', 'GLOW'] }), 0);
+        p1.center = opp88; p0.back = [myFg];
+        assertEq(e.registry.get('hBP07-088').auraDamageImmune(opp88, myFg, 'back', e, 'special', null), false, 'opp 088 must not protect self');
+        const opp24 = e._createHolomem(makeHolomemCard({ name: 'セシリア', number: 'hBP08-024', bloomLevel: '1st' }), 1);
+        const myCecilia = e._createHolomem(makeHolomemCard({ name: 'セシリア・イマーグリーン', bloomLevel: '1st' }), 0);
+        myCecilia.rested = true;
+        p1.center = opp24; p0.center = myCecilia;
+        e.state.turnPlayer = 1; e.state.step = 'main';
+        assertEq(e.registry.get('hBP08-024').auraDamageImmune(opp24, myCecilia, 'center', e), false, 'opp 024 must not protect self');
+      });
+
+      // 10. hBP07-105 BAZO mandatory + hBP07-106 ハトタウロス optional cost with empty archive + hBP07-110 ねっ子 rank & T1
+      await testAsync('hBP07-105(強制) / hBP07-106(空アーカイブコスト可) / hBP07-110(レベル上昇+T1)', async () => {
+        const e = makeEngine();
+        await e.registry.preload(['hBP07-105', 'hBP07-106', 'hBP07-110'], lib);
+        const p0 = e.state.players[0];
+
+        // hBP07-105 mandatory
+        const zeta = e._createHolomem(makeHolomemCard({ name: 'ベスティア・ゼータ' }), 0);
+        p0.center = zeta;
+        p0.archive = [makeSupportCard({ name: 'FAN', supportType: 'ファン' })];
+        driveGen(e.registry.get('hBP07-105').triggers.onArtsUse(e._effectContext(0, { sourceHolomem: zeta })), (req) => {
+          if (req.kind === 'chooseCard') assertEq(isOptional(req), false, 'hBP07-105 must be mandatory');
+          return firstVal(req);
+        });
+        assertEq(p0.hand.length, 1, 'hBP07-105 recovered fan');
+
+        // hBP07-106 cost payable even with 0 holomems in archive
+        const mio = e._createHolomem(makeHolomemCard({ name: '大神ミオ' }), 0);
+        const hato = makeSupportCard({ name: 'ハトタウロス', number: 'hBP07-106', supportType: 'マスコット' });
+        mio.attachments = [hato];
+        p0.collab = mio; p0.archive = []; p0.deck = [];
+        driveGen(e.registry.get('hBP07-106').triggers.onCollab(e._effectContext(0, { sourceHolomem: mio, sourceCard: hato })), () => true);
+        assertEq(p0.deck.length, 1, 'hBP07-106 returned self to deck top even when archive empty');
+
+        // hBP07-110: 1st->1st does not draw; Debut->1st draws 1; second Debut->1st/1st->2nd same turn does not draw again
+        const neneCard = makeSupportCard({ name: 'ねっ子', number: 'hBP07-110', supportType: 'ファン' });
+        const nene = e._createHolomem(makeHolomemCard({ name: '桃鈴ねね', bloomLevel: '1st' }), 0);
+        nene.stack.push(makeHolomemCard({ name: '桃鈴ねね', bloomLevel: '1st' }));
+        p0.hand = []; p0.deck = [makeSupportCard({ name: 'D1' }), makeSupportCard({ name: 'D2' })];
+        driveGen(e.registry.get('hBP07-110').triggers.onBloom(e._effectContext(0, { sourceHolomem: nene, sourceCard: neneCard })));
+        assertEq(p0.hand.length, 0, 'hBP07-110 does not draw on 1st->1st');
+        nene.stack = [makeHolomemCard({ name: '桃鈴ねね', bloomLevel: '1st' }), makeHolomemCard({ name: '桃鈴ねね', bloomLevel: 'Debut' })];
+        driveGen(e.registry.get('hBP07-110').triggers.onBloom(e._effectContext(0, { sourceHolomem: nene, sourceCard: neneCard })));
+        assertEq(p0.hand.length, 1, 'hBP07-110 draws 1 on Debut->1st');
+        nene.stack = [makeHolomemCard({ name: '桃鈴ねね', bloomLevel: '2nd' }), makeHolomemCard({ name: '桃鈴ねね', bloomLevel: '1st' })];
+        driveGen(e.registry.get('hBP07-110').triggers.onBloom(e._effectContext(0, { sourceHolomem: nene, sourceCard: neneCard })));
+        assertEq(p0.hand.length, 1, 'hBP07-110 enforces once per turn');
+      });
+
+      // 11. hBP08-012 empty cheerDeck & hBP08-031 Q652 & hBP08-059 & hBP08-067 & hBP08-045/hBP06-005 Q657
+      await testAsync('hBP08-012 / 031(Q652) / 045+hBP06-005(Q657) / 059 / 067', async () => {
+        // hBP08-012: returning stage cheer to empty cheerDeck allows immediate send to IRyS
+        const e = makeEngine();
+        await e.registry.preload(['hBP08-012', 'hBP08-031', 'hBP08-045', 'hBP06-005', 'hBP08-059', 'hBP08-067'], lib);
+        const p0 = e.state.players[0];
+        const irys = e._createHolomem(makeHolomemCard({ name: 'IRyS' }), 0);
+        irys.cheers = [makeCheer('白')];
+        p0.center = irys; p0.cheerDeck = [];
+        driveGen(e.registry.get('hBP08-012').bloomEffect.run(e._effectContext(0, { sourceHolomem: irys })), (req) =>
+          req.kind === 'confirm' ? true : firstVal(req));
+        assertEq(irys.cheers.length, 1, 'hBP08-012 bounced cheer through empty cheerDeck');
+        assertEq(p0.cheerDeck.length, 0, 'cheerDeck back to 0');
+
+        // hBP08-031 Q652: GWS+ archiving cheerDeck top triggers own onSelfCheerArchived draw
+        const reine = e._createHolomem(makeHolomemCard({ name: 'パヴォリア・レイネ', number: 'hBP08-031' }), 0);
+        p0.center = reine; p0.cheerDeck = [makeCheer('緑')]; p0.deck = [makeSupportCard({ name: 'DRW' })]; p0.hand = [];
+        driveGen(e.registry.get('hBP08-031').arts['GWS+'].run(e._effectContext(0, { sourceHolomem: reine })), firstVal);
+        assertEq(p0.hand.length, 1, 'Q652: hBP08-031 drew 1 after archiving from cheerDeck');
+
+        // hBP08-059: checks artsUsedNamesThisTurn (incl. FUWAMOCO alias), not perfUsed[zone]
+        p0.artsUsedNamesThisTurn = [];
+        e.state.perfUsed = { center: true, collab: false };
+        p0.center = e._createHolomem(makeHolomemCard({ name: 'モココ・アビスガード' }), 0);
+        const art59 = e.registry.get('hBP08-059').arts['ふわふわバウンダリースパナー'];
+        assertEq(art59.dmgBonus(e._effectContext(0)), 0, 'hBP08-059 does not falsely use perfUsed[zone]');
+        p0.artsUsedNamesThisTurn = ['FUWAMOCO'];
+        assertEq(art59.dmgBonus(e._effectContext(0)), 50, 'hBP08-059 recognizes FUWAMOCO alias in artsUsedNamesThisTurn');
+
+        // hBP08-067: optional hand discard allowed even with 1 opp holomem
+        const e67 = makeEngine();
+        await e67.registry.preload(['hBP08-067'], lib);
+        const l0 = e67.state.players[0];
+        const lui = e67._createHolomem(makeHolomemCard({ name: '鷹嶺ルイ', number: 'hBP08-067' }), 0);
+        l0.center = lui; l0.hand = [makeSupportCard({ name: 'A' }), makeSupportCard({ name: 'B' })];
+        e67.state.players[1].center = e67._createHolomem(makeHolomemCard({}), 1);
+        e67.state.players[1].back = [];
+        driveGen(e67.registry.get('hBP08-067').bloomEffect.run(e67._effectContext(0, { sourceHolomem: lui })), (req) =>
+          req.kind === 'confirm' ? true : firstVal(req));
+        assertEq(l0.hand.length, 0, 'hBP08-067 discarded 2 even with 1 opp holomem');
+
+        // hBP08-045 + hBP06-005 Q657: dice doubled to 12, draws until 12
+        const e45 = makeEngine(1);
+        await e45.registry.preload(['hBP08-045', 'hBP06-005'], lib);
+        const b0 = e45.state.players[0];
+        b0.oshi = makeHolomemCard({ kind: 'oshi', name: 'ハコス・ベールズ', number: 'hBP06-005', color: '赤' });
+        b0.usedSpOshiSkillThisGame = true;
+        b0.hand = [];
+        b0.deck = Array.from({ length: 15 }, (_, i) => makeSupportCard({ name: `D${i}` }));
+        e45.rng = () => 0.999999; // forces die = 6
+        driveGen(e45.registry.get('hBP08-045').collabEffect.run(e45._effectContext(0)));
+        driveGen(e45.registry.get('hBP06-005').oshiSkill.run(e45._effectContext(0, { sourceCard: b0.oshi })));
+        assertEq(b0.hand.length, 12, 'Q657: doubled 6 -> 12 and drew until 12');
+      });
+
+      // 12. Support 10.7.2.3.7 empty-whiff canUse & hBP08-090 Q675/Q676 & hBP07-093 & hBP08-094 fromTurn
+      await testAsync('サポート空振り禁止(10.7.2.3.7) / Q606-607 / Q675-676 / hBP07-093 / hBP08-094', async () => {
+        const e = makeEngine();
+        await e.registry.preload([
+          'hBP07-092', 'hBP07-093', 'hBP07-094', 'hBP07-097', 'hBP07-098', 'hBP07-099',
+          'hBP08-090', 'hBP08-091', 'hBP08-092', 'hBP08-094', 'hBP08-096', 'hBP08-097',
+          'hBP08-098', 'hBP08-100', 'hBP08-101',
+        ], lib);
+        const p0 = e.state.players[0];
+        const p1 = e.state.players[1];
+        p0.deck = []; p0.archive = []; p0.hand = [makeSupportCard({ name: 'SELF' })]; p0.downedCardsLastOppTurn = [];
+        p0.center = e._createHolomem(makeHolomemCard({ tags: ['Promise', 'Myth', 'ReGLOSS'] }), 0);
+        p0.oshi = makeHolomemCard({ kind: 'oshi', name: '大神ミオ', color: '緑' });
+        p1.center = e._createHolomem(makeHolomemCard({}), 1);
+        assertEq(e.registry.get('hBP07-092').support.canUse(e._effectContext(0)), false, '092 blocked deck=0 archive=0');
+        assertEq(e.registry.get('hBP07-094').support.canUse(e._effectContext(0)), false, '094 blocked empty');
+        assertEq(e.registry.get('hBP07-097').support.canUse(e._effectContext(0)), false, '097 blocked empty');
+        assertEq(e.registry.get('hBP07-098').support.canUse(e._effectContext(0)), false, '098 blocked deck=0');
+        assertEq(e.registry.get('hBP07-099').support.canUse(e._effectContext(0)), false, '099 blocked empty');
+        assertEq(e.registry.get('hBP08-090').support.canUse(e._effectContext(0)), false, '090 blocked empty');
+        assertEq(e.registry.get('hBP08-091').support.canUse(e._effectContext(0)), false, '091 blocked empty');
+        assertEq(e.registry.get('hBP08-092').support.canUse(e._effectContext(0)), false, '092(8) blocked empty');
+        assertEq(e.registry.get('hBP08-097').support.canUse(e._effectContext(0)), false, '097(8) blocked undamaged & no cheer');
+        assertEq(e.registry.get('hBP08-098').support.canUse(e._effectContext(0)), false, '098(8) blocked deck=0');
+        assertEq(e.registry.get('hBP08-100').support.canUse(e._effectContext(0)), false, '100(8) blocked deck=0');
+        assertEq(e.registry.get('hBP08-101').support.canUse(e._effectContext(0)), false, '101(8) blocked empty');
+
+        // Q675: hBP08-090 shuffles deck even when 0 mascot/fan returned
+        p0.deck = [makeSupportCard({ name: 'D1' }), makeSupportCard({ name: 'D2' })];
+        p0._deckViewedNeedsShuffle = true;
+        assertEq(e.registry.get('hBP08-090').support.canUse(e._effectContext(0)), true, 'Q675: 090 playable with deck>0 archive=0');
+        let shuffled = 0;
+        const origShuffle = e._shuffle.bind(e);
+        e._shuffle = (arr) => { shuffled++; return origShuffle(arr); };
+        driveGen(e.registry.get('hBP08-090').support.run(e._effectContext(0)), firstVal);
+        assert(shuffled >= 1, 'Q675: 090 shuffled deck even with 0 returned');
+        assertEq(p0.hand.length, 3, 'Q675: 090 drew 2');
+        e._shuffle = origShuffle;
+
+        // hBP07-093: rolls die & marks return to deck even if targets.length === 0
+        p0.collab = null; p0._supportReturnToDeck = false;
+        e.rng = () => 0.1; // die = 1 (!== 6)
+        driveGen(e.registry.get('hBP07-093').support.run(e._effectContext(0)), firstVal);
+        assertEq(p0._supportReturnToDeck, true, 'hBP07-093 still rolls die and returns to deck when targets empty');
+
+        // hBP08-094: inactive during own turn, active during next opp turn
+        e.state.turn = 3; e.state.turnPlayer = 0;
+        driveGen(e.registry.get('hBP08-094').support.run(e._effectContext(0)), firstVal);
+        assertEq(e.effects.damageReceivedDelta(p0.center, 'center', 'arts', null), 0, 'hBP08-094 inactive on current self turn');
+        e.state.turn = 4; e.state.turnPlayer = 1;
+        assertEq(e.effects.damageReceivedDelta(p0.center, 'center', 'arts', null), -300, 'hBP08-094 active on next opp turn');
+      });
+
+      // 13. hBP08-103 Q682 & hBP08-104 Q683 & hBP08-020 & hBP08-052/053
+      await testAsync('Q682(hBP08-103) / Q683(hBP08-104) / hBP08-020 / hBP08-052/053', async () => {
+        // Q682: red non-Buzz + ホロマント + Rise from the ashes (-1) => total lifeDamage = 1
+        const e = makeEngine();
+        await e.registry.preload(['hBP08-103', 'hBP01-006'], lib);
+        const p0 = e.state.players[0];
+        p0.oshi = makeHolomemCard({ kind: 'oshi', name: '小鳥遊キアラ', number: 'hBP01-006', color: '赤' });
+        const red = e._createHolomem(makeHolomemCard({ color: '赤', hp: 100 }), 0);
+        red.attachments = [makeSupportCard({ name: 'ホロマント', number: 'hBP08-103', supportType: 'ツール' })];
+        red.damage = 100;
+        p0.center = red; p0.lifeDamage = 0;
+        pushHoloPower(p0, makeSupportCard({ name: 'HP1' }));
+        pushHoloPower(p0, makeSupportCard({ name: 'HP2' }));
+        e.state.turnPlayer = 1;
+        // Simulate Rise from the ashes (-1) via _processDown resuming pending confirm
+        let downDone = false;
+        processDown(e, p0, { zone: 'center', index: 0 }, () => { downDone = true; });
+        while (e.state.pending) {
+          const pend = e.state.pending;
+          const yes = pend.options?.find((o) => o.value === true)?.value ?? true;
+          e.state.pending = null;
+          if (pend.resume) pend.resume(yes);
+          else if (pend.next) pend.next(yes);
+          else break;
+        }
+        assertEq(downDone, true, 'Q682: processDown finished');
+        assertEq(p0.lifeDamage, 1, 'Q682: ホロマント + キアラ Rise from the ashes = 1 life damage');
+
+        // Q683 + hBP08-052/053: dynamic oppBatonCostDelta on new center after swap
+        const e2 = makeEngine();
+        await e2.registry.preload(['hBP08-104', 'hBP08-052', 'hBP08-053'], lib);
+        const s0 = e2.state.players[0];
+        const s1 = e2.state.players[1];
+        const suu = e2._createHolomem(makeHolomemCard({ name: '水宮枢', number: 'hBP08-053' }), 0);
+        suu.attachments = [makeSupportCard({ name: 'けはい', number: 'hBP08-104', supportType: 'ツール' })];
+        s0.center = suu;
+        const oppA = e2._createHolomem(makeHolomemCard({ batonTouch: ['無色', '無色', '無色', '無色'] }), 1);
+        const oppB = e2._createHolomem(makeHolomemCard({ batonTouch: ['無色', '無色', '無色', '無色'] }), 1);
+        s1.center = oppA; s1.back = [oppB];
+        assertEq(e2._effectContext(0).batonCostCount(oppA, '無色'), 5, 'Q683: oppA baton colorless = 5');
+        assertEq(e2.registry.get('hBP08-053').oppArtsCostDelta(suu, oppA, e2).length, 1, 'hBP08-053 triggers at 5');
+        // Swap center and back (じゃあ敵だね)
+        s1.center = oppB; s1.back = [oppA];
+        assertEq(e2._effectContext(0).batonCostCount(oppB, '無色'), 5, 'Q683: new center oppB baton colorless = 5');
+        assertEq(e2._effectContext(0).batonCostCount(oppA, '無色'), 4, 'Q683: old center oppA back to 4');
+
+        // hBP08-020: deckArchivedCountThisTurn >= 3 => +40
+        const e3 = makeEngine();
+        await e3.registry.preload(['hBP08-020'], lib);
+        const r0 = e3.state.players[0];
+        r0.deck = [makeSupportCard({ name: 'A' }), makeSupportCard({ name: 'B' }), makeSupportCard({ name: 'C' })];
+        driveGen(e3.registry.get('hBP08-020').collabEffect.run(e3._effectContext(0)), (req) =>
+          req.kind === 'confirm' ? true : firstVal(req));
+        assertEq(r0.deckArchivedThisTurn, 2, 'hBP08-020 archived 2');
+        assertEq(e3.registry.get('hBP08-020').arts['挑戦のまなざし'].dmgBonus(e3._effectContext(0)), 0, '2 < 3 => 0');
+        e3._effectContext(0).recordDeckArchive(1);
+        assertEq(e3.registry.get('hBP08-020').arts['挑戦のまなざし'].dmgBonus(e3._effectContext(0)), 40, '3 >= 3 => +40');
+      });
+
+      // 14. hBP08-003 Q640 & hBP08-006 Q643/Q645 & hBP08-110 Q685-689
+      await testAsync('Q640(hBP08-003) / Q643+Q645(hBP08-006) / Q685(hBP08-110)', async () => {
+        const e = makeEngine();
+        await e.registry.preload(['hBP08-003', 'hBP08-006', 'hBP08-110'], lib);
+        const p0 = e.state.players[0];
+        const p1 = e.state.players[1];
+        p0.oshi = makeHolomemCard({ kind: 'oshi', name: 'FUWAMOCO', number: 'hBP08-003', color: '赤' });
+        const mococo = e._createHolomem(makeHolomemCard({ name: 'モココ・アビスガード' }), 0);
+        const other = e._createHolomem(makeHolomemCard({ name: '他キャラ' }), 0);
+        const redCheer = makeCheer('赤');
+        mococo.cheers = [redCheer];
+        p0.center = mococo; p0.back = [other];
+        assert(e.effects.cheerEffectiveColors(mococo, redCheer, 0).has('青'), 'Q640: red counts as blue on Mococo');
+        e._effectContext(0).moveCheer(redCheer, mococo, other);
+        assert(!e.effects.cheerEffectiveColors(other, redCheer, 0).has('青'), 'Q640: red loses blue alias on other holomem');
+
+        // Q643 multi-color + Q645/Q685 colorless excluded
+        p1.oshi = makeHolomemCard({ kind: 'oshi', name: 'O', color: '赤' });
+        const multi = e._createHolomem(makeHolomemCard({ color: '白赤' }), 1);
+        const cl = e._createHolomem(makeHolomemCard({ color: '無色' }), 1);
+        assertEq(matchCard(e._effectContext(0), multi.stack[0], { diffColorFrom: 'oppOshi' }, { holomem: multi }), true, 'Q643: 白赤 differs from 赤');
+        assertEq(matchCard(e._effectContext(0), cl.stack[0], { diffColorFrom: 'oppOshi' }, { holomem: cl }), false, 'Q645/Q685: 無色 excluded');
+        const ina = e._createHolomem(makeHolomemCard({ name: '一伊那尓栖' }), 0);
+        ina.attachments = [makeSupportCard({ name: 'Takodachi', number: 'hBP08-110', supportType: 'ファン' })];
+        p0.center = ina; p1.center = cl; p1.back = [multi];
+        assertEq(e.effects.isTreatedAllColors(cl), true, 'Takodachi treats opp center as all colors');
+        assertEq(e._hasColor(cl, '無色'), true, 'cl keeps own colorless');
+        assertEq(e.effects.isTreatedAllColors(multi), false, 'Takodachi does not apply to opp back');
+      });
+
+      const metrics = `監査ファイル数: ${ALL_FILES.length} + autoFull ${AUTO_FULL_HBP08.size} = ${ALL_FILES.length + AUTO_FULL_HBP08.size}\n`
+        + `テスト項目数: ${results.length}`;
+      return { results, failed, metrics };
+    }
+
+    const ul = document.getElementById('results');
+    const summary = document.getElementById('summary');
+    const metricsEl = document.getElementById('metrics');
+    runAll().then(({ results, failed, metrics }) => {
+      for (const r of results) {
+        const li = document.createElement('li');
+        li.className = r.ok ? 'pass' : 'fail';
+        li.textContent = (r.ok ? '✅ ' : '❌ ') + r.name + (r.error ? ` — ${r.error}` : '');
+        ul.appendChild(li);
+      }
+      metricsEl.textContent = metrics;
+      summary.textContent = failed.length === 0
+        ? `✅ ALL AUDIT-6 TESTS PASSED (${results.length}件)`
+        : `❌ ${failed.length}件失敗 / ${results.length}件`;
+      summary.id = failed.length === 0 ? 'all-passed' : 'has-failures';
+      document.title = failed.length === 0 ? 'AUDIT6-TEST-DONE' : 'AUDIT6-TEST-FAILED';
+    }).catch((e) => {
+      summary.textContent = '❌ テスト実行自体が失敗: ' + (e?.stack || e?.message || e);
+      summary.id = 'has-failures';
+      document.title = 'AUDIT6-TEST-FAILED';
+      console.error('AUDIT6 TESTS FAILED', e);
+    });
+  </script>
+</body>
+</html>

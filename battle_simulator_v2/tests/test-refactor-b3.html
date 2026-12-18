@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>Phase 4-B (Batch 3) リファクタリングテスト</title>
+  <style>
+    body { font-family: 'Segoe UI', sans-serif; max-width: 960px; margin: 2em auto; background: #1b1b2f; color: #eee; }
+    .pass { color: #6ee76e; }
+    .fail { color: #ff6b6b; font-weight: bold; }
+    #summary { font-size: 1.3em; margin: 1em 0; }
+    #metrics { background: #16213e; padding: 10px 14px; border-radius: 6px; margin: 1em 0; font-family: monospace; white-space: pre-wrap; }
+    li { margin: 4px 0; }
+  </style>
+</head>
+<body>
+  <h1>Phase 4-B (Batch 3): hBP04〜hBP06 (256枚) リファクタリング＆未実装補完テスト</h1>
+  <div id="summary">実行中...</div>
+  <div id="metrics"></div>
+  <ul id="results"></ul>
+  <script type="module">
+    import { runRefactorB3Tests } from './test-refactor-b3.js';
+    const ul = document.getElementById('results');
+    const summary = document.getElementById('summary');
+    const metricsEl = document.getElementById('metrics');
+    runRefactorB3Tests().then(({ results, failed, metrics }) => {
+      for (const r of results) {
+        const li = document.createElement('li');
+        li.className = r.ok ? 'pass' : 'fail';
+        li.textContent = (r.ok ? '✅ ' : '❌ ') + r.name + (r.error ? ` — ${r.error}` : '');
+        ul.appendChild(li);
+      }
+      if (metrics) metricsEl.textContent = metrics;
+      summary.textContent = failed.length === 0
+        ? `✅ ALL REFACTOR B3 TESTS PASSED (${results.length}件)`
+        : `❌ ${failed.length}件失敗 / ${results.length}件`;
+      summary.id = failed.length === 0 ? 'all-passed' : 'has-failures';
+      document.title = failed.length === 0 ? 'REFACTOR-B3-TEST-DONE' : 'REFACTOR-B3-TEST-FAILED';
+    }).catch((e) => {
+      summary.textContent = '❌ テスト実行自体が失敗: ' + e.message;
+      summary.id = 'has-failures';
+      document.title = 'REFACTOR-B3-TEST-FAILED';
+      console.error('REFACTOR B3 TESTS FAILED', e);
+    });
+  </script>
+</body>
+</html>

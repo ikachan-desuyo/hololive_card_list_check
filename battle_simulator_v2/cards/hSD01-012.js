@@ -1,27 +1,16 @@
-/**
- * アイラニ・イオフィフティーン Debut (hSD01-012)
- * コラボエフェクト「一緒にお絵かき！」:
- * 自分のアーカイブの[白エールか緑エール]1枚を自分のセンターホロメンに送れる。
- */
+/** アイラニ・イオフィフティーン (hSD01-012) 緑・Debut・HP70 */
 export default {
   number: 'hSD01-012',
   collabEffect: {
     name: '一緒にお絵かき！',
     *run(ctx) {
-      if (!ctx.player.center) return;
-      const candidates = ctx.player.archive.filter((c) =>
-        c.kind === 'cheer' && (c.color === '白' || c.color === '緑'));
-      if (candidates.length === 0) return;
-      const picked = yield ctx.chooseCard({
-        cards: candidates,
-        title: 'センターに送るエールを選択（任意）',
+      yield* ctx.sendCheerFromArchive({
+        match: { kind: 'cheer', color: ['白', '緑'] },
+        target: { zone: 'center' },
+        count: 1,
         optional: true,
-        skipLabel: '送らない',
+        title: 'センターに送る[白/緑]エールを選択（任意）',
       });
-      if (picked) {
-        ctx.removeFromArchive(picked);
-        ctx.attachCheer(picked, ctx.player.center);
-      }
     },
   },
 };

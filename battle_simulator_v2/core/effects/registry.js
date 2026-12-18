@@ -7,8 +7,9 @@
  * カード定義の形式:
  *   export default {
  *     number: 'hBP04-048',
- *     bloomEffect:  { name, *run(ctx) {...} },          // ブルームエフェクト (13.3)
- *     collabEffect: { name, *run(ctx) {...} },          // コラボエフェクト (13.2)
+ *     zone: ['center', 'collab'],                         // 領域限定メタデータ (13.5: 'center'|'collab'|'back' の配列。各スロット単位でも指定可)
+ *     bloomEffect:  { name, zone?, *run(ctx) {...} },     // ブルームエフェクト (13.3)
+ *     collabEffect: { name, zone?, *run(ctx) {...} },     // コラボエフェクト (13.2)
  *     // ギフト (13.4) は専用の giftEffect フックは設けず、効果の性質に応じた各フックで実装する
  *     //   （被ダメ割り込み onDamageReceivedReact / 常時アウラ auraXxx / 相手アーツ対象制限 oppArtsTargetRestrict /
  *     //    装着アーカイブ差し替え attachArchiveReplace / 各 triggers など）。
@@ -45,8 +46,14 @@
  *       *run(ctx) {...},                                 // コスト支払い(yield)＋効果本体
  *     }],                                                // ※ソースはホロメン自身/装着カード。ctx.sourceHolomem=付いているホロメン
  *                                                        //   ctx.sourceHolomemPos().zone で位置限定を判定できる
- *     ai: {                                              // AI用のカード固有知識（任意）
- *       supportValue({ engine, player, card }) {},       // サポートの使用価値（0=使わない）
+ *     ai: {                                              // AI用のカード固有知識（任意 / 設計書 §4.6 標準スキーマ）
+ *       playValue,                                       // 数値または ({ engine, player, card, opp }) => number（supportValue 互換）
+ *       supportValue({ engine, player, card }) {},       // サポートの使用価値（0=使わない。後方互換）
+ *       freePlay, develop, confirmValue,                 // プレイ判断ヒント
+ *       searchPriority, discardCost, targetScore,        // 選択・サーチ・コスト支払いヒント
+ *       roleTags,                                        // ['search'|'draw'|'ramp'|'removal'|'disrupt'|'finisher'|'wall'|'comboPiece'|'recycle']
+ *       synergyWith: { names, tags, numbers },           // BeliefState 関連カードブースト条件
+ *       bloomValue,                                      // Bloom 優先度補正（後方互換）
  *     },
  *     triggers: {                                        // ホロメン/カードのトリガー効果
  *       *onDown(ctx) {...},                              // このホロメンがダウンした時（アーカイブ前。_processDown で発火）
@@ -110,9 +117,33 @@
 import { IMPLEMENTED } from '../../cards/index.js';
 import { compileCard } from './text-compiler.js';
 
+/** zone メタデータを配列形式に正規化 (13.5) */
+function normalizeZone(zone) {
+  if (!zone) return null;
+  const arr = (Array.isArray(zone) ? zone : [zone]).filter(Boolean);
+  return arr.length > 0 ? arr : null;
+}
+
+/** ai ヒント定義を標準スキーマ互換で正規化（元オブジェクトを破壊しない） */
+export function normalizeAiHints(ai) {
+  if (!ai || typeof ai !== 'object') return null;
+  const out = { ...ai };
+  if (out.playValue == null && out.supportValue != null) out.playValue = out.supportValue;
+  if (out.supportValue == null && typeof out.playValue === 'function') out.supportValue = out.playValue;
+  return out;
+}
+
 export class EffectRegistry {
   constructor() {
     this.defs = new Map(); // number -> def
+  }
+
+  /**
+   * 効果定義を登録する（def.zone / def.ai のメタデータをそのまま保持・正規化）。
+   */
+  register(number, def) {
+    if (!number || !def) return;
+    this.defs.set(number, def);
   }
 
   /**
@@ -155,5 +186,23 @@ export class EffectRegistry {
   /** アーツ定義の取得（アーツ名で引く） */
   getArt(number, artName) {
     return this.get(number)?.arts?.[artName] || null;
+  }
+
+  /** 領域限定メタデータ (13.5) の取得。スロット指定時はスロット側優先 */
+  getZone(number, slotName = null, subName = null) {
+    const def = this.get(number);
+    if (!def) return null;
+    if (slotName === 'arts' && subName) {
+      return normalizeZone(def.arts?.[subName]?.zone ?? def.zone);
+    }
+    if (slotName && def[slotName]) {
+      return normalizeZone(def[slotName].zone ?? def.zone);
+    }
+    return normalizeZone(def.zone);
+  }
+
+  /** 標準 AI ヒントスキーマ (§4.6) の取得 */
+  getAiHints(number) {
+    return normalizeAiHints(this.get(number)?.ai);
   }
 }

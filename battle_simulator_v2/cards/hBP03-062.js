@@ -1,38 +1,28 @@
-/**
- * 戌神ころね (hBP03-062) 黄・Debut・HP100（#JP #ゲーマーズ #ケモミミ）
- * キーワード/コラボエフェクト「ころねダイナー」:
- *   このホロメンのエール1枚をアーカイブできる：
- *   自分のデッキから、#ゲーマーズを持つDebutホロメン1枚を公開し、手札に加える。そしてデッキをシャッフルする。
- *   → コラボした時に1回誘発（13.2）。「アーカイブできる」= 任意コスト（選択キャンセルでゲート）。
- * アーツ「ご注文はこれだでな」(30): テキスト効果なし。
- */
+/** 戌神ころね (hBP03-062) 黄・Debut */
 export default {
   number: 'hBP03-062',
+  ai: {
+    roleTags: ['search'],
+    synergyWith: { tags: ['ゲーマーズ'] },
+    confirmValue: ({ engine, idx }) => (
+      engine.state.players[idx].deck.some((c) => c.kind === 'holomen' && engine._hasBloomLevel(c, 'Debut') && (c.tags || []).includes('ゲーマーズ'))
+        ? 4 : -10
+    ),
+  },
   collabEffect: {
     name: 'ころねダイナー',
     *run(ctx) {
-      if (ctx.sourceHolomem.cheers.length < 1) return;
-      // 「アーカイブできる」= 任意コスト（選ばなければ効果なし）
-      const cheer = yield ctx.chooseCard({
-        cards: [...ctx.sourceHolomem.cheers],
-        title: 'コスト: アーカイブするエールを選択',
+      const paid = yield* ctx.payCost({
+        type: 'selfCheer',
+        count: 1,
         optional: true,
-        skipLabel: 'アーカイブしない',
+        title: 'このホロメンのエール1枚をアーカイブして #ゲーマーズ Debutホロメンを手札に加えますか？',
       });
-      if (!cheer) return;
-      yield* ctx.archiveCheer(ctx.sourceHolomem, cheer);
-      const candidates = ctx.deckCards((c) => c.kind === 'holomen' && c.bloomLevel === 'Debut' && ctx.hasTag(c, 'ゲーマーズ'));
-      const picked = yield ctx.chooseCard({
-        cards: candidates,
+      if (!paid.paid) return;
+      yield* ctx.searchDeckToHand({
+        match: { kind: 'holomen', level: 'Debut', tag: 'ゲーマーズ' },
         title: '手札に加える #ゲーマーズ Debutホロメンを選択',
-        optional: true,
-        skipLabel: '見つからなかったことにする',
       });
-      if (picked) {
-        ctx.removeFromDeck(picked);
-        ctx.addToHand(picked, { reveal: true });
-      }
-      ctx.shuffleDeck();
     },
   },
 };

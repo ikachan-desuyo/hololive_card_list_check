@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <base href="../../">
+  <title>UI分割リファクタリング 単体テスト</title>
+</head>
+<body>
+  <pre id="out">実行中…</pre>
+  <!-- テスト用最小DOM -->
+  <div id="setup-error" hidden></div>
+  <div id="online-panel" hidden>
+    <input id="online-name" type="text">
+    <input id="online-join-code" type="text">
+    <button id="online-create"></button>
+    <button id="online-join"></button>
+    <button id="online-spectate"></button>
+    <div id="online-code-display"></div>
+    <div id="online-status"></div>
+  </div>
+  <select id="deck-p1" hidden></select>
+  <div id="inspector-modal" hidden>
+    <span id="inspector-title"></span>
+    <button id="inspector-close"></button>
+    <div id="inspector-body"></div>
+  </div>
+  <div id="chooser" style="display:none" hidden></div>
+  <div id="choice-modal" hidden></div>
+  <button id="choice-peek" hidden></button>
+  <button id="choice-restore" hidden></button>
+  <div id="card-preview" hidden><img src="" alt=""><div class="preview-name"></div></div>
+  <div id="step-bar" hidden></div>
+  <div id="step-toast" hidden></div>
+  <div id="turn-toast" hidden></div>
+  <div id="dice-overlay" hidden><div id="dice-face"></div><div id="dice-label"></div></div>
+  <div id="reveal-overlay" hidden><img id="reveal-image" src="" alt=""><div id="reveal-label"></div></div>
+  <div id="side-player" hidden></div>
+  <div id="side-opponent" hidden></div>
+  <div id="game-screen" hidden></div>
+
+  <script type="module" src="battle_simulator_v2/tests/test-ui-refactor.js"></script>
+</body>
+</html>

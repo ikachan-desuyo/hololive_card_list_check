@@ -1,0 +1,15 @@
+{
+  "updatedAt": "2026-12-19",
+  "sizes": {
+    "oshi": 1,
+    "main": 50,
+    "cheer": 20
+  },
+  "maxCopies": 4,
+  "limit1": {
+    "hBP01-030": "IRyS",
+    "hBP07-101": "ASMRマイク"
+  },
+  "banned": {},
+  "comboLimits": []
+}

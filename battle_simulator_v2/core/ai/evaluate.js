@@ -7,17 +7,102 @@
  *
  * 公平性の原則（heuristic.js と共通）: 原則公開情報のみを使う。
  *   使ってよい: 自分の手札・両者のステージ/アーカイブ/ライフ枚数/山札枚数/ホロパワー枚数・
- *              相手の手札「枚数」・盤上ホロメンのHP/ダメージ/エール/アーツ（公開情報）
+ *              相手の手札「枚数」・盤上ホロメンのHP/ダメージ/エール/アーツ（公開情報）・
+ *              state.knowledge（合法的に判明した既知手札/観測カード）・BeliefState（推定分布）
  *   使ってはいけない: 相手の手札の中身・山札やエールデッキの中身と順序
- *   例外（【全情報許可】・ユーザー承認済み）: opponentExtraCheerProjection のみ相手手札のエール付与
- *   サポートを参照する（脅威の過小評価防止）。この例外があるため評価値はソロ専用
- *   （オンラインでは app.js が表示を強制無効化する）。
+ *
+ * （Phase 5-AIコア: 旧例外【全情報許可】の相手非公開手札覗き見を完全廃止し、
+ *   state.knowledge + BeliefState によるフェアな期待値見積りへ刷新済み。）
  *
  * すべての重みは WEIGHTS にまとめ、調整しやすくしている。値は「ライフ1枚 ≒ 120点」を
  * 基準に、盤面火力・生存力などを相対化している。
  */
 
 import { COLORLESS } from '../constants.js';
+import { BeliefState } from './belief.js';
+
+/** 期待勝率変換（シグモイド）の標準スケール（ライフ1枚 = 120点整合） */
+export const WIN_PROB_SCALE = 120;
+
+/** 相手非公開手札1枚あたりの期待エール加速量キャッシュ（CardLibrary ごと） */
+const _libCheerExpCache = new WeakMap();
+const _beliefCheerExpCache = new WeakMap();
+const CHEER_EXP_CACHE_MAX = 48;
+
+function makeObsKey(vk, oshiNumber = '') {
+  if (!vk) return `${oshiNumber || ''}|none`;
+  const cKeys = Object.keys(vk.observedOppCards || {}).sort()
+    .map((k) => `${k}:${vk.observedOppCards[k]}`).join(',');
+  const yKeys = Object.keys(vk.observedOppCheers || {}).sort()
+    .map((k) => `${k}:${vk.observedOppCheers[k]}`).join(',');
+  return `${oshiNumber || ''}|c:${cKeys}|y:${yKeys}`;
+}
+
+/** BeliefState の予測分布から「未公開手札1枚あたりの期待エール付与枚数」を算出 */
+function computeExpectedCheerPerUnknownCard(belief, engine, opp) {
+  if (!belief) return 0;
+  try {
+    const pred = belief.predictCardProbabilities({ topN: 40 });
+    const denom = pred?.totalUnknownMain || 0;
+    if (denom <= 0) return 0;
+    let weighted = 0;
+    for (const entry of pred.topCandidates || []) {
+      if (!entry || entry.kind !== 'support' || entry.expectedCopies <= 0) continue;
+      const card = belief.lib?.getByNumber?.(entry.number);
+      if (!card) continue;
+      const def = engine.registry?.get?.(entry.number);
+      if (def && !def.support) continue;
+      const cg = def?.ai?.cheerGain != null
+        ? resolveNum(def.ai.cheerGain, { engine, player: opp, card })
+        : cheerGainFromText(card.supportText);
+      if (cg > 0) weighted += entry.expectedCopies * cg;
+    }
+    return weighted / denom;
+  } catch {
+    return 0;
+  }
+}
+
+/** 既知手札エントリのカードオブジェクトを cardLibrary から安全に引く（opp.hand は一切見ない） */
+function lookupKnownCard(cardNumber, lib) {
+  if (!cardNumber || !lib) return null;
+  return lib.getByNumber?.(cardNumber) || lib.get?.(cardNumber) || null;
+}
+
+/** 相手非公開手札1枚あたりの期待エール加速量をキャッシュ付きで取得 */
+function getExpectedCheerPerUnknown(engine, oppIdx, opts = {}) {
+  const opp = engine.state?.players?.[oppIdx];
+  if (!opp) return 0;
+  const viewerIdx = 1 - oppIdx;
+  const vk = engine.state?.knowledge?.viewers?.[viewerIdx] || null;
+  const obsKey = makeObsKey(vk, opp.oshi?.number || '');
+
+  if (opts.belief) {
+    let inner = _beliefCheerExpCache.get(opts.belief);
+    if (!inner) { inner = new Map(); _beliefCheerExpCache.set(opts.belief, inner); }
+    if (inner.has(obsKey)) return inner.get(obsKey);
+    const val = computeExpectedCheerPerUnknownCard(opts.belief, engine, opp);
+    if (inner.size >= CHEER_EXP_CACHE_MAX) inner.clear();
+    inner.set(obsKey, val);
+    return val;
+  }
+
+  const lib = opts.cardLibrary || engine.cardLibrary || null;
+  if (!lib || opts.useBelief === false) return 0;
+  let inner = _libCheerExpCache.get(lib);
+  if (!inner) { inner = new Map(); _libCheerExpCache.set(lib, inner); }
+  if (inner.has(obsKey)) return inner.get(obsKey);
+  const belief = new BeliefState(lib, {
+    registry: engine.registry || null,
+    oshiCard: opp.oshi || null,
+    observedOppCards: vk ? (vk.observedOppCards || {}) : {},
+    observedOppCheers: vk ? (vk.observedOppCheers || {}) : {},
+  });
+  const val = computeExpectedCheerPerUnknownCard(belief, engine, opp);
+  if (inner.size >= CHEER_EXP_CACHE_MAX) inner.clear();
+  inner.set(obsKey, val);
+  return val;
+}
 
 export const WEIGHTS = {
   life: 120, // ライフ1枚差の価値（勝利条件に直結するため最も重い）
@@ -117,15 +202,25 @@ function usefulBoardCheers(engine, p) {
 const RECOVER_CHEER_RE = /アーカイブ[^。]*エール[^。]*(送|付|つけ)/;
 
 /**
- * プレイヤー idx が「アーカイブのエールを盤面に戻す手段」を持っていそうか（公開情報からの予測）。
- * 手札の支援カード・自分の推しスキル/推しステージ・盤上ホロメンのキーワード効果テキストから推定する。
- * 持っているなら、アーカイブのエールは回収できる前提＝価値が高い（捨てても実損が小さい）。
+ * プレイヤー targetIdx が「アーカイブのエールを盤面に戻す手段」を持っていそうか（フェア判定）。
+ *   - 自分（targetIdx === viewerIdx）: 自分の手札・推し・盤面を参照
+ *   - 相手（targetIdx !== viewerIdx）: 相手の公開情報（推し・盤面・oppHandKnown）のみ参照し、
+ *     非公開手札配列 opp.hand の中身は一切覗かない。
  */
-function canRecoverArchiveCheers(engine, idx) {
-  const p = engine.state.players[idx];
+function canRecoverArchiveCheers(engine, targetIdx, viewerIdx = targetIdx, opts = {}) {
+  const p = engine.state.players[targetIdx];
   const hit = (t) => !!t && RECOVER_CHEER_RE.test(t);
-  for (const c of p.hand) {
-    if (c.kind === 'support' && engine.registry.get(c.number)?.support && hit(c.supportText)) return true;
+  if (targetIdx === viewerIdx) {
+    for (const c of p.hand || []) {
+      if (c.kind === 'support' && engine.registry?.get?.(c.number)?.support && hit(c.supportText)) return true;
+    }
+  } else {
+    const vk = engine.state?.knowledge?.viewers?.[viewerIdx];
+    const lib = opts.cardLibrary || opts.belief?.lib || engine.cardLibrary || null;
+    for (const entry of vk?.oppHandKnown || []) {
+      const c = lookupKnownCard(entry?.cardNumber, lib);
+      if (c && c.kind === 'support' && engine.registry?.get?.(c.number)?.support && hit(c.supportText)) return true;
+    }
   }
   const oshi = p.oshi;
   if (oshi) {
@@ -158,28 +253,52 @@ function remainHp(engine, h) {
 }
 
 /**
- * 相手が次ターンに付けられそうな追加エール枚数の見積り。
- * 【全情報許可】相手のデッキ構成は既知の前提でよい（ユーザー許可）。基本エール1枚＋盤面の付与効果（コラボ/ブルーム/
- * ギフト）に加え、相手の実際の手札にあるエール付与支援カードぶんも見込む（脅威の過小評価をさらに減らす）。
+ * 相手が次ターンに付けられそうな追加エール枚数のフェアな見積り（カンニングゼロ）。
+ *   1. 基本エール1枚
+ *   2. 公開盤面の付与効果（コラボ/ブルーム/ギフト）
+ *   3. state.knowledge の oppHandKnown で確実に判明している手札サポート（opp.hand は一切覗かない）
+ *   4. 未公開手札枚数 × BeliefState によるエール加速サポート期待値
+ *      （state.knowledge / cardLibrary が無い単体モックテスト局面でも安全にフォールバック動作する）
  */
-export function opponentExtraCheerProjection(engine, oppIdx) {
-  const opp = engine.state.players[oppIdx];
+export function opponentExtraCheerProjection(engine, oppIdx, opts = {}) {
+  const opp = engine.state?.players?.[oppIdx];
+  if (!opp) return 1;
   let effGain = 0;
   for (const h of engine._stageHolomems(opp)) {
     for (const kw of (h.stack[0].keywords || [])) {
       if (/コラボ|ブルーム|ギフト/.test(kw.subtype || '')) effGain = Math.max(effGain, cheerGainFromText(kw.text));
     }
   }
-  // 相手の手札にある「エール付与」支援カードぶん（全情報許可で参照可）。
-  let handGain = 0;
-  for (const c of opp.hand) {
-    if (c.kind !== 'support') continue;
-    const def = engine.registry.get(c.number);
-    if (!def?.support) continue; // 未実装は数えない
-    handGain += def.ai?.cheerGain != null ? resolveNum(def.ai.cheerGain, { engine, player: opp, card: c })
-      : cheerGainFromText(c.supportText);
+  const viewerIdx = 1 - oppIdx;
+  const vk = engine.state?.knowledge?.viewers?.[viewerIdx] || null;
+  const lib = opts.cardLibrary || opts.belief?.lib || engine.cardLibrary || null;
+
+  // 確定判明済みの相手手札サポート（opp.hand 配列の中身は一切参照しない）
+  let knownHandGain = 0;
+  const knownList = Array.isArray(vk?.oppHandKnown) ? vk.oppHandKnown : [];
+  for (const entry of knownList) {
+    const num = entry?.cardNumber;
+    if (!num) continue;
+    const def = engine.registry?.get?.(num);
+    if (def && !def.support) continue;
+    const card = lookupKnownCard(num, lib);
+    if (def?.ai?.cheerGain != null) {
+      knownHandGain += resolveNum(def.ai.cheerGain, { engine, player: opp, card });
+    } else if (card && card.kind === 'support' && def?.support) {
+      knownHandGain += cheerGainFromText(card.supportText);
+    }
   }
-  return 1 + Math.min(effGain + handGain, 4); // 基本1枚＋効果/手札で付けられそうな枚数（上限4）
+
+  // 未公開手札枚数 × BeliefState 推定エール加速サポート期待値
+  const handLen = opp.hand?.length ?? 0;
+  const unknownCount = Math.max(0, handLen - knownList.length);
+  let expectedUnknownGain = 0;
+  if (unknownCount > 0 && (opts.belief || (lib && opts.useBelief !== false))) {
+    expectedUnknownGain = unknownCount * getExpectedCheerPerUnknown(engine, oppIdx, opts);
+  }
+
+  const handGain = Math.round(knownHandGain + expectedUnknownGain);
+  return 1 + Math.min(effGain + handGain, 4); // 基本1枚＋公開効果/既知札/推定期待値（上限4）
 }
 
 /** アーツ a を defColor の相手に当てた時の実効火力。素の火力だけでなく、効果による加算
@@ -281,7 +400,7 @@ export function incomingDamageToCenter(engine, attacker, attackerIdx, defenderCe
  * 盤面評価（idx 視点。高いほど idx に有利）。
  * 戻り値は { total, parts } で、parts は調整・テスト用の内訳。
  */
-export function evaluateState(engine, idx) {
+export function evaluateState(engine, idx, opts = {}) {
   const s = engine.state;
   const me = s.players[idx];
   const opp = s.players[1 - idx];
@@ -297,11 +416,11 @@ export function evaluateState(engine, idx) {
   parts.hand = (me.hand.length - opp.hand.length) * WEIGHTS.handCard;
   parts.holoPower = (me.holoPower.length - opp.holoPower.length) * WEIGHTS.holoPower;
   // アーカイブのエール: 「回収手段を持つ」プレイヤーにとっては盤面同等の価値（回収できる前提）。
-  // 持たないなら従来どおり薄い価値（=盤面から捨てると実損）。回収予測を効果まで適用する。
+  // 相手側は公開情報＋oppHandKnown のみで判定（非公開手札は覗かない）。
   const meArch = me.archive.filter((c) => c.kind === 'cheer').length;
   const oppArch = opp.archive.filter((c) => c.kind === 'cheer').length;
-  const meArchW = canRecoverArchiveCheers(engine, idx) ? WEIGHTS.archiveCheerRecoverable : WEIGHTS.archiveCheer;
-  const oppArchW = canRecoverArchiveCheers(engine, 1 - idx) ? WEIGHTS.archiveCheerRecoverable : WEIGHTS.archiveCheer;
+  const meArchW = canRecoverArchiveCheers(engine, idx, idx, opts) ? WEIGHTS.archiveCheerRecoverable : WEIGHTS.archiveCheer;
+  const oppArchW = canRecoverArchiveCheers(engine, 1 - idx, idx, opts) ? WEIGHTS.archiveCheerRecoverable : WEIGHTS.archiveCheer;
   parts.archiveCheer = meArch * meArchW - oppArch * oppArchW;
   // 盤上の「有用なエール」差（資源）。盤面に置いたエールはアーカイブの何倍も価値がある＝
   // バトンコスト等で盤面→アーカイブへ捨てると net で損になる（=無駄なバトンを論理的に避ける）。
@@ -317,9 +436,9 @@ export function evaluateState(engine, idx) {
   // 5) リーサル脅威/好機（次の1ターンの読み）
   parts.lethal = 0;
   const myCenterRemain = me.center ? remainHp(engine, me.center) : 0;
-  // 相手の脅威は「次ターンに（基本＋見えている効果で）エールを付け、バックからもう1体コラボ」する前提で見積もる
+  // 相手の脅威は「次ターンに（基本＋公開効果＋既知手札＋推定期待値）でエールを付け、バックからもう1体コラボ」する前提
   const oppToMe = incomingDamageToCenter(engine, opp, 1 - idx, me.center,
-    { extraCheers: opponentExtraCheerProjection(engine, 1 - idx), includeBackAttackers: true });
+    { extraCheers: opponentExtraCheerProjection(engine, 1 - idx, opts), includeBackAttackers: true });
   if (me.center && oppToMe >= myCenterRemain) parts.lethal += WEIGHTS.lethalThreatToMe;
   const oppCenterRemain = opp.center ? remainHp(engine, opp.center) : 0;
   // 自分のリーサル好機は「今ターン効果で足せるエール（cheer budget）で解放されるアーツ」も見込む
@@ -335,6 +454,28 @@ export function evaluateState(engine, idx) {
 
   const total = Object.values(parts).reduce((a, b) => a + b, 0);
   return { total, parts };
+}
+
+/** 評価スコア差をシグモイド変換して期待勝率 [0, 1] に写像する（ライフ1枚 = 120点スケール整合） */
+export function scoreToWinProb(score, scale = WIN_PROB_SCALE) {
+  if (!Number.isFinite(score)) return score > 0 ? 1.0 : 0.0;
+  const s = scale > 0 ? scale : WIN_PROB_SCALE;
+  const x = Math.max(-30, Math.min(30, score / s));
+  return 1 / (1 + Math.exp(-x));
+}
+
+/**
+ * 終端局面（勝ち=1.0 / 引き分け=0.5 / 負け=0.0）と未決着局面（シグモイド変換）を
+ * 統一された期待勝率 winProb ∈ [0, 1] で返す。
+ */
+export function evaluateWinProb(engine, idx, opts = {}) {
+  const s = engine.state;
+  if (s.phase === 'ended') {
+    if (s.winner === idx) return 1.0;
+    if (s.winner == null) return 0.5;
+    return 0.0;
+  }
+  return scoreToWinProb(evaluateState(engine, idx, opts).total, opts.winProbScale ?? opts.scale ?? WIN_PROB_SCALE);
 }
 
 /** 最大火力(実効)のホロメンがコラボにいる場合のペナルティ量（来ターンに休んで使えないぶん） */

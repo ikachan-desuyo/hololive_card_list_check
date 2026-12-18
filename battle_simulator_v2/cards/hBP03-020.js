@@ -1,17 +1,14 @@
-/**
- * 獅白ぼたん 1st (hBP03-020) 緑・1st・HP110（#JP #5期生 #ケモミミ #シューター）
- * ブルームエフェクト「SSSSR」:
- *   自分のエールデッキの上から1枚を、自分のバックホロメンの〈獅白ぼたん〉に送る。
- * アーツ「ショッピングカートで来た」(50): 追加効果なし（素点のみ）。
- */
+/** 獅白ぼたん (hBP03-020) 緑・1st */
 export default {
   number: 'hBP03-020',
+  ai: { roleTags: ['ramp'], synergyWith: { names: ['獅白ぼたん'] } },
   bloomEffect: {
     name: 'SSSSR',
     *run(ctx) {
+      if (ctx.player.cheerDeck.length === 0) return;
       const target = yield ctx.chooseHolomem({
         side: 'self',
-        filter: (e) => e.pos.zone === 'back' && e.top.name === '獅白ぼたん',
+        filter: (e) => e.pos.zone === 'back' && ctx.nameIs(e.top, '獅白ぼたん'),
         title: 'エールを送るバックの〈獅白ぼたん〉を選択',
       });
       if (target) ctx.sendCheerFromCheerDeckTop(target.holomem);

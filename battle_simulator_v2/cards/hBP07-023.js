@@ -1,29 +1,18 @@
 /**
- * 大神ミオ (hBP07-023) 緑・Debut・HP120（#JP #ゲーマーズ #ケモミミ #料理）
- * コラボエフェクト「占いパワー注入！」:
- *   自分が後攻で最初のターンなら、自分のデッキの上から3枚を見る。
- *   その中から、カード1枚を手札に加える。
- *   そして残ったカードを好きな順でデッキの上に戻す。
- * アーツ「MIOON!」(any:30) — テキスト効果なし。
+ * 大神ミオ (hBP07-023) 緑・Debut・HP120
+ * コラボエフェクト「占いパワー注入！」: 後攻1T目ならデッキ上3枚→1枚手札・残り好きな順で上戻し
  */
 export default {
   number: 'hBP07-023',
+  ai: { collabValue: () => 65 },
   collabEffect: {
     name: '占いパワー注入！',
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
-      const seen = ctx.lookTopDeck(3);
-      if (seen.length === 0) return;
-      const picked = yield ctx.chooseCard({
-        cards: seen,
+      yield* ctx.lookTopDeckAndPick({
+        count: 3, pick: 1, upTo: false, dest: 'hand', rest: 'top', orderRest: true,
         title: 'デッキの上から3枚のうち1枚を手札に加える',
       });
-      ctx.addToHand(picked);
-      const rest = seen.filter((c) => c !== picked);
-      if (rest.length > 0) {
-        const ordered = yield* ctx.orderCardsFlow(rest, '残りをデッキの上に戻す順番');
-        ctx.deckToTop(ordered);
-      }
     },
   },
 };

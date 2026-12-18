@@ -1,0 +1,34 @@
+/** 鈴鳴つづり（推し / hBP10-006） */
+export default {
+  number: 'hBP10-006',
+  oshiSkill: {
+    cost: 2,
+    *run(ctx) {
+      if (ctx.opponent.cheerDeck.length === 0) return;
+      const entry = yield ctx.chooseHolomem({
+        side: 'opp',
+        title: '相手のエールデッキからエール2枚を送る相手ホロメンを選択',
+      });
+      if (!entry) return;
+      const sent = ctx.sendCheersFromCheerDeckTop(entry.holomem, { count: 2, side: 'opp' });
+      if (sent.length > 0) ctx.draw(sent.length);
+    },
+  },
+  spOshiSkill: {
+    cost: 2,
+    *run(ctx) {
+      const entry = yield ctx.chooseHolomem({
+        side: 'opp',
+        title: 'エール数×30の特殊ダメージを与える相手ホロメンを選択',
+      });
+      if (!entry) return;
+      const oppIdx = 1 - ctx.playerIdx;
+      const count = ctx.engine._cheerCountValue(entry.holomem, oppIdx);
+      if (count > 0) yield* ctx.dealSpecialDamage(entry, 30 * count);
+    },
+  },
+  ai: {
+    roleTags: ['draw', 'removal', 'finisher'],
+    synergyWith: { names: ['鈴鳴つづり'], tags: ['アソビ★まわり隊！'] },
+  },
+};

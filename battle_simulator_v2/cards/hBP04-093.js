@@ -1,33 +1,20 @@
-/**
- * ホロライブ2期生 (hBP04-093) サポート・イベント・LIMITED
- * このカードは、自分の手札がこのカードを含まずに6枚以下でなければ使えない。
- * 自分のデッキの上から4枚を見る。その中から、#2期生を持つホロメンを好きな枚数公開し、
- * 公開したホロメンを手札に加える。そして残ったカードを好きな順でデッキの下に戻す。
- * LIMITED：ターンに1枚しか使えない。
- */
+/** ホロライブ2期生 (hBP04-093) サポート・イベント・LIMITED */
 export default {
   number: 'hBP04-093',
+  ai: { roleTags: ['search'], synergyWith: { tags: ['2期生'] } },
   support: {
-    canUse(ctx) {
-      return ctx.player.hand.length - 1 <= 6;
-    },
+    canUse: (ctx) => ctx.player.hand.filter((c) => c !== ctx.sourceCard).length <= 6 && ctx.player.deck.length > 0,
     *run(ctx) {
-      const looked = ctx.lookTopDeck(4);
-      const pool = [...looked];
-      const candidates = pool.filter((c) => c.kind === 'holomen' && ctx.hasTag(c, '2期生'));
-      const picked = yield ctx.chooseCards({
-        cards: candidates,
-        min: 0,
-        title: '手札に加える #2期生 のホロメンを選択（任意・好きな枚数）',
-        displayCards: pool,
+      yield* ctx.lookTopDeckAndPick({
+        count: 4,
+        max: 4,
+        upTo: true,
+        match: { kind: 'holomen', tag: '2期生' },
+        dest: 'hand',
+        rest: 'bottom',
+        orderRest: true,
+        title: '手札に加える #2期生 のホロメンを選択（好きな枚数）',
       });
-      for (const c of picked) {
-        pool.splice(pool.indexOf(c), 1);
-        ctx.addToHand(c);
-      }
-      const ordered = yield* ctx.orderCardsFlow(pool, 'デッキの下に戻す順番');
-      ctx.deckToBottom(ordered);
-      if (ordered.length > 0) ctx.log(`残り${ordered.length}枚をデッキの下に戻した`);
     },
   },
 };

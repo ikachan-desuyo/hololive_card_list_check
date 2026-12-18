@@ -38,10 +38,12 @@ function cardKeepValue(card) {
   return 10;
 }
 
+const resolveHint = (v, ctx) => (typeof v === 'function' ? v(ctx) : v);
+
 /** サポートカードの価値（カード定義 ai.supportValue 優先、無ければテキスト汎用評価） */
 function supportValue(engine, p, card) {
   const def = engine.registry.get(card.number);
-  if (def?.ai?.supportValue) return def.ai.supportValue({ engine, player: p, card });
+  if (def?.ai?.supportValue != null) return resolveHint(def.ai.supportValue, { engine, player: p, card });
   const text = card.supportText || '';
   let score = 12;
   if (/[\d１２３４５６７８９]枚引/.test(text)) score = 24 + Math.max(0, 6 - p.hand.length) * 3;
@@ -111,7 +113,7 @@ function estimateEffectText(text, engine, p) {
  */
 function collabValueOf(engine, p, card, holomem) {
   const def = engine.registry.get(card.number);
-  if (def?.ai?.collabValue) return def.ai.collabValue({ engine, player: p, card, holomem });
+  if (def?.ai?.collabValue != null) return resolveHint(def.ai.collabValue, { engine, player: p, card, holomem });
   const kw = (card.keywords || []).find((k) => /コラボ/.test(k.subtype || ''));
   if (kw) return estimateEffectText(kw.text, engine, p);
   return def?.collabEffect ? 18 : 0;
@@ -317,8 +319,8 @@ function scoreMainActions(engine, idx, pending, out) {
         const hpGain = (newCard.hp || 0) - (top.hp || 0);
         const bdef = engine.registry.get(newCard.number);
         // ブルームエフェクトの価値: カード定義 ai.bloomValue 優先、無ければ「効果あり=+40」
-        const effVal = bdef?.ai?.bloomValue
-          ? bdef.ai.bloomValue({ engine, player: p, card: newCard, holomem: h })
+        const effVal = bdef?.ai?.bloomValue != null
+          ? resolveHint(bdef.ai.bloomValue, { engine, player: p, card: newCard, holomem: h })
           : (bdef?.bloomEffect ? 40 : 0);
         // 火力の伸びは「今のエールで実際に出せる火力(即)」を重く、「火力上限(将来)」を軽く評価する。
         // → 燃料の無い大型2ndへの過大評価（ブルームしても撃てない）を防ぎつつ、育成の布石も少し評価。
@@ -449,7 +451,7 @@ function scoreMainActions(engine, idx, pending, out) {
         if (skillDef?.aiSkip && skillDef.aiSkip(engine, idx)) break;
         // カード定義 ai.value 優先（状況に応じた価値）。無ければ既定:
         //   通常推しスキル(ターンに1回・再利用可)=18 / SP推しスキル(ゲームに1回・温存したい)=12。
-        if (skillDef?.ai?.value) score = skillDef.ai.value({ engine, idx, player: p });
+        if (skillDef?.ai?.value != null) score = resolveHint(skillDef.ai.value, { engine, idx, player: p });
         else score = skill?.sp ? 12 : 18;
         break;
       }
@@ -588,7 +590,7 @@ function scoreEffect(engine, idx, pending, out) {
   if (kind === 'confirm') {
     // カード定義 ai.confirmValue があれば発動価値を計算（負なら見送り）。無ければ既定で発動。
     const cdef = req.sourceNumber ? engine.registry.get(req.sourceNumber) : null;
-    const yesVal = cdef?.ai?.confirmValue ? cdef.ai.confirmValue({ engine, idx, request: req }) : 10;
+    const yesVal = cdef?.ai?.confirmValue != null ? resolveHint(cdef.ai.confirmValue, { engine, idx, request: req }) : 10;
     for (const o of pending.options) out[o.id] = o.value ? yesVal : 0;
     return;
   }

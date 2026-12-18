@@ -1,16 +1,13 @@
-/**
- * Tatang（サポート・マスコット）
- * このマスコットが付いているホロメンのアーツ+10。
- * ◆〈パヴォリア・レイネ〉に付いていたら能力追加: このマスコットが付いているホロメンのHP+30。
- */
+/** Tatang (hBP02-094) サポート・マスコット */
+import { nameIs } from '../core/effects/matchers.js';
+
 export default {
   number: 'hBP02-094',
+  ai: { synergyWith: { names: ['パヴォリア・レイネ'] } },
   attached: {
-    artsPlus() {
-      return 10;
-    },
-    hpPlus(holomem) {
-      return holomem.stack[0].name === 'パヴォリア・レイネ' ? 30 : 0;
+    artsPlus() { return 10; },
+    hpPlus(holomem, engine) {
+      return nameIs(engine, holomem.stack[0], 'パヴォリア・レイネ') ? 30 : 0;
     },
   },
 };

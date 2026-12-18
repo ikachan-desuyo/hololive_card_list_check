@@ -5,8 +5,8 @@
 //   - PAGE_VERSIONS は APP_VERSION から自動生成（手書きしない）
 //   ※ sw.js 本体のバージョンコメントも合わせて更新するとSW更新検知が最速（sw.js のバイト差分）
 
-const APP_VERSION = "4.25.0";
-const VERSION_DESCRIPTION = "カードリスト アップデート（2026-12-19）";
+const APP_VERSION = "4.27.1";
+const VERSION_DESCRIPTION = "バトルシミュレーターv2全1,529種対応・不完全情報AI・構造刷新（2026-12-19）";
 
 // ✅ 対象ページ一覧（バージョンは APP_VERSION に統一＝単一ソース。手書きの個別バージョンは持たない）
 const VERSIONED_PAGES = [
@@ -24,9 +24,9 @@ const UPDATE_DETAILS = {
   title: `v${APP_VERSION}`,
   description: VERSION_DESCRIPTION,
   changes: [
-    "公式サイトから最新カードデータを取得・反映（3,031件 → 3,304件 / ユニーク番号 1,410種 → 1,530種）",
-    "ブースターパック「グローリー・エコー」（hBP10等）、クリスマススペシャルセット2026、PRカード・エール等を追加（+273件 / 新規120種）",
-    "既存カードのテキスト・色・カードタイプ・画像URL・商品タグ情報を最新化"
+    "バトルシミュレーターv2: 全1,529有効ユニーク種の100%カバレッジ達成（手書き1,230種・自動コンパイル63種・ネイティブ処理236種・未実装0種）",
+    "CPU AIを不完全情報決定化＋相手デッキ予測（BeliefState）＋難易度4段階（Easy/Normal/Hard/Master）に刷新",
+    "エンジン・効果・AI・UIをモジュール分割（core/rules/*, core/effects/*, core/ai/*, ui/*）し、新弾サンプルデッキ4種を追加"
   ]
 };
 

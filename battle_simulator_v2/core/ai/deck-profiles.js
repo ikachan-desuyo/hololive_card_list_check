@@ -260,6 +260,68 @@ export const PROFILES = [
     //   当初「手貼り不可・価値0」のヒントを入れたがA/Bで悪化＝誤分析と判明し撤去（2026-07-17）
     notes: 'コラボの使い分け: 雪民なし→hBP04-044「Snow flower」/ 雪民あり→hBP04-047「fleur」（条件が排他）',
   },
+  {
+    key: 'kyoko-asobi',
+    name: '百灯キョーコ赤単（アソビ★まわり隊！×エール数火力）',
+    oshi: ['hSD20-001'],
+    signature: ['hSD20-007', 'hBP10-045', 'hSD20-006', 'hSD20-012', 'hSD20-014'],
+    signatureMin: 3,
+    lines: [{ names: ['百灯キョーコ'], colors: ['赤'] }],
+    keyCards: ['hSD20-007', 'hBP10-045', 'hSD20-014'],
+    centerPreferNames: ['百灯キョーコ'], // 推しステージスキル（コラボ時にセンターがキョーコで誘発）
+    supportHints: {
+      // アソビ★まわり隊！: 手札6枚以下条件＋上4枚から複数回収。序盤〜手札枯渇時の価値が高い
+      'hSD20-012': ({ player }) => (player.hand.length <= 4 ? 32 : 20),
+    },
+    notes: 'ステージ総エール6枚以上で2nd hSD20-007 +50。センターキョーコ＋毎ターンコラボで推しステージスキル誘発',
+  },
+  {
+    key: 'mera-asobi',
+    name: '熱千めら紫単（ギフトアーカイブ×ご利益火力）',
+    oshi: ['hSD21-001'],
+    signature: ['hSD21-007', 'hBP10-071', 'hBP10-070', 'hSD21-005', 'hSD21-008'],
+    signatureMin: 3,
+    lines: [{ names: ['熱千めら'], colors: ['紫'] }],
+    keyCards: ['hSD21-007', 'hBP10-071', 'hBP10-070', 'hSD21-008'],
+    centerPreferNames: ['熱千めら'], // 推しステージスキル（コラボ時にセンターがめらで誘発）
+    supportHints: {
+      'hSD20-012': ({ player }) => (player.hand.length <= 4 ? 32 : 20),
+    },
+    notes: 'アーカイブのギフト持ちホロメン3〜4枚達成で火力・特殊ダメ・ドローが一斉に開く。hBP10-070で能動的に落とす',
+  },
+  {
+    key: 'hajime-baton',
+    name: '轟はじめ白単（バトンタッチ連撃）',
+    oshi: ['hBP09-002'],
+    signature: ['hBP09-021', 'hBP09-020', 'hBP09-018', 'hBP09-019', 'hBP09-096'],
+    signatureMin: 3,
+    lines: [{ names: ['轟はじめ'], colors: ['白'] }],
+    keyCards: ['hBP09-021', 'hBP09-020', 'hBP09-096'],
+    centerPreferNames: ['轟はじめ'],
+    supportHints: {
+      // コンコ コンコンコ コンコンコン: バトン軽減＋アーカイブエール回収。アーカイブにエールがあれば高評価
+      'hBP09-096': ({ player }) => (player.archive.some((c) => c.kind === 'cheer') ? 32 : 16),
+    },
+    notes: 'バトンタッチ誘発（推しステージスキル＋hBP09-021 +80）が軸。hBP09-020 はコラボ白-1＋お休みしない',
+  },
+  {
+    key: 'botan-rearts',
+    name: '獅白ぼたん白単（再アーツ連打×3〜4回目ボーナス）',
+    oshi: ['hBP10-001'],
+    signature: ['hBP10-013', 'hBP10-012', 'hBP10-011', 'hBP10-092', 'hBP10-099'],
+    signatureMin: 3,
+    lines: [{ names: ['獅白ぼたん'], colors: ['白'] }],
+    keyCards: ['hBP10-013', 'hBP10-012', 'hBP10-092', 'hBP10-099'],
+    centerPreferNames: ['獅白ぼたん'],
+    supportHints: {
+      // 獅白杯: 全ぼたん+20＋ダウン時交代強制。盤面にぼたんが2人以上並ぶ攻撃ターンに高評価
+      'hBP10-092': ({ engine, player }) => {
+        const count = engine._stageHolomems(player).filter((h) => h.stack[0].name === '獅白ぼたん').length;
+        return count >= 2 ? 32 : 18;
+      },
+    },
+    notes: '再アーツ（hBP10-007/011/012/013）を重ねてターン3〜4回目のアーツボーナス＆推しステージスキルを起動',
+  },
 ];
 
 /** デッキ構成（自分の全カード番号の集合）と推し番号からプロファイルを判別する。無ければ null */

@@ -1,43 +1,38 @@
-/**
- * 古代武器 (hBP04-099) サポート・ツール
- * [サポート効果] 相手のターンで、付いているホロメンがダウンした時、自分の手札1枚をアーカイブできる：
- *   このツールを手札に戻す。
- *   → triggers.onDown（装着カードもダウン時に発火）で実装。ダウン処理はアーカイブ前に走るので、
- *     手札1枚アーカイブを払えば、このツールを attachments から外して手札に戻す（finish でアーカイブされない）。
- * ◆1st以上の〈アーニャ・メルフィッサ〉に付いていたら能力追加:
- *   自分のステージの〈古代武器〉1枚につき、このツールが付いているホロメンのアーツ+10。
- */
+/** 古代武器 (hBP04-099) サポート・ツール */
+import { hasBloomLevel, nameIs } from '../core/effects/matchers.js';
+
 export default {
   number: 'hBP04-099',
+  ai: { roleTags: ['recycle', 'finisher'], synergyWith: { names: ['アーニャ・メルフィッサ'] } },
   triggers: {
-    // 相手のターンでホストがダウンした時、手札1枚をアーカイブして、この〈古代武器〉を手札に戻せる（任意）
     *onDown(ctx) {
-      if (ctx.state.turnPlayer === ctx.playerIdx) return; // 相手のターン
-      const self = ctx.sourceCard;       // この古代武器
-      const host = ctx.sourceHolomem;    // ダウンしたホスト
+      if (ctx.state.turnPlayer === ctx.playerIdx) return;
+      const self = ctx.sourceCard;
+      const host = ctx.sourceHolomem;
       if (!self || !host || ctx.player.hand.length === 0) return;
-      const ok = yield ctx.confirm('手札1枚をアーカイブして〈古代武器〉を手札に戻す？');
-      if (!ok) return;
-      const toArc = yield ctx.chooseCard({ cards: [...ctx.player.hand], title: 'アーカイブする手札を選択' });
-      if (!toArc) return;
-      ctx.removeFromHand(toArc);
-      ctx.player.archive.push(toArc);
+      const paid = yield* ctx.payCost({
+        type: 'hand',
+        count: 1,
+        optional: true,
+        title: '手札1枚をアーカイブして〈古代武器〉を手札に戻す？',
+      });
+      if (!paid.paid) return;
       const i = host.attachments.indexOf(self);
-      if (i !== -1) { host.attachments.splice(i, 1); ctx.addToHand(self); ctx.log('〈古代武器〉を手札に戻した'); }
+      if (i !== -1) {
+        host.attachments.splice(i, 1);
+        ctx.addToHand(self, { reveal: false });
+      }
     },
   },
   attached: {
     artsPlus(holomem, engine) {
-      const top = holomem.stack[0];
-      if (top.name !== 'アーニャ・メルフィッサ') return 0;
-      if (top.bloomLevel === 'Debut') return 0; // 1st以上
-      const ownerIdx = engine.state.players.findIndex((p) =>
-        engine._stageHolomems(p).includes(holomem));
-      if (ownerIdx < 0) return 0;
-      const p = engine.state.players[ownerIdx];
+      if (!nameIs(engine, holomem.stack[0], 'アーニャ・メルフィッサ')) return 0;
+      if (!hasBloomLevel(engine, holomem, '1st') && !hasBloomLevel(engine, holomem, '2nd')) return 0;
+      const owner = engine.state.players.find((p) => engine._stageHolomems(p).includes(holomem));
+      if (!owner) return 0;
       let count = 0;
-      for (const h of engine._stageHolomems(p)) {
-        count += h.attachments.filter((a) => a.name === '古代武器').length;
+      for (const h of engine._stageHolomems(owner)) {
+        count += h.attachments.filter((a) => nameIs(engine, a, '古代武器')).length;
       }
       return count * 10;
     },

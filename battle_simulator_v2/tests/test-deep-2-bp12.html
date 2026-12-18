@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>DeepCheck-2 hBP01/hBP02 全文面精査テスト</title>
+  <style>
+    body { font-family: 'Segoe UI', sans-serif; max-width: 980px; margin: 2em auto; background: #1b1b2f; color: #eee; }
+    .pass { color: #6ee76e; }
+    .fail { color: #ff6b6b; font-weight: bold; }
+    #summary { font-size: 1.3em; margin: 1em 0; }
+    li { margin: 4px 0; }
+  </style>
+</head>
+<body>
+  <h1>DeepCheck-2: hBP01・hBP02 全184枚 精査＆修正回帰テスト</h1>
+  <div id="summary">実行中...</div>
+  <ul id="results"></ul>
+  <script type="module">
+    import { CardKind, CardLibrary } from '../core/cards.js';
+    import { Engine } from '../core/engine.js';
+    import { EffectRegistry } from '../core/effects/registry.js';
+    import { EffectContext } from '../core/effects/context.js';
+
+    const results = [];
+    const failed = [];
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg || 'Assertion failed');
+    }
+    function assertEq(actual, expected, msg) {
+      if (actual !== expected) {
+        throw new Error(`${msg ? msg + ': ' : ''}expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+      }
+    }
+    async function test(name, fn) {
+      try {
+        await fn();
+        results.push({ name, ok: true });
+      } catch (e) {
+        results.push({ name, ok: false, error: e?.message || String(e) });
+        failed.push(name);
+      }
+    }
+
+    function drive(gen, responder = () => undefined) {
+      let step = gen.next();
+      let guard = 0;
+      while (!step.done) {
+        if (++guard > 80) throw new Error('generator did not terminate');
+        const ans = responder(step.value, guard);
+        step = gen.next(ans);
+      }
+      return step.value;
+    }
+
+    function cheer(color = '赤', id = null) {
+      return {
+        id: id || `cheer_${color}_${Math.random().toString(36).slice(2, 6)}`,
+        number: `CH-${color}`,
+        name: `${color}エール`,
+        kind: CardKind.CHEER,
+        color,
+      };
+    }
+
+    function mkCard(lib, number, overrides = {}) {
+      const base = lib.getByNumber(number);
+      assert(base, `card not found: ${number}`);
+      return { ...base, id: `${number}_${Math.random().toString(36).slice(2, 6)}`, ...overrides };
+    }
+
+    function mkHolomem(card, cheers = [], attachments = []) {
+      return {
+        uid: Math.random().toString(36).slice(2, 9),
+        stack: [card],
+        cheers: [...cheers],
+        attachments: [...attachments],
+        damage: 0,
+        rested: false,
+        faceDown: false,
+        placedTurn: 1,
+        bloomedTurn: -1,
+      };
+    }
+
+    function mkEngine(lib, registry, seed = 42) {
+      const dummyDeck = (prefix) => ({
+        oshi: mkCard(lib, 'hBP01-005'),
+        deck: Array.from({ length: 20 }, (_, i) => mkCard(lib, 'hBP01-024', { id: `${prefix}d_${i}` })),
+        cheerDeck: Array.from({ length: 20 }, (_, i) => cheer('白', `${prefix}c_${i}`)),
+        errors: [],
+      });
+      const e = new Engine({
+        decks: [dummyDeck('a_'), dummyDeck('b_')],
+        seed,
+        firstPlayer: 0,
+        registry,
+        stepPauses: false,
+        onChange: () => {},
+      });
+      const s = e.state;
+      s.phase = 'playing';
+      s.turn = 3;
+      s.turnPlayer = 0;
+      s.firstPlayer = 0;
+      s.step = 'main';
+      s.modifiers = [];
+      s.revealed = [];
+      s.pendingTriggers = [];
+      s.delayedTriggers = [];
+      s.perfUsed = { center: false, collab: false };
+      s.perfUsedBy = { center: null, collab: null };
+      s.reArtsPending = null;
+      s.extraTurnQueue = [];
+      for (let i = 0; i < 2; i++) {
+        const p = s.players[i];
+        p.name = `P${i}`;
+        p.turnCount = 2;
+        p.oshi = mkCard(lib, 'hBP01-005');
+        p.center = null;
+        p.collab = null;
+        p.back = [];
+        p.hand = [];
+        p.deck = [];
+        p.cheerDeck = [];
+        p.archive = [];
+        p.holoPower = [];
+        p.life = [cheer('白'), cheer('白'), cheer('白'), cheer('白'), cheer('白')];
+        p.revealed = [];
+        p.lifeDamage = 0;
+        p.limitedPlayedThisTurn = 0;
+        p.supportsPlayedThisTurn = [];
+        p.usedOshiSkillThisTurn = 0;
+        p.usedSpOshiSkillThisGame = false;
+        p._gameOnce = {};
+      }
+      return e;
+    }
+
+    const res = await fetch('../../json_file/card_data.json');
+    const raw = await res.json();
+    const lib = CardLibrary.fromRawData(raw);
+    const registry = new EffectRegistry();
+    await registry.loadAll(lib);
+
+    await test('hBP01-027 ベスティア・ゼータ: アーツ名「アクセスコード:ID」が完全一致し#IDセンターで+50される', () => {
+      const card = mkCard(lib, 'hBP01-027');
+      const art = card.arts.find((a) => a.name === 'アクセスコード:ID');
+      assert(art, 'card_data has 半角コロン アクセスコード:ID');
+      const def = registry.get('hBP01-027');
+      assert(def.arts['アクセスコード:ID'], 'JS art key matches 半角コロン');
+      assert(!def.arts['アクセスコード：ID'], 'no stale 全角コロン key');
+
+      const eng = mkEngine(lib, registry);
+      const zeta = mkHolomem(card, [cheer('白'), cheer('白'), cheer('白')]);
+      const idCenter = mkHolomem(mkCard(lib, 'hBP01-083')); // #ID
+      eng.state.players[0].center = idCenter;
+      eng.state.players[0].collab = zeta;
+      const ctx = new EffectContext(eng, 0, { sourceCard: card, sourceHolomem: zeta });
+      assertEq(def.arts['アクセスコード:ID'].dmgBonus(ctx), 50, 'with #ID center');
+
+      // #ID でないセンターなら +0
+      eng.state.players[0].center = mkHolomem(mkCard(lib, 'hBP01-024'));
+      assertEq(def.arts['アクセスコード:ID'].dmgBonus(ctx), 0, 'without #ID center');
+    });
+
+    await test('hBP01-027 V.7: コラボにいれば自分の別ホロメン被ダメージでも発動可能', () => {
+      const eng = mkEngine(lib, registry);
+      const zeta = mkHolomem(mkCard(lib, 'hBP01-027'));
+      const center = mkHolomem(mkCard(lib, 'hBP01-024'));
+      eng.state.players[0].center = center;
+      eng.state.players[0].collab = zeta;
+      const def = registry.get('hBP01-027');
+      assertEq(def.onDamageReceivedReact.canUse(eng, { defIdx: 0, target: center, dmg: 30, kind: 'arts', reactor: zeta }), true, 'collab zeta reacts for center');
+      // バックに下がったら不可
+      eng.state.players[0].collab = null;
+      eng.state.players[0].back = [zeta];
+      assertEq(def.onDamageReceivedReact.canUse(eng, { defIdx: 0, target: center, dmg: 30, kind: 'arts', reactor: zeta }), false, 'back zeta cannot react');
+    });
+
+    await test('hBP01-002 七詩ムメイ「文明の守護者」: 相手ターンのみ発動可（自ターン不可）', () => {
+      const eng = mkEngine(lib, registry);
+      const promiseMem = mkHolomem(mkCard(lib, 'hBP01-016')); // #Promise
+      const nonPromise = mkHolomem(mkCard(lib, 'hBP01-024'));
+      const def = registry.get('hBP01-002');
+      eng.state.turnPlayer = 0; // 自ターン
+      assertEq(def.onDamageOshiSkill.canUse(eng, 0, promiseMem), false, 'blocked on own turn');
+      eng.state.turnPlayer = 1; // 相手ターン
+      assertEq(def.onDamageOshiSkill.canUse(eng, 0, promiseMem), true, 'allowed on opp turn for #Promise');
+      assertEq(def.onDamageOshiSkill.canUse(eng, 0, nonPromise), false, 'blocked for non-#Promise');
+    });
+
+    await test('hBP01-116 うぱお: 自ターンのダメージでは発動せず、相手ターンのみ相手センターへ特殊20', () => {
+      const eng = mkEngine(lib, registry);
+      const upao = mkCard(lib, 'hBP01-116');
+      const kanata = mkHolomem(mkCard(lib, 'hBP01-012'), [], [upao]);
+      const oppCenter = mkHolomem(mkCard(lib, 'hBP01-024'));
+      eng.state.players[0].center = kanata;
+      eng.state.players[1].center = oppCenter;
+      const def = registry.get('hBP01-116');
+
+      // 自ターン（turnPlayer === 0 === ownerIdx）: 発動しない＆ターンに1回を消費しない
+      eng.state.turnPlayer = 0;
+      def.attached.onDamageReceivedForced(kanata, eng, upao, 0);
+      assertEq(oppCenter.damage, 0, 'no counter damage on own turn');
+      assertEq(upao._counterUsedTurn, undefined, 'oncePerTurn not consumed on own turn');
+
+      // 相手ターン（turnPlayer === 1 !== ownerIdx）: 発動して相手センターに20
+      eng.state.turnPlayer = 1;
+      def.attached.onDamageReceivedForced(kanata, eng, upao, 0);
+      assertEq(oppCenter.damage, 20, 'counter damage 20 on opp turn');
+      assertEq(upao._counterUsedTurn, eng.state.turn, 'oncePerTurn consumed');
+
+      // 同一ターン2回目は発動しない
+      def.attached.onDamageReceivedForced(kanata, eng, upao, 0);
+      assertEq(oppCenter.damage, 20, 'only once per turn');
+    });
+
+    await test('hBP01-110 鈍器でぶっ叩くわよ！: 相手センターにエールが無い時はムメイ能力変更confirmを出さず空消費しない', () => {
+      const eng = mkEngine(lib, registry);
+      eng.state.players[0].oshi = mkCard(lib, 'hBP01-002'); // 七詩ムメイ
+      const oppCenter = mkHolomem(mkCard(lib, 'hBP01-024'), []); // エール0
+      const oppBack = mkHolomem(mkCard(lib, 'hBP01-024'), [cheer('赤')]); // バックにエール1
+      eng.state.players[1].center = oppCenter;
+      eng.state.players[1].back = [oppBack];
+      const def = registry.get('hBP01-110');
+      const card = mkCard(lib, 'hBP01-110');
+      const ctx = new EffectContext(eng, 0, { sourceCard: card });
+      assertEq(def.support.canUse(ctx), true, 'playable because opp back has cheer');
+
+      const seenConfirms = [];
+      drive(def.support.run(ctx), (req) => {
+        if (req.kind === 'confirm') {
+          seenConfirms.push(req.title);
+          return true;
+        }
+        return undefined;
+      });
+      assertEq(seenConfirms.length, 0, 'alt confirm must not appear when opp center has 0 cheers');
+      assertEq(eng.state.players[0]._gameOnce['hBP01-110'], undefined, 'game-once not wasted');
+
+      // 相手センターにエール2枚あれば確認が出て2枚アーカイブ可能
+      oppCenter.cheers = [cheer('赤'), cheer('青')];
+      const seenConfirms2 = [];
+      drive(def.support.run(ctx), (req) => {
+        if (req.kind === 'confirm') {
+          seenConfirms2.push(req.title);
+          return true;
+        }
+        if (req.kind === 'chooseCards') return req.buildOptions().slice(0, 2).map((o) => o.value);
+        return undefined;
+      });
+      assertEq(seenConfirms2.length, 1, 'alt confirm appears when opp center has cheers');
+      assertEq(oppCenter.cheers.length, 0, '2 cheers archived from opp center');
+      assertEq(eng.state.players[0]._gameOnce['hBP01-110'], true, 'game-once consumed');
+    });
+
+    await test('hBP02-093 ミテイル: 自ターンでも相手からのダメージを無効化し、自分の効果ダメージは防がない', () => {
+      const eng = mkEngine(lib, registry);
+      const mitairu = mkCard(lib, 'hBP02-093');
+      const fubuki = mkHolomem(mkCard(lib, 'hBP02-009'), [], [mitairu]);
+      const ally = mkHolomem(mkCard(lib, 'hBP01-024'));
+      const oppAttacker = mkHolomem(mkCard(lib, 'hBP01-024'));
+      eng.state.players[0].center = ally;
+      eng.state.players[0].back = [fubuki];
+      eng.state.players[1].center = oppAttacker;
+      const def = registry.get('hBP02-093');
+
+      // 自ターンに相手ホロメンからダメージ → 無効化 (true)
+      eng.state.turnPlayer = 0;
+      assertEq(def.attached.damageImmune(fubuki, 'back', eng, 'special', oppAttacker), true, 'immune to opponent on own turn');
+      // 自ターンに自分のホロメンからダメージ → 無効化しない (false)
+      assertEq(def.attached.damageImmune(fubuki, 'back', eng, 'special', ally), false, 'not immune to self effect');
+      // 相手ターンに相手ホロメンからダメージ → 無効化 (true)
+      eng.state.turnPlayer = 1;
+      assertEq(def.attached.damageImmune(fubuki, 'back', eng, 'arts', oppAttacker), true, 'immune on opp turn');
+      // センターにいたら無効化しない (false)
+      assertEq(def.attached.damageImmune(fubuki, 'center', eng, 'arts', oppAttacker), false, 'back only');
+    });
+
+    await test('hBP01/hBP02 代表条件ゲート確認 (hBP01-083 / 095 / 070 / hBP02-017 / 057 / 087)', () => {
+      // hBP01-083: センターが#IDでなければconfirmを出さない
+      const eng = mkEngine(lib, registry);
+      eng.state.players[0].center = mkHolomem(mkCard(lib, 'hBP01-024')); // not #ID
+      const kobo = mkHolomem(mkCard(lib, 'hBP01-083'));
+      eng.state.players[0].collab = kobo;
+      let asked = false;
+      drive(registry.get('hBP01-083').collabEffect.run(new EffectContext(eng, 0, { sourceHolomem: kobo })), (req) => {
+        if (req.kind === 'confirm') asked = true;
+        return false;
+      });
+      assertEq(asked, false, 'hBP01-083 must not prompt confirm when center lacks #ID');
+
+      // hBP01-095: 自分の最初のターン (turnCount===1) は「早送り」でconfirmを出さない
+      eng.state.players[0].turnCount = 1;
+      eng.state.players[0].hand = [mkCard(lib, 'hBP01-094')];
+      const backDebut = mkHolomem(mkCard(lib, 'hBP01-092'));
+      backDebut.placedTurn = eng.state.turn;
+      eng.state.players[0].back = [backDebut];
+      let asked95 = false;
+      drive(registry.get('hBP01-095').arts['早送り'].run(new EffectContext(eng, 0, { sourceHolomem: kobo })), (req) => {
+        if (req.kind === 'confirm') asked95 = true;
+        return false;
+      });
+      assertEq(asked95, false, 'hBP01-095 早送り must not bloom/prompt on player turn 1');
+
+      // hBP01-070: 共依存は〈座員〉付きのみ使用可
+      const polka = mkHolomem(mkCard(lib, 'hBP01-070'));
+      assertEq(registry.get('hBP01-070').arts['共依存'].canUse(new EffectContext(eng, 0, { sourceHolomem: polka })), false, 'without 座員');
+      polka.attachments.push(mkCard(lib, 'hBP01-126'));
+      assertEq(registry.get('hBP01-070').arts['共依存'].canUse(new EffectContext(eng, 0, { sourceHolomem: polka })), true, 'with 座員');
+
+      // hBP02-017: 3期生ぱわーは自己除外＆最大4人＆コラボ限定
+      const noel = mkHolomem(mkCard(lib, 'hBP02-017'));
+      eng.state.players[0].collab = noel;
+      eng.state.players[0].center = mkHolomem(mkCard(lib, 'hBP01-041')); // #3期生
+      eng.state.players[0].back = [
+        mkHolomem(mkCard(lib, 'hBP01-041')),
+        mkHolomem(mkCard(lib, 'hBP01-041')),
+        mkHolomem(mkCard(lib, 'hBP01-041')),
+        mkHolomem(mkCard(lib, 'hBP01-041')), // 5体目 → 上限4
+      ];
+      assertEq(registry.get('hBP02-017').arts['3期生ぱわー'].dmgBonus(new EffectContext(eng, 0, { sourceHolomem: noel })), 80, 'max 4 * 20 = 80');
+
+      // hBP02-087: 魔法のステッキはシオン推し＆センター＆1st以上のみ+1
+      const stick = mkCard(lib, 'hBP02-087');
+      const shion1st = mkHolomem(mkCard(lib, 'hBP02-045'), [], [stick]);
+      eng.state.players[0].oshi = mkCard(lib, 'hBP02-005');
+      eng.state.players[0].center = shion1st;
+      assertEq(registry.get('hBP02-087').oshiSkillCapBonus(shion1st, eng, 0), 1, 'shion 1st center with shion oshi');
+      eng.state.players[0].center = null;
+      eng.state.players[0].collab = shion1st;
+      assertEq(registry.get('hBP02-087').oshiSkillCapBonus(shion1st, eng, 0), 0, 'collab gives 0');
+    });
+
+    await test('hBP01/hBP02 全184ファイルのregistryロード＆アーツ名/スキル名整合性チェック', () => {
+      const targetNums = Object.keys(raw)
+        .map((k) => raw[k].number)
+        .filter((n) => n && (n.startsWith('hBP01-') || n.startsWith('hBP02-')));
+      const uniq = [...new Set(targetNums)];
+      let checked = 0;
+      for (const num of uniq) {
+        const def = registry.get(num);
+        if (!def) continue;
+        checked++;
+        const variants = Object.values(raw).filter((v) => v.number === num);
+        const artNames = new Set();
+        const collabNames = new Set();
+        const bloomNames = new Set();
+        for (const v of variants) {
+          for (const s of (v.skills || [])) {
+            if (s.type === 'アーツ') artNames.add(s.name);
+            if (s.type === 'キーワード' && s.subtype === 'コラボエフェクト') collabNames.add(s.name);
+            if (s.type === 'キーワード' && s.subtype === 'ブルームエフェクト') bloomNames.add(s.name);
+          }
+        }
+        if (def.arts) {
+          for (const k of Object.keys(def.arts)) {
+            assert(artNames.has(k), `${num} art key mismatch: ${k} not in ${JSON.stringify([...artNames])}`);
+          }
+        }
+        if (def.collabEffect?.name) {
+          assert(collabNames.has(def.collabEffect.name), `${num} collabEffect name mismatch: ${def.collabEffect.name}`);
+        }
+        if (def.bloomEffect?.name) {
+          assert(bloomNames.has(def.bloomEffect.name), `${num} bloomEffect name mismatch: ${def.bloomEffect.name}`);
+        }
+      }
+      assertEq(checked, 184, 'all 184 JS definitions loaded and name-verified');
+    });
+
+    const ul = document.getElementById('results');
+    for (const r of results) {
+      const li = document.createElement('li');
+      li.className = r.ok ? 'pass' : 'fail';
+      li.textContent = `${r.ok ? 'PASS' : 'FAIL'}: ${r.name}${r.error ? ' — ' + r.error : ''}`;
+      ul.appendChild(li);
+    }
+    const passCount = results.filter((r) => r.ok).length;
+    document.getElementById('summary').textContent = `合計 ${results.length} 件 / PASS ${passCount} 件 / FAIL ${failed.length} 件`;
+    document.title = failed.length === 0 ? `ALL PASS (${passCount}/${results.length})` : `FAIL (${failed.length})`;
+  </script>
+</body>
+</html>

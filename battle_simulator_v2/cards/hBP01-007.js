@@ -11,6 +11,24 @@
  */
 export default {
   number: 'hBP01-007',
+  // 特殊ダメージで相手のバックにダメージを与えた時にも「ほうき星」を使用可能（アーツ外効果・シューティングスター等）
+  onSpecialDamageDealtOshiSkill: {
+    cost: 2,
+    title: '推しスキル「ほうき星」: ダメージを受けた相手バックへ特殊ダメージ50？（ホロパワー-2）',
+    canUse(engine, idx, info) {
+      const target = info?.target;
+      if (!target || engine._zoneOf(target) !== 'back') return false;
+      const byOwnOshi = !!info.sourceOshiCard && info.sourceOshiCard === engine.state.players[idx].oshi;
+      const byBlue = !!info.source && engine._hasColor(info.source, '青');
+      return byOwnOshi || byBlue;
+    },
+    *run(ctx) {
+      const target = ctx.specialDealt?.target;
+      if (!target) return;
+      const entry = ctx.holomems('opp', (e) => e.holomem === target && e.pos.zone === 'back')[0];
+      if (entry) yield* ctx.dealSpecialDamage(entry, 50);
+    },
+  },
   onDamageDealtOshiSkills: [
     {
       cost: 2,

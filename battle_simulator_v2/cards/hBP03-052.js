@@ -1,24 +1,13 @@
-/**
- * 常闇トワ (hBP03-052) 紫・Debut・HP80（JP/4期生/歌/シューター）
- * アーツ「そういう感じなんだ」(dmg:20):
- *   相手のセンターホロメンに特殊ダメージ10を与える。その後、自分の推しホロメンが
- *   〈常闇トワ〉の時、相手の[センターホロメンかコラボホロメン]に付いているツール1枚を
- *   アーカイブできる。
- */
+/** 常闇トワ (hBP03-052) 紫・Debut */
 export default {
   number: 'hBP03-052',
+  ai: { roleTags: ['removal', 'disrupt'], synergyWith: { names: ['常闇トワ'] } },
   arts: {
     'そういう感じなんだ': {
       *run(ctx) {
-        // 相手のセンターホロメンに特殊ダメージ10
-        const center = ctx.holomems('opp', (e) => e.pos.zone === 'center')[0];
-        if (center) yield* ctx.dealSpecialDamage(center, 10);
-
-        // その後、自分の推しホロメンが〈常闇トワ〉の時のみ追加効果
-        if (ctx.player.oshi?.name !== '常闇トワ') return;
-
-        // 相手のセンター/コラボに付いているツールを集める
-        const targets = ctx.holomems('opp', (e) => e.pos.zone === 'center' || e.pos.zone === 'collab');
+        yield* ctx.dealSpecialDamageTo({ target: { zone: 'center' }, select: 'unique', amount: 10 });
+        if (!ctx.player.oshi || !ctx.nameIs(ctx.player.oshi, '常闇トワ')) return;
+        const targets = ctx.holomems('opp', { zone: ['center', 'collab'] });
         const tools = [];
         for (const e of targets) {
           for (const a of e.holomem.attachments) {
@@ -26,8 +15,6 @@ export default {
           }
         }
         if (tools.length === 0) return;
-
-        // 「できる」=任意。ツール1枚を選んでアーカイブ
         const picked = yield ctx.chooseCard({
           cards: tools.map((t) => t.card),
           title: '相手のセンター/コラボに付いているツール1枚をアーカイブ（任意）',

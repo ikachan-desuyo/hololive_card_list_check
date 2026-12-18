@@ -1,12 +1,13 @@
-/** 春先のどか（サポート・スタッフ・LIMITED）: 自分のデッキを3枚引く */
+/** 春先のどか (hSD01-016) サポート・スタッフ・LIMITED */
 export default {
   number: 'hSD01-016',
   ai: {
-    supportValue({ player }) {
-      return 26 + Math.max(0, 6 - player.hand.length) * 4;
-    },
+    freePlay: true,
+    roleTags: ['draw'],
+    supportValue: ({ player }) => 26 + Math.max(0, 6 - player.hand.length) * 4,
   },
   support: {
+    canUse: (ctx) => ctx.player.deck.length > 0,
     *run(ctx) {
       ctx.draw(3);
     },

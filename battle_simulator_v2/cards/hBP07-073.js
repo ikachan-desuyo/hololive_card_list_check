@@ -1,41 +1,28 @@
 /**
- * ラプラス・ダークネス (hBP07-073) 紫・1st・HP170（#秘密結社holoX, #シューター, #歌）
- * コラボエフェクト「ライブだー！！！！！！！！！」:
- *   このターンの間、このホロメンのアーツに必要な無色-2。
- * アーツ「吾輩の歌聴いてくれる奴いるううう！？！？」(30):
- *   自分のデッキから、〈ラプラス・ダークネス〉1枚を公開し、手札に加える。そしてデッキをシャッフルする。
+ * ラプラス・ダークネス (hBP07-073) 紫・1st・HP170
+ * コラボエフェクト「ライブだー！！！！！！！！！」: このターン自身のアーツ必要無色-2
+ * アーツ「吾輩の歌聴いてくれる奴いるううう！？！？」(30): デッキから〈ラプラス・ダークネス〉1枚サーチ
  */
 export default {
   number: 'hBP07-073',
+  ai: { collabValue: () => 45 },
   collabEffect: {
     name: 'ライブだー！！！！！！！！！',
     *run(ctx) {
-      const me = ctx.sourceHolomem;
-      ctx.addTurnModifier({
-        kind: 'artCostReduce',
-        color: '無色',
-        amount: 2,
-        ownerIdx: ctx.playerIdx,
-        match: (h) => h === me,
-        description: `このターン、${me.stack[0].name} のアーツ必要 無色-2`,
+      yield* ctx.buffHolomems({
+        select: 'self', kind: 'artCostReduce', amount: 2,
+        extra: { color: '無色' },
+        description: `このターン、${ctx.sourceHolomem.stack[0].name} のアーツ必要 無色-2`,
       });
     },
   },
   arts: {
     '吾輩の歌聴いてくれる奴いるううう！？！？': {
       *run(ctx) {
-        const candidates = ctx.deckCards((c) => c.name === 'ラプラス・ダークネス');
-        const picked = yield ctx.chooseCard({
-          cards: candidates,
+        yield* ctx.searchDeckToHand({
+          match: { name: 'ラプラス・ダークネス' },
           title: 'デッキから〈ラプラス・ダークネス〉を選択',
-          optional: true,
-          skipLabel: '見つからなかったことにする',
         });
-        if (picked) {
-          ctx.removeFromDeck(picked);
-          ctx.addToHand(picked, { reveal: true });
-        }
-        ctx.shuffleDeck();
       },
     },
   },

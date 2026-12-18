@@ -1,70 +1,41 @@
-/**
- * 風真いろは (hBP06-003) 推しホロメン・緑
- *
- * 推しスキル「迷ったらまず実行！」[ホロパワー：-2][ターンに1回]:
- *   自分のエールデッキの上から1枚を、自分の
- *   [BuzzホロメンかBuzzホロメンからBloomしている〈風真いろは〉]に送る。
- *   → 対象 (Q501/Q502): ①Buzzホロメン（top が Buzz・名前は問わない。〈風真いろは〉以外でも可）、
- *     または ②top が〈風真いろは〉で、その真下(stack[1])が Buzzホロメン（Buzzから Bloomした風真いろは）。
- *
- * SP推しスキル「アルティメットつよつよござる」[ホロパワー：-2][ゲームに1回]:
- *   このターンの間、自分のステージのエール1枚につき、自分のステージの〈風真いろは〉全員のアーツ+10。
- *   その後、自分のステージにBuzzホロメンがいるなら、自分のデッキを3枚引く。
- *   → 発動時点のステージ上の総エール枚数 ×10 を、ステージの全〈風真いろは〉にこのターンの間付与。
- */
+/** 風真いろは (hBP06-003) 推しホロメン */
+import { nameIs } from '../core/effects/matchers.js';
 
-// 送付対象 (Q501/Q502): ①Buzzホロメン（top が Buzz・名前不問）、
-// または ②top が〈風真いろは〉で その真下(stack[1])が Buzzホロメン（Buzzから Bloomした風真いろは）。
-function isBuzzIroha(e) {
-  if (e.top.buzz) return true; // Buzzホロメン（〈風真いろは〉以外も可）
-  return e.top.name === '風真いろは' && !!e.holomem.stack[1]?.buzz;
-}
+const isBuzzIroha = (e, engine) => !!e.top.buzz || (nameIs(engine, e.top, '風真いろは') && !!e.holomem.stack[1]?.buzz);
 
 export default {
   number: 'hBP06-003',
-
+  ai: { roleTags: ['ramp', 'finisher', 'draw'], synergyWith: { names: ['風真いろは'] } },
   oshiSkill: {
-    canUse(engine, ownerIdx) {
+    canUse: () => true,
+    aiSkip(engine, ownerIdx) {
       const p = engine.state.players[ownerIdx];
-      if (p.cheerDeck.length === 0) return false; // 送るエールが無い
-      return engine._stagePositions(p)
-        .map((pos) => {
-          const h = engine._holomemAt(p, pos);
-          return { holomem: h, top: h.stack[0] };
-        })
-        .some(isBuzzIroha);
+      return !(p.cheerDeck.length > 0 && engine._stageHolomems(p).some((h) => isBuzzIroha({ holomem: h, top: h.stack[0] }, engine)));
     },
     *run(ctx) {
+      if (ctx.player.cheerDeck.length === 0) return;
+      if (ctx.holomems('self', (e) => isBuzzIroha(e, ctx.engine)).length === 0) return;
       const entry = yield ctx.chooseHolomem({
         side: 'self',
-        filter: isBuzzIroha,
+        filter: (e) => isBuzzIroha(e, ctx.engine),
         title: 'エールデッキの上から1枚を送る対象（Buzzの〈風真いろは〉）を選択',
       });
-      if (!entry) return;
-      ctx.sendCheerFromCheerDeckTop(entry.holomem);
+      if (entry) ctx.sendCheerFromCheerDeckTop(entry.holomem);
     },
   },
-
   spOshiSkill: {
     *run(ctx) {
-      // 発動時点のステージ上の総エール枚数を数える
-      let cheerCount = 0;
-      for (const { holomem } of ctx.holomems('self')) {
-        cheerCount += holomem.cheers.length;
-      }
-      const amount = cheerCount * 10;
-      if (amount > 0) {
-        ctx.addTurnModifier({
+      const cheerCount = ctx.holomems('self').reduce((s, e) => s + e.holomem.cheers.length, 0);
+      if (cheerCount > 0) {
+        yield* ctx.addTurnBuff({
+          target: { name: '風真いろは' },
+          select: 'all',
           kind: 'artsPlus',
-          amount,
-          ownerIdx: ctx.playerIdx,
-          match: (h) => h.stack[0].name === '風真いろは',
-          description: `このターン、ステージの〈風真いろは〉全員のアーツ+${amount}（エール${cheerCount}枚）`,
+          amount: cheerCount * 10,
+          description: `このターン、ステージの〈風真いろは〉全員のアーツ+${cheerCount * 10}（エール${cheerCount}枚）`,
         });
       }
-      // その後、ステージにBuzzホロメンがいるなら3ドロー
-      const hasBuzz = ctx.holomems('self', (e) => e.top.buzz).length > 0;
-      if (hasBuzz) ctx.draw(3);
+      if (ctx.findHolomems('self', { buzz: true }).length > 0) ctx.draw(3);
     },
   },
 };

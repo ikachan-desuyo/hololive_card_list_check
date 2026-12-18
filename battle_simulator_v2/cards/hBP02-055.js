@@ -1,47 +1,29 @@
-/**
- * 森カリオペ (hBP02-055) 紫・Debut・HP80（#EN #Myth #歌）
- * コラボエフェクト「ショータイム」:
- *   自分の手札のホロメン1枚をアーカイブできる：
- *   このターンの間、自分のステージの#Mythを持つホロメン1人のアーツ+20。
- * アーツ「マイステージ」(20): テキスト効果なし。
- */
+/** 森カリオペ (hBP02-055) 紫・Debut */
 export default {
   number: 'hBP02-055',
+  ai: {
+    synergyWith: { tags: ['Myth'] },
+    confirmValue: ({ engine, idx }) => (engine.state.players[idx].hand.length >= 2 ? 8 : -5),
+  },
   collabEffect: {
     name: 'ショータイム',
     *run(ctx) {
-      // コスト: 手札のホロメン1枚をアーカイブ（任意=「できる」）
-      const handHolomems = ctx.player.hand.filter((c) => c.kind === 'holomen');
-      if (handHolomems.length === 0) return;
-      // 強化対象となる#Mythホロメンがいなければ意味がない
-      const hasMyth = ctx.holomems('self', (e) => ctx.hasTag(e.top, 'Myth')).length > 0;
-      if (!hasMyth) return;
-
-      const ok = yield ctx.confirm('手札のホロメン1枚をアーカイブして #Myth ホロメン1人のアーツ+20しますか？');
-      if (!ok) return;
-
-      const cost = yield ctx.chooseCard({
-        cards: handHolomems,
-        title: 'コスト: アーカイブする手札のホロメンを選択',
+      if (ctx.holomems('self', { tag: 'Myth' }).length === 0) return;
+      const paid = yield* ctx.payCost({
+        type: 'hand',
+        match: { kind: 'holomen' },
+        count: 1,
+        optional: true,
+        title: '手札のホロメン1枚をアーカイブして #Myth ホロメン1人のアーツ+20しますか？',
       });
-      if (!cost) return;
-      ctx.removeFromHand(cost);
-      ctx.player.archive.push(cost);
-      ctx.log(`${cost.name} をアーカイブした`);
-
-      const target = yield ctx.chooseHolomem({
-        side: 'self',
-        filter: (e) => ctx.hasTag(e.top, 'Myth'),
-        title: 'このターン アーツ+20する #Myth ホロメンを選択',
-      });
-      if (!target) return;
-      const chosen = target.holomem;
-      ctx.addTurnModifier({
+      if (!paid.paid) return;
+      yield* ctx.buffHolomems({
+        target: { tag: 'Myth' },
+        select: 'choose',
+        count: 1,
         kind: 'artsPlus',
         amount: 20,
-        ownerIdx: ctx.playerIdx,
-        match: (h) => h === chosen,
-        description: `このターン、${chosen.stack[0].name} のアーツ+20`,
+        title: 'このターン アーツ+20する #Myth ホロメンを選択',
       });
     },
   },

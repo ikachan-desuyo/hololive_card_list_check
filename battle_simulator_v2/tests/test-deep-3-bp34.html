@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>DeepCheck-3 hBP03 / hBP04 全文面精査テスト</title>
+  <style>
+    body { font-family: 'Segoe UI', sans-serif; max-width: 960px; margin: 2em auto; background: #1b1b2f; color: #eee; }
+    .pass { color: #6ee76e; }
+    .fail { color: #ff6b6b; font-weight: bold; }
+    #summary { font-size: 1.3em; margin: 1em 0; }
+    li { margin: 3px 0; }
+  </style>
+</head>
+<body>
+  <h1>🧪 DeepCheck-3 hBP03・hBP04 全文面精査テスト</h1>
+  <div id="summary">実行中...</div>
+  <ul id="results"></ul>
+  <script type="module">
+    import { CardKind, CardLibrary } from '../core/cards.js';
+    import { Engine } from '../core/engine.js';
+    import { EffectRegistry } from '../core/effects/registry.js';
+    import { EffectContext } from '../core/effects/context.js';
+    import { createRng } from '../core/rng.js';
+    import { IMPLEMENTED } from '../cards/index.js';
+
+    const results = [];
+    const failed = [];
+    function assert(cond, msg) { if (!cond) throw new Error(msg); }
+    function assertEq(actual, expected, msg) {
+      if (actual !== expected) throw new Error(`${msg}: expected=${JSON.stringify(expected)}, actual=${JSON.stringify(actual)}`);
+    }
+    async function test(name, fn) {
+      try { await fn(); results.push({ name, ok: true }); }
+      catch (e) { results.push({ name, ok: false, error: e.message || String(e) }); failed.push(name); }
+    }
+
+    function fakeCard(o = {}) {
+      return {
+        id: o.id || o.number || 'F-001',
+        number: o.number || 'F-001',
+        name: o.name || 'テストホロメン',
+        kind: o.kind || CardKind.HOLOMEN,
+        rawType: o.rawType || 'ホロメン',
+        color: o.color ?? '白',
+        hp: o.hp ?? 200,
+        bloomLevel: o.bloomLevel ?? 'Debut',
+        batonTouch: o.batonTouch || ['無色'],
+        tags: o.tags || [],
+        arts: o.arts || [],
+        keywords: o.keywords || [],
+        oshiSkills: o.oshiSkills || [],
+        supportType: o.supportType || null,
+        life: o.life ?? 5,
+      };
+    }
+
+    function makeCheer(color = '赤', id = 'c1') {
+      return { id, number: 'hY01-001', name: `${color}エール`, kind: CardKind.CHEER, color };
+    }
+
+    function makeEngine(lib) {
+      const reg = new EffectRegistry();
+      const e = new Engine({ registry: reg, library: lib, rng: createRng(42) });
+      e.state = {
+        turn: 2,
+        firstPlayer: 0,
+        turnPlayer: 0,
+        step: 'main',
+        modifiers: [],
+        log: [],
+        winner: null,
+        players: [0, 1].map((i) => ({
+          name: `P${i}`,
+          oshi: fakeCard({ number: 'F-OSHI', name: '別推し', kind: CardKind.OSHI, life: 5 }),
+          center: null,
+          collab: null,
+          back: [],
+          hand: [],
+          deck: [],
+          archive: [],
+          cheerDeck: [],
+          holoPower: [],
+          life: [],
+          supportsPlayedThisTurn: [],
+          turnCount: 1,
+          usedOshiSkillThisTurn: 0,
+          usedSpOshiSkillThisGame: false,
+          oncePerTurnFlags: {},
+        })),
+      };
+      return e;
+    }
+
+    function stepOnce(gen) {
+      return gen.next();
+    }
+
+    async function main() {
+      const lib = new CardLibrary();
+      await lib.load('../../json_file/card_data.json');
+      const bp34 = [...IMPLEMENTED].filter((n) => n.startsWith('hBP03-') || n.startsWith('hBP04-')).sort();
+
+      await test('1. hBP03/hBP04 全164モジュールが EffectRegistry でロード可能', async () => {
+        const reg = new EffectRegistry();
+        await reg.preload(bp34, lib);
+        assertEq(bp34.length, 164, 'IMPLEMENTED hBP03/04 count');
+        for (const n of bp34) {
+          assert(!!reg.get(n), `loaded ${n}`);
+        }
+      });
+
+      await test('2. hBP03-020 SSSSR: エールデッキ0枚なら選択を出さず終了', async () => {
+        const e = makeEngine(lib);
+        await e.registry.preload(['hBP03-020'], lib);
+        const p0 = e.state.players[0];
+        const botan = e._createHolomem(lib.getByNumber('hBP03-020'), 0);
+        const backBotan = e._createHolomem(lib.getByNumber('hBP03-020'), 0);
+        p0.center = botan;
+        p0.back = [backBotan];
+        p0.cheerDeck = [];
+        const ctx = new EffectContext(e, 0, { sourceHolomem: botan });
+        const r = stepOnce(e.registry.get('hBP03-020').bloomEffect.run(ctx));
+        assertEq(r.done, true, 'must return immediately when cheerDeck empty');
+      });
+
+      await test('3. hBP03-038 遊びの時間だー！: stack[1] なし時は不発、Debut から Bloom 時は発動', async () => {
+        const e = makeEngine(lib);
+        await e.registry.preload(['hBP03-038'], lib);
+        const p0 = e.state.players[0];
+        const mococo = e._createHolomem(lib.getByNumber('hBP03-038'), 0);
+        p0.center = mococo;
+        p0.deck = [fakeCard({ name: 'フワワ・アビスガード', bloomLevel: '1st' })];
+        // stack[1] なし
+        let r = stepOnce(e.registry.get('hBP03-038').bloomEffect.run(new EffectContext(e, 0, { sourceHolomem: mococo })));
+        assertEq(r.done, true, 'must skip when stack[1] missing');
+        // 1st から (不正な非Debut)
+        mococo.stack.push(fakeCard({ name: 'モココ・アビスガード', bloomLevel: '1st' }));
+        r = stepOnce(e.registry.get('hBP03-038').bloomEffect.run(new EffectContext(e, 0, { sourceHolomem: mococo })));
+        assertEq(r.done, true, 'must skip when prev is 1st');
+        // Debut から
+        mococo.stack[1] = fakeCard({ name: 'モココ・アビスガード', bloomLevel: 'Debut' });
+        r = stepOnce(e.registry.get('hBP03-038').bloomEffect.run(new EffectContext(e, 0, { sourceHolomem: mococo })));
+        assertEq(r.done, false, 'must prompt deck search when bloomed from Debut');
+        assertEq(r.value.kind, 'chooseCard', 'prompt kind');
+      });
+
+      await test('4. hBP03-070 最後まで見ててね、わためいと！: エールデッキ0枚なら終了', async () => {
+        const e = makeEngine(lib);
+        await e.registry.preload(['hBP03-070'], lib);
+        const p0 = e.state.players[0];
+        const watame = e._createHolomem(lib.getByNumber('hBP03-070'), 0);
+        p0.center = watame;
+        p0.back = [e._createHolomem(lib.getByNumber('hBP03-070'), 0)];
+        p0.cheerDeck = [];
+        const r = stepOnce(e.registry.get('hBP03-070').arts['最後まで見ててね、わためいと！'].run(new EffectContext(e, 0, { sourceHolomem: watame })));
+        assertEq(r.done, true, 'must return immediately when cheerDeck empty');
+      });
+
+      await test('5. hBP03-095 ホロキャップ: 相手から特殊ダメージを防御（ターン不問でattacker判定＋従来互換）', async () => {
+        const e = makeEngine(lib);
+        await e.registry.preload(['hBP03-095'], lib);
+        const p0 = e.state.players[0];
+        const p1 = e.state.players[1];
+        const host = e._createHolomem(fakeCard({ name: 'Debutテスト', bloomLevel: 'Debut' }), 0);
+        const ownAtk = e._createHolomem(fakeCard({ name: '味方' }), 0);
+        const oppAtk = e._createHolomem(fakeCard({ name: '相手' }), 1);
+        p0.center = host;
+        p0.back = [ownAtk];
+        p1.center = oppAtk;
+        const imm = e.registry.get('hBP03-095').attached.damageImmune;
+
+        e.state.turnPlayer = 0; // 自ターン
+        assertEq(imm(host, 'center', e, 'special', oppAtk), true, 'blocks opp special on own turn');
+        assertEq(imm(host, 'center', e, 'special', ownAtk), false, 'does not block self special on own turn');
+        assertEq(imm(host, 'center', e, 'arts', oppAtk), false, 'does not block arts');
+
+        e.state.turnPlayer = 1; // 相手ターン
+        assertEq(imm(host, 'center', e, 'special', ownAtk), false, 'does not block self special on opp turn');
+        assertEq(imm(host, 'center', e, 'special'), true, 'fallback without attacker on opp turn');
+      });
+
+      await test('6. hBP04-031 海を越えたお茶会: ギフトとして auraArtsPlus で+30付与', async () => {
+        const e = makeEngine(lib);
+        await e.registry.preload(['hBP04-031'], lib);
+        const p0 = e.state.players[0];
+        const p1 = e.state.players[1];
+        const cecilia = e._createHolomem(lib.getByNumber('hBP04-031'), 0);
+        const ally = e._createHolomem(fakeCard({ name: '味方' }), 0);
+        p0.center = cecilia;
+        p0.back = [ally];
+        p1.center = e._createHolomem(fakeCard({ name: 'EN相手', tags: ['EN'] }), 1);
+
+        const def = e.registry.get('hBP04-031');
+        assertEq(def.auraArtsPlus(cecilia, cecilia, e), 0, '0 without JP/ID');
+        p1.center = e._createHolomem(fakeCard({ name: 'JP相手', tags: ['JP'] }), 1);
+        assertEq(def.auraArtsPlus(cecilia, cecilia, e), 30, '+30 with JP');
+        assertEq(def.auraArtsPlus(cecilia, ally, e), 0, 'only applies to self');
+        p1.center = e._createHolomem(fakeCard({ name: 'ID相手', tags: ['ID'] }), 1);
+        assertEq(def.auraArtsPlus(cecilia, cecilia, e), 30, '+30 with ID');
+      });
+
+      await test('7. hBP04-048 ユニーリアの令嬢: エールデッキ0枚なら終了', async () => {
+        const e = makeEngine(lib);
+        await e.registry.preload(['hBP04-048'], lib);
+        const p0 = e.state.players[0];
+        const lamy = e._createHolomem(lib.getByNumber('hBP04-048'), 0);
+        lamy.attachments.push(lib.getByNumber('hBP04-106'));
+        p0.center = lamy;
+        p0.cheerDeck = [];
+        const r = stepOnce(e.registry.get('hBP04-048').bloomEffect.run(new EffectContext(e, 0, { sourceHolomem: lamy })));
+        assertEq(r.done, true, 'must return immediately when cheerDeck empty');
+      });
+
+      await test('8. hBP04-102 やめなー: バックで相手ダメージ無効、自傷は通す', async () => {
+        const e = makeEngine(lib);
+        await e.registry.preload(['hBP04-102'], lib);
+        const p0 = e.state.players[0];
+        const p1 = e.state.players[1];
+        const host = e._createHolomem(fakeCard({ name: '5期1st', bloomLevel: '1st', tags: ['5期生'] }), 0);
+        const ownAtk = e._createHolomem(fakeCard({ name: '味方' }), 0);
+        const oppAtk = e._createHolomem(fakeCard({ name: '相手' }), 1);
+        p0.center = ownAtk;
+        p0.back = [host];
+        p1.center = oppAtk;
+        const imm = e.registry.get('hBP04-102').attached.damageImmune;
+
+        e.state.turnPlayer = 0;
+        assertEq(imm(host, 'back', e, 'special', oppAtk), true, 'blocks opp damage on own turn');
+        assertEq(imm(host, 'back', e, 'special', ownAtk), false, 'does not block self damage');
+        assertEq(imm(host, 'center', e, 'special', oppAtk), false, 'only at back');
+        e.state.turnPlayer = 1;
+        assertEq(imm(host, 'back', e, 'arts', oppAtk), true, 'blocks opp arts at back');
+        assertEq(imm(host, 'back', e, 'arts'), true, 'fallback without attacker on opp turn');
+      });
+
+      await test('9. confirm前ガード徹底確認 (hBP03-017/019/021, hBP04-025/053/065/066)', async () => {
+        const nums = ['hBP03-017', 'hBP03-019', 'hBP03-021', 'hBP04-025', 'hBP04-053', 'hBP04-065', 'hBP04-066'];
+        const e = makeEngine(lib);
+        await e.registry.preload(nums, lib);
+        const p0 = e.state.players[0];
+
+        // hBP03-017: 推し別 → confirm出ない
+        const b17 = e._createHolomem(lib.getByNumber('hBP03-017'), 0);
+        p0.collab = b17; p0.cheerDeck = [makeCheer('緑')];
+        assertEq(stepOnce(e.registry.get('hBP03-017').collabEffect.run(new EffectContext(e, 0, { sourceHolomem: b17 }))).done, true, '03-017 oshi guard');
+
+        // hBP03-019: バックエールなし・SSRBなし → confirm出ない
+        const b19 = e._createHolomem(lib.getByNumber('hBP03-019'), 0);
+        p0.center = b19; p0.back = [];
+        assertEq(stepOnce(e.registry.get('hBP03-019').bloomEffect.run(new EffectContext(e, 0, { sourceHolomem: b19 }))).done, true, '03-019 cost guard');
+
+        // hBP03-021: 推し別 → confirm出ない
+        const b21 = e._createHolomem(lib.getByNumber('hBP03-021'), 0);
+        p0.center = b21;
+        assertEq(stepOnce(e.registry.get('hBP03-021').arts['神エイム'].run(new EffectContext(e, 0, { sourceHolomem: b21 }))).done, true, '03-021 oshi guard');
+
+        // hBP04-025: 推し別／エール不足／バック不足 → confirm出ない
+        const r25 = e._createHolomem(lib.getByNumber('hBP04-025'), 0);
+        p0.center = r25; r25.cheers = [makeCheer('緑'), makeCheer('緑')]; p0.back = [b17];
+        assertEq(stepOnce(e.registry.get('hBP04-025').arts['御後がよろしいようで'].run(new EffectContext(e, 0, { sourceHolomem: r25 }))).done, true, '04-025 oshi guard');
+        p0.oshi = fakeCard({ name: '儒烏風亭らでん', kind: CardKind.OSHI });
+        assertEq(stepOnce(e.registry.get('hBP04-025').arts['御後がよろしいようで'].run(new EffectContext(e, 0, { sourceHolomem: r25 }))).done, true, '04-025 back<2 guard');
+
+        // hBP04-053: ホロパワー0 → confirm出ない
+        const s53 = e._createHolomem(lib.getByNumber('hBP04-053'), 0);
+        p0.holoPower = [];
+        assertEq(stepOnce(e.registry.get('hBP04-053').arts['思い出の栞'].run(new EffectContext(e, 0, { sourceHolomem: s53 }))).done, true, '04-053 hp=0 guard');
+
+        // hBP04-065: 赤エールなし → confirm出ない
+        const bi65 = e._createHolomem(lib.getByNumber('hBP04-065'), 0);
+        bi65.cheers = [makeCheer('紫')];
+        assertEq(stepOnce(e.registry.get('hBP04-065').bloomEffect.run(new EffectContext(e, 0, { sourceHolomem: bi65 }))).done, true, '04-065 red cheer guard');
+
+        // hBP04-066: 手札0枚 → confirm出ない
+        const bi66 = e._createHolomem(lib.getByNumber('hBP04-066'), 0);
+        p0.hand = [];
+        assertEq(stepOnce(e.registry.get('hBP04-066').bloomEffect.run(new EffectContext(e, 0, { sourceHolomem: bi66 }))).done, true, '04-066 hand=0 guard');
+      });
+
+      const ul = document.getElementById('results');
+      const summary = document.getElementById('summary');
+      for (const r of results) {
+        const li = document.createElement('li');
+        li.className = r.ok ? 'pass' : 'fail';
+        li.textContent = (r.ok ? '✅ ' : '❌ ') + r.name + (r.error ? ` — ${r.error}` : '');
+        ul.appendChild(li);
+      }
+      summary.textContent = failed.length === 0
+        ? `✅ ALL TESTS PASSED (${results.length}件)`
+        : `❌ ${failed.length}件失敗 / ${results.length}件`;
+      summary.id = failed.length === 0 ? 'all-passed' : 'has-failures';
+    }
+
+    main().catch((e) => {
+      const summary = document.getElementById('summary');
+      summary.textContent = '❌ テスト実行自体が失敗: ' + e.message;
+      summary.id = 'has-failures';
+      console.error(e);
+    });
+  </script>
+</body>
+</html>

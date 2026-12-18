@@ -1,18 +1,11 @@
-/**
- * 雪花ラミィ Debut (hBP04-043)
- * アーツ「こんらみ～」: 相手のホロメン1人に特殊ダメージ10を与える。
- * ただし、ダウンしても相手のライフは減らない。
- */
+/** 雪花ラミィ (hBP04-043) 青・Debut */
 export default {
   number: 'hBP04-043',
+  ai: { roleTags: ['removal'] },
   arts: {
     'こんらみ～': {
       *run(ctx) {
-        const target = yield ctx.chooseHolomem({
-          side: 'opp',
-          title: '特殊ダメージ10を与える相手ホロメンを選択',
-        });
-        if (target) yield* ctx.dealSpecialDamage(target, 10, { noLifeOnDown: true });
+        yield* ctx.dealSpecialDamageTo({ side: 'opp', amount: 10, noLifeOnDown: true });
       },
     },
   },

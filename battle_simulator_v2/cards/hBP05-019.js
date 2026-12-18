@@ -1,31 +1,23 @@
-/**
- * アイラニ・イオフィフティーン (hBP05-019) 緑・Debut・HP90（#ID1期生）
- * コラボエフェクト「イオフィとおでかけ」(13.2):
- *   このホロメンのエール1枚をアーカイブできる：自分の#ID1期生を持つホロメン1人のHP30回復。
- *   → コラボした時に誘発。「できる」なのでコスト（エール1枚アーカイブ）は任意。
- * アーツ「君といる時間」(30): テキスト効果なし。
- */
+/** アイラニ・イオフィフティーン (hBP05-019) 緑・Debut */
 export default {
   number: 'hBP05-019',
+  ai: { roleTags: ['wall'], synergyWith: { tags: ['ID1期生'] } },
   collabEffect: {
     name: 'イオフィとおでかけ',
     *run(ctx) {
-      const self = ctx.sourceHolomem;
-      if (!self || self.cheers.length === 0) return;
-      const cheer = yield ctx.chooseCard({
-        cards: [...self.cheers],
-        title: 'コスト: アーカイブするエールを選択（任意）',
+      const paid = yield* ctx.payCost({
+        type: 'selfCheer',
+        count: 1,
         optional: true,
-        skipLabel: 'アーカイブしない',
+        title: 'コスト: アーカイブするエールを選択（任意）',
       });
-      if (!cheer) return;
-      yield* ctx.archiveCheer(self, cheer);
-      const target = yield ctx.chooseHolomem({
-        side: 'self',
-        filter: (e) => ctx.hasTag(e.top, 'ID1期生'),
+      if (!paid.paid) return;
+      yield* ctx.healHolomems({
+        target: { tag: 'ID1期生' },
+        amount: 30,
+        count: 1,
         title: 'HP30回復する #ID1期生 のホロメンを選択',
       });
-      if (target) ctx.heal(target.holomem, 30);
     },
   },
 };

@@ -1,65 +1,74 @@
-/**
- * 獅白ぼたん (hBP03-019) 緑・1st・HP130（#JP #5期生 #ケモミミ #シューター）
- * ブルームエフェクト「歌う事は楽しい事」:
- *   自分のバックホロメンのエール1枚をアーカイブできる：
- *   相手のセンターホロメンかコラボホロメンに特殊ダメージ30を与える。
- *   このブルームエフェクトはターンに1回しか使えない。
- * アーツ「じゅるり」(30):
- *   自分の手札の〈角巻わため〉1枚を公開し、デッキの下に戻せる：このホロメンのHP20回復。
- */
+/** 獅白ぼたん (hBP03-019) 緑・1st */
 export default {
   number: 'hBP03-019',
+  ai: {
+    roleTags: ['removal'],
+    synergyWith: { names: ['角巻わため'] },
+    confirmValue: ({ engine, idx }) => {
+      const opp = engine.state.players[1 - idx];
+      return opp.center || opp.collab ? 8 : -5;
+    },
+  },
   bloomEffect: {
     name: '歌う事は楽しい事',
     *run(ctx) {
-      // ターンに1回しか使えない（同名を同ターンに複数Bloomしても1回まで）
-      if (ctx.oncePerTurnUsed('hBP03-019:歌う事は楽しい事')) {
-        ctx.log('ブルームエフェクト「歌う事は楽しい事」はこのターン既に使用済み');
-        return;
+      if (ctx.oncePerTurnUsed('hBP03-019:歌う事は楽しい事')) return;
+      const hasBackCheer = ctx.holomems('self', (e) => e.pos.zone === 'back' && e.holomem.cheers.length > 0).length > 0;
+      let paid = { paid: false };
+      if (hasBackCheer) {
+        paid = yield* ctx.payCost({
+          type: 'stageCheer',
+          from: { zone: 'back' },
+          count: 1,
+          optional: true,
+          title: 'バックホロメンのエール1枚をアーカイブして相手に特殊ダメージ30を与えますか？',
+        });
+      } else {
+        // Q356: バックにエールが無くても〈SSRB〉等の置換ファンを身代わりにアーカイブ可能
+        const reps = (ctx.sourceHolomem?.attachments || []).filter(
+          (att) => ctx.engine.registry.get(att.number)?.cheerArchiveReplace,
+        );
+        if (reps.length > 0) {
+          const ok = yield ctx.confirm('バックにエールがないため、かわりに〈SSRB〉をアーカイブして相手に特殊ダメージ30を与えますか？', 'アーカイブする', 'しない');
+          if (ok) {
+            const rep = reps.length === 1 ? reps[0] : yield ctx.chooseCard({ cards: reps, title: '身代わりにアーカイブするカードを選択' });
+            if (rep) {
+              const ai = ctx.sourceHolomem.attachments.indexOf(rep);
+              if (ai !== -1) {
+                ctx.sourceHolomem.attachments.splice(ai, 1);
+                ctx.player.archive.push(rep);
+                ctx.log(`${ctx.sourceHolomem.stack[0].name}: バックにエールなし → かわりに${rep.name}をアーカイブ`);
+                paid = { paid: true, items: [rep], count: 1 };
+              }
+            }
+          }
+        }
       }
-      // エールを持つ自分のバックホロメン
-      const backsWithCheer = ctx.holomems('self', (e) => e.pos.zone === 'back' && e.holomem.cheers.length > 0);
-      if (backsWithCheer.length === 0) return;
-      const ok = yield ctx.confirm('バックホロメンのエール1枚をアーカイブして相手に特殊ダメージ30を与えますか？');
-      if (!ok) return;
-      // どのバックホロメンのエールをアーカイブするか
-      const backSel = yield ctx.chooseHolomem({
-        side: 'self',
-        filter: (e) => e.pos.zone === 'back' && e.holomem.cheers.length > 0,
-        title: 'エールをアーカイブするバックホロメンを選択',
-      });
-      if (!backSel) return;
-      const cheer = yield ctx.chooseCard({
-        cards: backSel.holomem.cheers,
-        title: 'アーカイブするエールを選択',
-      });
-      if (!cheer) return;
+      if (!paid.paid) return;
       ctx.markOncePerTurn('hBP03-019:歌う事は楽しい事');
-      yield* ctx.archiveCheer(backSel.holomem, cheer);
-      // 相手のセンターホロメンかコラボホロメンに特殊ダメージ30
-      const target = yield ctx.chooseHolomem({
-        side: 'opp',
-        filter: (e) => e.pos.zone === 'center' || e.pos.zone === 'collab',
+      yield* ctx.dealSpecialDamageTo({
+        target: { zone: ['center', 'collab'] },
+        amount: 30,
         title: '特殊ダメージ30を与える相手ホロメンを選択（センターかコラボ）',
       });
-      if (target) yield* ctx.dealSpecialDamage(target, 30);
     },
   },
   arts: {
     'じゅるり': {
       *run(ctx) {
-        const watames = ctx.player.hand.filter((c) => c.name === '角巻わため');
-        if (watames.length === 0) return;
+        if (!ctx.hasCards('hand', { name: '角巻わため' })) return;
         const ok = yield ctx.confirm('手札の〈角巻わため〉1枚を公開しデッキの下に戻してHP20回復しますか？');
         if (!ok) return;
-        const picked = yield ctx.chooseCard({
-          cards: watames,
+        const [picked] = yield* ctx.returnCardsToDeck({
+          from: 'hand',
+          match: { name: '角巻わため' },
+          count: 1,
+          dest: 'bottom',
+          reveal: true,
+          order: false,
           title: 'デッキの下に戻す〈角巻わため〉を選択（公開）',
         });
         if (!picked) return;
-        ctx.removeFromHand(picked);
-        ctx.log(`${ctx.player.name}: 角巻わため を公開しデッキの下に戻した`);
-        ctx.deckToBottom([picked]);
         ctx.heal(ctx.sourceHolomem, 20);
       },
     },

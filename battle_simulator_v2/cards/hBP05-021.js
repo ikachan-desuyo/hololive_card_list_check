@@ -1,25 +1,17 @@
-/**
- * アイラニ・イオフィフティーン (hBP05-021) 緑・1st・HP140（#ID1期生）
- * ブルームエフェクト「Hello beb!」: 自分のアーカイブのエール1枚をこのホロメンに送れる。
- * アーツ「抹茶めっちゃ好き」(40): テキスト効果なし。
- */
+/** アイラニ・イオフィフティーン (hBP05-021) 緑・1st */
 export default {
   number: 'hBP05-021',
+  ai: { roleTags: ['ramp'] },
   bloomEffect: {
     name: 'Hello beb!',
     *run(ctx) {
-      const cheers = ctx.player.archive.filter((c) => c.kind === 'cheer');
-      if (cheers.length === 0 || !ctx.sourceHolomem) return;
-      const picked = yield ctx.chooseCard({
-        cards: cheers,
-        title: 'このホロメンに送るエールを選択（アーカイブ・任意）',
+      if (!ctx.sourceHolomem) return;
+      yield* ctx.sendCheerFromArchive({
+        target: { self: true },
+        count: 1,
         optional: true,
-        skipLabel: '送らない',
+        title: 'このホロメンに送るエールを選択（アーカイブ・任意）',
       });
-      if (picked) {
-        ctx.removeFromArchive(picked);
-        ctx.attachCheer(picked, ctx.sourceHolomem);
-      }
     },
   },
 };

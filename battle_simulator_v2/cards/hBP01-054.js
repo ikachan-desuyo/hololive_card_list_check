@@ -1,20 +1,25 @@
-/**
- * アイラニ・イオフィフティーン 1st (hBP01-054)
- * ブルームエフェクト「緑の光が広がる海」:
- * 自分のエールデッキの上から1枚を、自分の〈アイラニ・イオフィフティーン〉以外の
- * #IDを持つホロメンに送る。
- */
+/** アイラニ・イオフィフティーン (hBP01-054) 緑・1st */
 export default {
   number: 'hBP01-054',
+  ai: { roleTags: ['ramp'], synergyWith: { tags: ['ID'] } },
   bloomEffect: {
     name: '緑の光が広がる海',
     *run(ctx) {
+      if (ctx.player.cheerDeck.length === 0) return;
+      const filter = (e) => ctx.hasTag(e.top, 'ID') && !ctx.nameIs(e.top, 'アイラニ・イオフィフティーン');
+      if (ctx.holomems('self', filter).length === 0) return;
+      // Q65/Q76 準拠: エールの色を確認してから送るホロメンを選ぶ
+      const [cheer] = ctx.lookTopCheerDeck(1);
+      if (!cheer) return;
+      ctx.flashReveal(cheer);
+      ctx.log(`${ctx.player.name}: エールデッキから ${cheer.name} を公開`);
       const target = yield ctx.chooseHolomem({
         side: 'self',
-        filter: (e) => ctx.hasTag(e.top, 'ID') && e.top.name !== 'アイラニ・イオフィフティーン',
-        title: 'エールデッキの上から1枚を送るホロメンを選択',
+        filter,
+        title: `公開した ${cheer.name} を送るホロメンを選択`,
       });
-      if (target) ctx.sendCheerFromCheerDeckTop(target.holomem);
+      if (target) ctx.sendRevealedCheer(cheer, target.holomem);
+      else ctx.cheerDeckToBottom([cheer]);
     },
   },
 };

@@ -1,14 +1,11 @@
-/**
- * 猫又おかゆ (hBP05-041) 青・Debut・HP100（#ゲーマーズ）
- * アーツ「ぐるぐる～」(20): 相手のセンターホロメンに特殊ダメージ10を与える。
- */
+/** 猫又おかゆ (hBP05-041) 青・Debut */
 export default {
   number: 'hBP05-041',
+  ai: { roleTags: ['removal'] },
   arts: {
     'ぐるぐる～': {
       *run(ctx) {
-        const center = ctx.holomems('opp', (e) => e.pos.zone === 'center')[0];
-        if (center) yield* ctx.dealSpecialDamage(center, 10);
+        yield* ctx.dealSpecialDamageTo({ target: { zone: 'center' }, side: 'opp', amount: 10, select: 'unique' });
       },
     },
   },

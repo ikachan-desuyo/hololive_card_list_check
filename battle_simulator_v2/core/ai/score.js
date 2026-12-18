@@ -44,14 +44,26 @@ function cardKeepValue(card, engine = null, idx = -1) {
   return v;
 }
 
-/** サポートカードの価値（デッキプロファイルのヒント ＞ カード定義 ai.supportValue ＞ テキスト汎用評価） */
+/** カード定義 ai.* の数値または関数ヒントを安全に解決する（未定義なら null） */
+function resolveHint(hint, ctx) {
+  if (hint == null) return null;
+  const v = typeof hint === 'function' ? hint(ctx) : hint;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** サポートカードの価値（デッキプロファイルのヒント ＞ カード定義 ai.playValue / ai.supportValue ＞ テキスト汎用評価） */
 function supportValue(engine, p, card) {
   const def = engine.registry.get(card.number);
+  const idx = engine.state.players.indexOf(p);
+  const opp = idx >= 0 ? engine.state.players[1 - idx] : null;
   // デッキプロファイルの「使いどころ」ヒント（デッキ文脈はカード単体ヒントより強い）
-  const prof = gamePlanOf(engine, engine.state.players.indexOf(p)).profile;
+  const prof = gamePlanOf(engine, idx).profile;
   const hint = prof?.supportHints?.[card.number];
-  if (hint != null) return typeof hint === 'function' ? hint({ engine, player: p, card }) : hint;
-  if (def?.ai?.supportValue) return def.ai.supportValue({ engine, player: p, card });
+  if (hint != null) return typeof hint === 'function' ? hint({ engine, player: p, card, opp }) : hint;
+  const pv = resolveHint(def?.ai?.playValue, { engine, player: p, card, opp });
+  if (pv != null) return pv;
+  if (def?.ai?.supportValue) return def.ai.supportValue({ engine, player: p, card, opp });
   const text = card.supportText || '';
   // 用途ゲート（ポケカAI Decision Gate の移植・ホロカ流に調整。docs/AI_REFERENCE_POKEMON.md ②）:
   // 引きずり出し系（相手のセンターとバックを交代させる。じゃあ敵だね等）の価値は
@@ -121,7 +133,8 @@ export function isDevelopSupport(engine, card) {
   const def = engine.registry.get(card.number);
   if (!def?.support) return false; // 効果未実装は対象外
   if (card.limited) return false;  // LIMITEDは1ターン1枚の枠を消費する→貪欲化しない（他の重要なLIMITED支援を潰さない）
-  if (def.ai?.developSupport != null) return !!def.ai.developSupport; // カード定義で明示があれば従う
+  if (def.ai?.develop != null) return !!def.ai.develop; // §4.6 標準スキーマ
+  if (def.ai?.developSupport != null) return !!def.ai.developSupport; // 旧スキーマ互換
   const text = card.supportText || '';
   if (!/(ステージに出す|登場させ)/.test(text)) return false;
   if (/(引く|ドロー|手札に加える)/.test(text)) return false; // ドロー/サーチ主体は対象外
@@ -410,10 +423,9 @@ function scoreMainActions(engine, idx, pending, out) {
         const top = h.stack[0];
         const hpGain = (newCard.hp || 0) - (top.hp || 0);
         const bdef = engine.registry.get(newCard.number);
-        // ブルームエフェクトの価値: カード定義 ai.bloomValue 優先、無ければ「効果あり=+40」
-        const effVal = bdef?.ai?.bloomValue
-          ? bdef.ai.bloomValue({ engine, player: p, card: newCard, holomem: h })
-          : (bdef?.bloomEffect ? 40 : 0);
+        // ブルームエフェクトの価値: カード定義 ai.bloomValue（数値または関数）優先、無ければ「効果あり=+40」
+        const bv = resolveHint(bdef?.ai?.bloomValue, { engine, player: p, card: newCard, holomem: h });
+        const effVal = bv != null ? bv : (bdef?.bloomEffect ? 40 : 0);
         // 火力の伸びは「今のエールで実際に出せる火力(即)」を重く、「火力上限(将来)」を軽く評価する。
         // → 燃料の無い大型2ndへの過大評価（ブルームしても撃てない）を防ぎつつ、育成の布石も少し評価。
         const bestEff = (card, arts) => {
@@ -541,11 +553,13 @@ function scoreMainActions(engine, idx, pending, out) {
         const skill = p.oshi.oshiSkills?.[opt.skillIndex];
         const odef = engine.registry.get(p.oshi.number);
         const skillDef = skill?.sp ? odef?.spOshiSkill : odef?.oshiSkill;
-        if (skillDef?.aiSkip && skillDef.aiSkip(engine, idx)) break;
-        // カード定義 ai.value 優先（状況に応じた価値）。無ければ既定:
+        const skipFn = skillDef?.aiSkip || skillDef?.ai?.aiSkip || odef?.ai?.aiSkip;
+        if (skipFn && (typeof skipFn === 'function' ? skipFn(engine, idx, skill) : !!skipFn)) break;
+        // カード定義 ai.playValue / ai.value（数値または関数）優先。無ければ既定:
         //   通常推しスキル(ターンに1回・再利用可)=18 / SP推しスキル(ゲームに1回・温存したい)=12。
-        if (skillDef?.ai?.value) score = skillDef.ai.value({ engine, idx, player: p });
-        else score = skill?.sp ? 12 : 18;
+        const opp = engine.state.players[1 - idx];
+        const sv = resolveHint(skillDef?.ai?.playValue ?? skillDef?.ai?.value, { engine, idx, player: p, opp, card: p.oshi });
+        score = sv != null ? sv : (skill?.sp ? 12 : 18);
         break;
       }
       default:
@@ -619,9 +633,11 @@ function scorePerformance(engine, idx, pending, out) {
 }
 
 /** 効果で「得る/選ぶ」カードの価値（種類を問わず同じ物差しで比較する） */
-function cardGainValue(engine, idx, card) {
+function cardGainValue(engine, idx, card, purpose = 'search') {
   if (!card) return 0;
   const p = engine.state.players[idx];
+  const def = engine.registry?.get?.(card.number);
+  const searchPriority = resolveHint(def?.ai?.searchPriority, { engine, player: p, card, purpose }) ?? 0;
   if (card.kind === 'holomen') {
     let v = holomenValue(card);
     const order = { Debut: 0, Spot: 0, '1st': 1, '2nd': 2 };
@@ -650,16 +666,24 @@ function cardGainValue(engine, idx, card) {
     }
     // デッキプロファイルのキーカード（主役ラインの部材等）はサーチ/取得で優先
     if (gamePlanOf(engine, idx).profile?.keyCards?.includes(card.number)) v += 15;
-    return v;
+    return v + searchPriority;
   }
   if (card.kind === 'support') {
     // デッキプロファイルのキーカードはサーチ/取得で優先（テーマの要を先に確保する）
     const prof = gamePlanOf(engine, idx).profile;
     const bonus = prof?.keyCards?.includes(card.number) ? 15 : 0;
-    return supportValue(engine, p, card) + bonus;
+    return supportValue(engine, p, card) + bonus + searchPriority;
   }
-  if (card.kind === 'cheer') return 15;
-  return 12;
+  if (card.kind === 'cheer') return 15 + searchPriority;
+  return 12 + searchPriority;
+}
+
+/** 破棄/戻し時の「捨てやすさ」補正（§4.6 discardCost: 高=切ってよい / 低=温存） */
+function cardDiscardBias(engine, idx, card) {
+  if (!card) return 0;
+  const p = engine.state.players[idx];
+  const def = engine.registry?.get?.(card.number);
+  return resolveHint(def?.ai?.discardCost, { engine, player: p, card }) ?? 0;
 }
 
 /**
@@ -671,14 +695,16 @@ function cardGainValue(engine, idx, card) {
 function scoreEffect(engine, idx, pending, out) {
   const req = pending.request || {};
   const kind = req.kind;
+  const p = engine.state.players[idx];
+  const sourceDef = req.sourceNumber ? engine.registry?.get?.(req.sourceNumber) : null;
   // 複数選択(chooseCards): 望ましいカードをトグルで選び、枚数条件を満たしたら確定。
   // intent: gain=価値の高いものを選ぶ / discard・sacrifice・returnToDeck=価値の低い（不要な）ものを選ぶ。
   if (kind === 'chooseCards') {
     const ms = pending.multiSelect || { min: 0, max: pending.options.length, selected: [] };
     const discard = req.intent === 'discard' || req.intent === 'sacrifice' || req.intent === 'returnToDeck';
     const wantOf = (card) => {
-      const v = cardGainValue(engine, idx, card);
-      return discard ? -v : v; // 捨てる系は不要なカードほど選びたい
+      if (discard) return -cardGainValue(engine, idx, card, req.intent || 'discard') + cardDiscardBias(engine, idx, card);
+      return cardGainValue(engine, idx, card, req.intent || 'gain');
     };
     for (const opt of pending.options) {
       if (opt.confirm) { out[opt.id] = ms.selected.length >= ms.min ? 0 : -Infinity; continue; }
@@ -688,9 +714,9 @@ function scoreEffect(engine, idx, pending, out) {
     return;
   }
   if (kind === 'confirm') {
-    // カード定義 ai.confirmValue があれば発動価値を計算（負なら見送り）。無ければ既定で発動。
-    const cdef = req.sourceNumber ? engine.registry.get(req.sourceNumber) : null;
-    const yesVal = cdef?.ai?.confirmValue ? cdef.ai.confirmValue({ engine, idx, request: req }) : 10;
+    // カード定義 ai.confirmValue（数値または関数）があれば発動価値を計算（負なら見送り）。無ければ既定で発動。
+    const cv = resolveHint(sourceDef?.ai?.confirmValue, { engine, idx, player: p, request: req });
+    const yesVal = cv != null ? cv : 10;
     for (const o of pending.options) out[o.id] = o.value ? yesVal : 0;
     return;
   }
@@ -701,8 +727,9 @@ function scoreEffect(engine, idx, pending, out) {
       const { holomem, pos } = opt.value;
       const remain = engine.effectiveHp(holomem) - holomem.damage;
       const val = holomenValue(holomem.stack[0]);
+      const side = opt.side || (intent === 'damage' ? 'opp' : 'self');
       let score;
-      if (opt.side === 'opp' || intent === 'damage') {
+      if (side === 'opp' || intent === 'damage') {
         // 相手を狙う。今ターン倒せる相手なら「脅威(火力)が最大の個体」を最優先で除去する＝再建しにくい主力2nd等を
         // 恒久的に奪う（置物を倒すより遥かに有利。じゃあ敵だねで主力2ndを引きずり出して倒す等）。
         // 倒せないなら従来どおり「最も削りやすい個体（残HP小）」。my火力＝この対象を狙える前衛(センター+コラボ)の今払える実効火力合計。
@@ -723,23 +750,33 @@ function scoreEffect(engine, idx, pending, out) {
         else if (pos.zone === 'collab') score += 18;
         if ((holomem.stack[0].arts || []).some((a) => engine._canPayCheers(holomem.cheers, a.cost))) score += 8;
       }
+      // §4.6 targetScore ヒント（発生源カードの ai.targetScore）を加味
+      const targetBonus = resolveHint(sourceDef?.ai?.targetScore, {
+        engine,
+        player: p,
+        targetEntry: opt.value,
+        side,
+        intent,
+      });
+      if (targetBonus != null) score += targetBonus;
       out[opt.id] = score;
     }
     return;
   }
   if (kind === 'chooseCard') {
-    const intent = req.intent; // 'gain' | 'discard' | undefined
+    const intent = req.intent; // 'gain' | 'discard' | 'returnToDeck' | undefined
+    const isDiscard = intent === 'discard' || intent === 'sacrifice' || intent === 'returnToDeck';
     for (const opt of pending.options) {
       if (!opt.card) { out[opt.id] = -1; continue; } // skip はカードが無い時のみ
-      const v = cardGainValue(engine, idx, opt.card);
-      out[opt.id] = intent === 'discard' ? -v : v; // 破棄系は不要なカードを選ぶ
+      const v = cardGainValue(engine, idx, opt.card, intent || 'gain');
+      out[opt.id] = isDiscard ? (-v + cardDiscardBias(engine, idx, opt.card)) : v;
     }
     return;
   }
   if (kind === 'chooseOption') {
     // 汎用の順序/択一選択（同時ダウンの処理順・付け上限超過のkeep・同時誘発の解決順 等）。
     // 選択肢がカード参照(opt.card)を持つ場合は価値の高いカードを残す/選ぶ。順序系は0のまま（先頭=従来挙動）。
-    for (const opt of pending.options) out[opt.id] = opt.card ? cardGainValue(engine, idx, opt.card) : 0;
+    for (const opt of pending.options) out[opt.id] = opt.card ? cardGainValue(engine, idx, opt.card, req.intent || 'gain') : 0;
     return;
   }
   for (const o of pending.options) out[o.id] = 0;

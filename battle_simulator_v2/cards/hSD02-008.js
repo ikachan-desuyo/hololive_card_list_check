@@ -1,32 +1,16 @@
-/**
- * 百鬼あやめ (hSD02-008) 赤・Buzz・1st・HP230 (#JP #2期生 #シューター)
- * アーツ「ファンシーバースデー」(40): 効果なし（バニラ）
- * アーツ「プレゼント何かな？」(50):
- *   自分の手札1枚をアーカイブできる：相手のセンターホロメンかコラボホロメンに特殊ダメージ50を与える。
- *   → コストは run 内で手札1枚をアーカイブして支払い、特殊ダメージ50を与える。
- */
+/** 百鬼あやめ (hSD02-008) 赤・Buzz・1st・HP230 */
 export default {
   number: 'hSD02-008',
+  ai: { confirmValue: ({ engine, idx }) => (engine.state.players[idx].hand.length >= 2 ? 18 : -5) },
   arts: {
     'プレゼント何かな？': {
       *run(ctx) {
-        if (ctx.player.hand.length < 1) return; // コスト（手札1枚）を払えない
+        if (ctx.player.hand.length < 1) return;
         const ok = yield ctx.confirm('手札1枚をアーカイブして特殊ダメージ50を与えますか？');
         if (!ok) return;
-        const card = yield ctx.chooseCard({
-          cards: [...ctx.player.hand],
-          title: 'コスト: アーカイブする手札を選択',
-        });
-        if (!card) return;
-        ctx.removeFromHand(card);
-        ctx.player.archive.push(card);
-        ctx.log('手札1枚をアーカイブした');
-        const target = yield ctx.chooseHolomem({
-          side: 'opp',
-          filter: (e) => e.pos.zone === 'center' || e.pos.zone === 'collab',
-          title: '特殊ダメージ50を与える相手ホロメンを選択（センターかコラボ）',
-        });
-        if (target) yield* ctx.dealSpecialDamage(target, 50);
+        const paid = yield* ctx.payCost({ type: 'hand', count: 1, title: 'コスト: アーカイブする手札を選択' });
+        if (!paid.paid) return;
+        yield* ctx.dealSpecialDamageTo({ target: { zone: ['center', 'collab'] }, amount: 50, title: '特殊ダメージ50を与える相手ホロメンを選択（センターかコラボ）' });
       },
     },
   },

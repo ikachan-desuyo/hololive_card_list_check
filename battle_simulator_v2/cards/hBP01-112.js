@@ -1,28 +1,30 @@
-/**
- * わくわくいたずらタイム（サポート・イベント）
- * [サポート効果] サイコロを1回振る：4以上の時、相手のバックホロメン1人に
- *   特殊ダメージ20を与える（ダウンしても相手のライフは減らない）。
- */
+/** わくわくいたずらタイム (hBP01-112) サポート・イベント */
 export default {
   number: 'hBP01-112',
-  support: {
-    canUse(ctx) {
-      // 相手のバックホロメンがいる時に意味がある
-      return ctx.holomems('opp', (e) => e.pos.zone === 'back').length > 0;
+  ai: {
+    roleTags: ['removal'],
+    supportValue({ engine, player }) {
+      const opp = engine.state.players.find((p) => p !== player);
+      if (!opp?.back?.length) return 0;
+      return opp.back.some((h) => engine.effectiveHp(h) - h.damage <= 20) ? 20 : 8;
     },
+  },
+  support: {
+    canUse(ctx) { return ctx.holomems('opp', { zone: 'back' }).length > 0; },
     *run(ctx) {
-      const value = (yield* ctx.rollDice());
-      if (value < 4) {
-        ctx.log('サイコロの目が3以下のため効果なし');
-        return;
-      }
-      const target = yield ctx.chooseHolomem({
-        side: 'opp',
-        filter: (e) => e.pos.zone === 'back',
-        title: '特殊ダメージ20を与える相手のバックホロメンを選択',
+      yield* ctx.rollDiceFlow({
+        branches: [{
+          test: (v) => v >= 4,
+          *run(c) {
+            yield* c.dealSpecialDamageTo({
+              target: { zone: 'back' },
+              amount: 20,
+              noLifeOnDown: true,
+              title: '特殊ダメージ20を与える相手のバックホロメンを選択',
+            });
+          },
+        }],
       });
-      if (!target) return;
-      yield* ctx.dealSpecialDamage(target, 20, { noLifeOnDown: true });
     },
   },
 };

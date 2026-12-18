@@ -9,16 +9,18 @@ export default {
   bloomEffect: {
     name: 'ステージを希望で包もう！',
     *run(ctx) {
+      // 2026-03-05 告知 / 2026-03-13 施行の裁定変更:
+      // ポジション指定を含む期限付き効果は動的ポジション追従ではなく、
+      // 効果解決時にセンター/コラボにいたホロメン個体に固定される。
+      const targets = [ctx.player.center, ctx.player.collab]
+        .filter((h) => h && ctx.hasTag(h.stack[0], 'Promise'));
+      if (targets.length === 0) return;
       ctx.addTurnModifier({
         kind: 'artsPlus',
         amount: 30,
         ownerIdx: ctx.playerIdx,
-        match: (h) => {
-          const zone = ctx.engine._zoneOf(h);
-          if (zone !== 'center' && zone !== 'collab') return false;
-          return ctx.hasTag(h.stack[0], 'Promise');
-        },
-        description: 'このターン、自分の#Promiseセンター/コラボホロメンのアーツ+30',
+        match: (h) => targets.includes(h),
+        description: 'このターン、効果解決時の#Promiseセンター/コラボホロメンのアーツ+30',
       });
     },
   },

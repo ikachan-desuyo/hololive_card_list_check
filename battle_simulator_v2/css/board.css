@@ -1550,6 +1550,60 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 #setup-ai-buttons button.active::after { content: '：CPU'; font-weight: 700; opacity: 1; }
 #setup-ai-buttons button:hover { filter: brightness(1.12); }
 
+/* ===== CPU 難易度セレクタ（セットアップ画面・設定パネル共通） ===== */
+.setup-difficulty-section { margin-top: 12px; }
+.setup-difficulty-section.is-cpu-off { opacity: 0.78; }
+.difficulty-buttons { gap: 5px; }
+.difficulty-buttons button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.2;
+  padding: 7px 4px;
+  font-size: 0.84em;
+  font-weight: 600;
+  gap: 2px;
+}
+.difficulty-buttons button .diff-sub {
+  font-size: 0.72em;
+  font-weight: 400;
+  opacity: 0.78;
+}
+.difficulty-buttons button.active .diff-sub { opacity: 0.95; }
+.difficulty-buttons button[data-difficulty="master"].active {
+  background: linear-gradient(135deg, #5b32a8, #b5426b);
+  border-color: #ffd57a;
+  box-shadow: 0 0 10px rgba(255, 195, 95, 0.35);
+}
+/* #setup-screen button の全幅・巨大余白・グラデ上書きを打ち消す */
+#setup-difficulty-buttons { margin-top: 4px; }
+#setup-difficulty-buttons button {
+  margin-top: 0;
+  width: auto;
+  flex: 1;
+  padding: 8px 4px;
+  font-size: 0.88em;
+  background: #1b1e3a;
+  border: 2px solid #3c4185;
+  color: #9aa2c8;
+  border-radius: 8px;
+  cursor: pointer;
+}
+#setup-difficulty-buttons button.active {
+  background: linear-gradient(135deg, #2a4a8f, #4a3a9f);
+  border-color: var(--accent);
+  color: #fff;
+  box-shadow: 0 0 10px rgba(110, 195, 255, 0.4);
+}
+#setup-difficulty-buttons button[data-difficulty="master"].active {
+  background: linear-gradient(135deg, #5b32a8, #b5426b);
+  border-color: #ffd57a;
+  box-shadow: 0 0 10px rgba(255, 195, 95, 0.45);
+}
+#setup-difficulty-buttons button:hover { filter: brightness(1.12); }
+#setup-difficulty-note, #difficulty-note { margin-top: 6px; min-height: 1.4em; }
+
 /* ===== リプレイ観戦パネル（デッキ選択画面） ===== */
 #replay-panel { margin-top: 22px; padding-top: 16px; border-top: 1px solid #3a3f77; }
 #replay-list { max-height: 220px; overflow-y: auto; margin: 6px 0; }

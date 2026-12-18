@@ -1,57 +1,25 @@
 /**
- * 赤井はあと (hBP07-040) 赤・1st・HP170（#JP #1期生 #料理）
- * コラボエフェクト「Haachama ♥ Restaurant」:
- *   自分のバックポジションのDebutホロメンの〈赤井はあと〉1人をデッキの下に戻せる：
- *   自分のデッキから、Buzz以外の[1stホロメンか2ndホロメン]1枚を公開し、手札に加える。
- *   そしてデッキをシャッフルする。
- *
- * 実装メモ:
- *   - 「戻せる」=コスト支払いは任意。支払えない（対象不在）／支払わない場合は効果が発動しない。
- *   - 戻す対象はバックの Debut（スタック先頭が Debut）の〈赤井はあと〉。
- *     ctx.returnHolomemToDeck で戻す（エール／サポートはアーカイブへ、本体スタックはデッキの下へ。
- *     「デッキに戻った」記録・onReturnedToDeck 誘発込み。4.4.7 相当）。
- *   - 検索対象は「Buzz以外の 1st か 2nd ホロメン」（名称・色・タグ指定なし）。
- *   - 公開して手札に加えた後、デッキをシャッフルする。
+ * 赤井はあと (hBP07-040) 赤・1st・HP170
+ * コラボエフェクト「Haachama ♥ Restaurant」: バックDebut〈赤井はあと〉1人デッキ下→Buzz以外1st/2nd 1枚サーチ
  */
 export default {
   number: 'hBP07-040',
+  ai: { collabValue: () => 60 },
   collabEffect: {
     name: 'Haachama ♥ Restaurant',
     *run(ctx) {
-      // 1) コスト: バックの Debut〈赤井はあと〉1人をデッキの下に戻せる（任意）
       const back = yield ctx.chooseHolomem({
         side: 'self',
-        filter: (e) =>
-          e.pos.zone === 'back' && ctx.nameIs(e.top, '赤井はあと') && e.top.bloomLevel === 'Debut',
+        filter: (e) => e.pos.zone === 'back' && ctx.nameIs(e.top, '赤井はあと') && ctx.isBloomLevel(e.holomem, 'Debut'),
         title: 'デッキの下に戻すバックの Debut〈赤井はあと〉を選択（戻すと効果発動）',
         optional: true,
       });
-      if (!back) return; // コストを支払わない／対象不在なら効果なし
-
-      // 専用プリミティブでデッキの下へ（holomemReturnedToDeckThisTurn 記録＋
-      // onReturnedToDeck 誘発〔hBP07-039 / hBP07-042 連動〕を含む）
+      if (!back) return;
       yield* ctx.returnHolomemToDeck(back.holomem, { bottom: true });
-
-      // 2) デッキから Buzz以外の 1st/2nd ホロメン1枚を公開して手札に加える
-      const candidates = ctx.deckCards(
-        (c) => c.kind === 'holomen' && !c.buzz && ['1st', '2nd'].includes(c.bloomLevel),
-      );
-      if (candidates.length > 0) {
-        const picked = yield ctx.chooseCard({
-          cards: candidates,
-          title: '手札に加える Buzz以外の[1st/2nd]ホロメンを選択',
-        });
-        if (picked) {
-          ctx.removeFromDeck(picked);
-          ctx.flashReveal(picked);
-          ctx.addToHand(picked, { reveal: true });
-        }
-      } else {
-        ctx.log('デッキに Buzz以外の[1st/2nd]ホロメンがいない');
-      }
-
-      // 3) デッキをシャッフルする
-      ctx.shuffleDeck();
+      yield* ctx.searchDeckToHand({
+        match: { kind: 'holomen', buzz: false, level: ['1st', '2nd'] },
+        title: '手札に加える Buzz以外の[1st/2nd]ホロメンを選択',
+      });
     },
   },
 };

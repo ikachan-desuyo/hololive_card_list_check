@@ -18,20 +18,26 @@ export default {
   number: 'hBP01-001',
   oshiSkill: {
     name: 'ぎゅっぎゅっ',
-    canUse(engine, ownerIdx) {
+    aiSkip(engine, ownerIdx) {
       const opp = engine.state.players[1 - ownerIdx];
-      // 相手のセンターがいて、残りHPが50より大きい場合のみ意味がある
-      if (!opp.center) return false;
-      const remaining = engine.effectiveHp(opp.center) - opp.center.damage;
-      return remaining > 50;
+      if (!opp.center) return true;
+      return engine.effectiveHp(opp.center) - opp.center.damage <= 50;
     },
     *run(ctx) {
       const opp = ctx.opponent;
       if (!opp.center) return;
       const center = opp.center;
       const hp = ctx.engine.effectiveHp(center);
+      // Q19/Q20: 残りHPが40以下でも50にする（HP指定のため「回復」ではない＝onHealed不発）
       const newDamage = Math.max(0, hp - 50);
-      if (newDamage > center.damage) {
+      if (newDamage !== center.damage) {
+        // Q327/Q382/Q536: 「HPは相手の能力で減らず、変動しない」(hBP03-065/hBP04-024/hBP06-097) により50への変更も防がれる
+        const immKind = newDamage > center.damage ? 'hpSetDecrease' : 'hpSet';
+        const imm = ctx.engine.effects.damageImmuneInfo(center, 'center', immKind, null);
+        if (imm.immune) {
+          ctx.log(`${center.stack[0].name} のHPは変動しない（${imm.reason}）`);
+          return;
+        }
         center.damage = newDamage;
         ctx.log(`${center.stack[0].name} の残りHPを50にした（累計${center.damage}/${hp}）`);
       }
@@ -39,10 +45,8 @@ export default {
   },
   spOshiSkill: {
     name: '握りつぶしちゃうぞ',
-    canUse(engine, ownerIdx) {
-      const p = engine.state.players[ownerIdx];
-      // 自分のホロメンが1人でもいれば使える
-      return engine._stageHolomems(p).length > 0;
+    aiSkip(engine, ownerIdx) {
+      return engine._stageHolomems(engine.state.players[ownerIdx]).length === 0;
     },
     *run(ctx) {
       const entry = yield ctx.chooseHolomem({

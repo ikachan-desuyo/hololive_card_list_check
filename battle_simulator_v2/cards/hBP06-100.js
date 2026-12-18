@@ -1,18 +1,16 @@
-/**
- * Chattino (hBP06-100) サポート・マスコット
- * このマスコットが付いているホロメンのHP+10。
- * ◆1st以上の〈ラオーラ・パンテーラ〉に付いていたら能力追加:
- *   自分の推しホロメンが〈ラオーラ・パンテーラ〉なら、このマスコットが付いているホロメンのHP+20。
- */
+/** Chattino (hBP06-100) サポート・マスコット */
+import { hasBloomLevel, nameIs } from '../core/effects/matchers.js';
+
 export default {
   number: 'hBP06-100',
+  ai: { roleTags: ['wall'], synergyWith: { names: ['ラオーラ・パンテーラ'] } },
   attached: {
     hpPlus(holomem, engine) {
       let n = 10;
-      const top = holomem.stack[0];
-      if (top.name === 'ラオーラ・パンテーラ' && ['1st', '2nd'].includes(top.bloomLevel)) {
-        const ownerIdx = engine.state.players.findIndex((p) => engine._stageHolomems(p).includes(holomem));
-        if (ownerIdx >= 0 && engine.state.players[ownerIdx].oshi?.name === 'ラオーラ・パンテーラ') n += 20;
+      const is1stUp = hasBloomLevel(engine, holomem, '1st') || hasBloomLevel(engine, holomem, '2nd');
+      if (nameIs(engine, holomem.stack[0], 'ラオーラ・パンテーラ') && is1stUp) {
+        const owner = engine.state.players.find((p) => engine._stageHolomems(p).includes(holomem));
+        if (owner && nameIs(engine, owner.oshi, 'ラオーラ・パンテーラ')) n += 20;
       }
       return n;
     },

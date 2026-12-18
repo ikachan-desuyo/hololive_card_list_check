@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>Phase 4-A(1) hSD20 / hSD21 / hEB01 テスト</title>
+  <style>
+    body { font-family: 'Segoe UI', sans-serif; max-width: 1080px; margin: 2em auto; background: #1b1b2f; color: #eee; }
+    .pass { color: #6ee76e; }
+    .fail { color: #ff6b6b; font-weight: bold; }
+    #summary { font-size: 1.3em; margin: 1em 0; }
+    #metrics { background: #16213e; padding: 10px 14px; border-radius: 6px; margin: 1em 0; font-family: monospace; white-space: pre-wrap; font-size: 0.9em; }
+    li { margin: 4px 0; }
+  </style>
+</head>
+<body>
+  <h1>Phase 4-A(1): hSD20 / hSD21 / hEB01 カード効果 & AIヒント テスト</h1>
+  <div id="summary">実行中...</div>
+  <div id="metrics"></div>
+  <ul id="results"></ul>
+  <script type="module">
+    import { runEbSdTests } from './test-cards-eb-sd.js';
+    const ul = document.getElementById('results');
+    const summary = document.getElementById('summary');
+    const metricsEl = document.getElementById('metrics');
+    runEbSdTests().then(({ results, failed, metrics }) => {
+      for (const r of results) {
+        const li = document.createElement('li');
+        li.className = r.ok ? 'pass' : 'fail';
+        li.textContent = (r.ok ? '✅ ' : '❌ ') + r.name + (r.error ? ` — ${r.error}` : '');
+        ul.appendChild(li);
+      }
+      if (metrics) metricsEl.textContent = metrics;
+      summary.textContent = failed.length === 0
+        ? `✅ ALL EB/SD TESTS PASSED (${results.length}件)`
+        : `❌ ${failed.length}件失敗 / ${results.length}件`;
+      summary.id = failed.length === 0 ? 'all-passed' : 'has-failures';
+      document.title = failed.length === 0 ? 'EBSD-TEST-DONE' : 'EBSD-TEST-FAILED';
+    }).catch((e) => {
+      summary.textContent = '❌ テスト実行自体が失敗: ' + (e.stack || e.message);
+      summary.id = 'has-failures';
+      document.title = 'EBSD-TEST-FAILED';
+      console.error('EBSD TESTS FAILED', e);
+    });
+  </script>
+</body>
+</html>

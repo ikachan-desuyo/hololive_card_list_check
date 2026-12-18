@@ -1,16 +1,7 @@
-/**
- * AZKi（推しホロメン hSD01-002）
- * SP推しスキル「右手にマイク」[ホロパワー：-3][ゲームに1回]:
- *   自分のアーカイブのエールを自分の緑ホロメン1人に好きな枚数送る。
- *
- * 推しスキル「左手に地図」[ホロパワー：-3][ターンに1回]:
- *   自分のホロメンの能力でサイコロを振る時に使える：サイコロの目1つを宣言し、次に出る目を宣言した目として扱う。
- *   → oshiSkill で実装。目（1～6）を宣言し、ターン修正 kind:'diceFixed'(once:true) を積む。
- *     次の能力ダイスロールが rollDice でその目に置き換えられ、一発で消費される。
- *     （「振る時に使える」を、振る前に宣言しておく能動形で近似。出目を宣言値にする効果は同じ）
- */
+/** AZKi (hSD01-002) 推しホロメン・緑 */
 export default {
   number: 'hSD01-002',
+  ai: { roleTags: ['ramp'] },
   oshiSkill: {
     name: '左手に地図',
     *run(ctx) {
@@ -27,23 +18,15 @@ export default {
     },
   },
   spOshiSkill: {
+    name: '右手にマイク',
+    aiSkip(eng, idx) {
+      const p = eng.state.players[idx];
+      return !p.archive.some((c) => c.kind === 'cheer') || !eng._stageHolomems(p).some((h) => eng._hasColor(h, '緑'));
+    },
     *run(ctx) {
-      const entry = yield ctx.chooseHolomem({
-        side: 'self',
-        filter: (e) => e.top.color === '緑',
-        title: 'エールを送る緑ホロメンを選択',
-      });
-      if (!entry) return;
-      // アーカイブのエールを好きな枚数（0枚可）選んで送る
-      const picked = yield ctx.chooseCards({
-        cards: ctx.player.archive.filter((c) => c.kind === 'cheer'),
-        min: 0,
-        title: 'アーカイブから送るエールを選択（好きな枚数）',
-      });
-      for (const cheer of picked) {
-        ctx.removeFromArchive(cheer);
-        ctx.attachCheer(cheer, entry.holomem);
-      }
+      const max = ctx.countCards('archive', { kind: 'cheer' });
+      if (max <= 0) return;
+      yield* ctx.sendCheerFromArchive({ target: { color: '緑' }, min: 0, max, singleTarget: true, optional: true });
     },
   },
 };

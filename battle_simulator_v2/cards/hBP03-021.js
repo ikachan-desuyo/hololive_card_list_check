@@ -1,75 +1,69 @@
-/**
- * 獅白ぼたん 2nd (hBP03-021) 緑・2nd・HP190（#JP #5期生 #ケモミミ #シューター）
- * ブルームエフェクト「なんとかしてくれる獅白ぼたん」:
- *   自分のアーカイブの緑エール1枚ずつを、自分の#シューターを持つバックホロメン1～2人に送れる。
- *   → 「送れる」=任意。「1～2人」=別々のバックホロメン1人または2人。「1枚ずつ」=各ホロメンへ緑エール1枚。
- * アーツ「神エイム」(110):
- *   自分の推しホロメンが〈獅白ぼたん〉の時、自分のバックホロメンのエール1枚をアーカイブできる：
- *   相手のセンターホロメンかコラボホロメンに特殊ダメージ40を与える。
- *   → 推し名が〈獅白ぼたん〉であることがコスト支払いの前提条件。
- */
+/** 獅白ぼたん (hBP03-021) 緑・2nd */
 export default {
   number: 'hBP03-021',
+  ai: {
+    roleTags: ['ramp', 'removal'],
+    synergyWith: { names: ['獅白ぼたん'], tags: ['シューター'] },
+    confirmValue: ({ engine, idx }) => {
+      const opp = engine.state.players[1 - idx];
+      return opp.center || opp.collab ? 10 : -5;
+    },
+  },
   bloomEffect: {
     name: 'なんとかしてくれる獅白ぼたん',
     *run(ctx) {
-      // #シューターを持つ自分のバックホロメン
-      const shooterBacksFilter = (e) => e.pos.zone === 'back' && ctx.hasTag(e.top, 'シューター');
-      // アーカイブに緑エールが無ければ何もしない
-      if (ctx.player.archive.filter((c) => c.kind === 'cheer' && c.color === '緑').length === 0) return;
-      if (ctx.holomems('self', shooterBacksFilter).length === 0) return;
-
-      // 1～2人に、それぞれ別々に緑エール1枚を送る（各回ごとに対象選択 → エール選択）
-      const chosen = new Set(); // 既に送ったバックホロメン（同じホロメンに2枚目を送らない）
-      for (let i = 0; i < 2; i++) {
-        const greenCheers = ctx.player.archive.filter((c) => c.kind === 'cheer' && c.color === '緑');
-        if (greenCheers.length === 0) break;
-        const target = yield ctx.chooseHolomem({
-          side: 'self',
-          filter: (e) => shooterBacksFilter(e) && !chosen.has(e.holomem),
-          title: `緑エールを送る#シューターのバックホロメンを選択（${i + 1}人目・任意）`,
-          optional: true,
-        });
-        if (!target) break;
-        const cheer = yield ctx.chooseCard({
-          cards: greenCheers,
-          title: 'アーカイブから送る緑エールを選択',
-        });
-        if (!cheer) break;
-        ctx.removeFromArchive(cheer);
-        ctx.attachCheer(cheer, target.holomem);
-        chosen.add(target.holomem);
-      }
+      yield* ctx.sendCheerFromArchive({
+        match: { kind: 'cheer', color: '緑' },
+        target: { zone: 'back', tag: 'シューター' },
+        min: 0,
+        max: 2,
+        eachTarget: true,
+        optional: true,
+        title: 'バックの#シューターに送る緑エールを選択（任意）',
+      });
     },
   },
   arts: {
     '神エイム': {
       *run(ctx) {
-        // 条件: 自分の推しホロメンが〈獅白ぼたん〉
-        if (ctx.player.oshi?.name !== '獅白ぼたん') return;
-        // コスト対象: エールを持つ自分のバックホロメン
-        const backsWithCheer = ctx.holomems('self', (e) => e.pos.zone === 'back' && e.holomem.cheers.length > 0);
-        if (backsWithCheer.length === 0) return;
-        const ok = yield ctx.confirm('バックホロメンのエール1枚をアーカイブして相手に特殊ダメージ40を与えますか？');
-        if (!ok) return;
-        const backSel = yield ctx.chooseHolomem({
-          side: 'self',
-          filter: (e) => e.pos.zone === 'back' && e.holomem.cheers.length > 0,
-          title: 'エールをアーカイブするバックホロメンを選択',
-        });
-        if (!backSel) return;
-        const cheer = yield ctx.chooseCard({
-          cards: backSel.holomem.cheers,
-          title: 'アーカイブするエールを選択',
-        });
-        if (!cheer) return;
-        yield* ctx.archiveCheer(backSel.holomem, cheer);
-        const target = yield ctx.chooseHolomem({
-          side: 'opp',
-          filter: (e) => e.pos.zone === 'center' || e.pos.zone === 'collab',
+        if (!ctx.player.oshi || !ctx.nameIs(ctx.player.oshi, '獅白ぼたん')) return;
+        const hasBackCheer = ctx.holomems('self', (e) => e.pos.zone === 'back' && e.holomem.cheers.length > 0).length > 0;
+        let paid = { paid: false };
+        if (hasBackCheer) {
+          paid = yield* ctx.payCost({
+            type: 'stageCheer',
+            from: { zone: 'back' },
+            count: 1,
+            optional: true,
+            title: 'バックホロメンのエール1枚をアーカイブして相手に特殊ダメージ40を与えますか？',
+          });
+        } else {
+          // Q356: バックにエールが無くても〈SSRB〉等の置換ファンを身代わりにアーカイブ可能
+          const reps = (ctx.sourceHolomem?.attachments || []).filter(
+            (att) => ctx.engine.registry.get(att.number)?.cheerArchiveReplace,
+          );
+          if (reps.length > 0) {
+            const ok = yield ctx.confirm('バックにエールがないため、かわりに〈SSRB〉をアーカイブして相手に特殊ダメージ40を与えますか？', 'アーカイブする', 'しない');
+            if (ok) {
+              const rep = reps.length === 1 ? reps[0] : yield ctx.chooseCard({ cards: reps, title: '身代わりにアーカイブするカードを選択' });
+              if (rep) {
+                const ai = ctx.sourceHolomem.attachments.indexOf(rep);
+                if (ai !== -1) {
+                  ctx.sourceHolomem.attachments.splice(ai, 1);
+                  ctx.player.archive.push(rep);
+                  ctx.log(`${ctx.sourceHolomem.stack[0].name}: バックにエールなし → かわりに${rep.name}をアーカイブ`);
+                  paid = { paid: true, items: [rep], count: 1 };
+                }
+              }
+            }
+          }
+        }
+        if (!paid.paid) return;
+        yield* ctx.dealSpecialDamageTo({
+          target: { zone: ['center', 'collab'] },
+          amount: 40,
           title: '特殊ダメージ40を与える相手ホロメンを選択（センターかコラボ）',
         });
-        if (target) yield* ctx.dealSpecialDamage(target, 40);
       },
     },
   },

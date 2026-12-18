@@ -1,39 +1,23 @@
-/**
- * 不知火フレア (hBP05-063) 黄・Debut・HP100（#3期生）
- * コラボエフェクト「おうちでまったり」:
- *   このホロメンのエール1枚をアーカイブできる：自分のデッキから、自分のステージのホロメン全員と
- *   異なるカード名のDebutホロメン1枚を公開し、手札に加える。そしてデッキをシャッフルする。
- * アーツ「キミも一緒にゲームしない？」(20): テキスト効果なし。
- */
+/** 不知火フレア (hBP05-063) 黄・Debut */
 export default {
   number: 'hBP05-063',
+  ai: { roleTags: ['search'] },
   collabEffect: {
     name: 'おうちでまったり',
     *run(ctx) {
-      if (ctx.sourceHolomem.cheers.length === 0) return;
-      const ok = yield ctx.confirm('エール1枚をアーカイブしてDebutホロメンをサーチしますか？');
-      if (!ok) return;
-      const cheer = yield ctx.chooseCard({
-        cards: [...ctx.sourceHolomem.cheers],
-        title: 'コスト: アーカイブするエールを選択',
-      });
-      if (!cheer) return;
-      yield* ctx.archiveCheer(ctx.sourceHolomem, cheer);
-      // 自分のステージのホロメン全員と異なるカード名のDebut
-      const stageNames = new Set(ctx.holomems('self').map((e) => e.top.name));
-      const cand = ctx.deckCards((c) =>
-        c.kind === 'holomen' && c.bloomLevel === 'Debut' && !stageNames.has(c.name));
-      const picked = yield ctx.chooseCard({
-        cards: cand,
-        title: '手札に加えるDebutホロメンを選択（ステージにいない名前・任意）',
+      const paid = yield* ctx.payCost({
+        type: 'selfCheer',
+        count: 1,
         optional: true,
-        skipLabel: '見つからなかったことにする',
+        title: 'エール1枚をアーカイブしてDebutホロメンをサーチしますか？',
       });
-      if (picked) {
-        ctx.removeFromDeck(picked);
-        ctx.addToHand(picked);
-      }
-      ctx.shuffleDeck();
+      if (!paid.paid) return;
+      const stageNames = ctx.holomems('self').flatMap((e) => [e.top.name, ...(e.top.nameAliases || [])]);
+      yield* ctx.searchDeckToHand({
+        match: { kind: 'holomen', level: 'Debut', excludeName: stageNames },
+        count: 1,
+        title: '手札に加えるDebutホロメンを選択（ステージにいない名前・任意）',
+      });
     },
   },
 };

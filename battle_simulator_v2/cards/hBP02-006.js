@@ -1,23 +1,13 @@
-/**
- * クレイジー・オリー（推しホロメン hBP02-006）
- * 推しスキル「ゾンビ戦術」[ホロパワー：2消費][ターンに1回]:
- *   自分の#ID2期生を持つホロメン1人を、自分のアーカイブのホロメンを使ってBloomさせる。
- * SP推しスキル「蘇るオリー」[ホロパワー：2消費][ゲームに1回]:
- *   自分のデッキを4枚引いた後、手札2枚をアーカイブする。
- *   その後、自分のホロメン1人を、自分のアーカイブのホロメンを使ってBloomできる。
- */
+/** クレイジー・オリー (hBP02-006) 推しホロメン・紫 */
 export default {
   number: 'hBP02-006',
-
+  ai: { roleTags: ['draw', 'recycle'], synergyWith: { tags: ['ID2期生'] } },
   oshiSkill: {
-    // アーカイブにBloom可能なホロメンがいる時だけ使える（空振りでコストを払わない）
-    canUse(engine, ownerIdx) {
+    // Q260: コストでアーカイブするホロパワー中のホロメンも選択できるため canUse では弾かない
+    aiSkip(engine, ownerIdx) {
       const p = engine.state.players[ownerIdx];
-      const targets = engine._stagePositions(p)
-        .map((pos) => engine._holomemAt(p, pos))
-        .filter((h) => (h.stack[0].tags || []).includes('ID2期生'));
-      return p.archive.some((card) =>
-        card.kind === 'holomen' && targets.some((h) => engine._canBloom(h, card)));
+      const targets = engine._stageHolomems(p).filter((h) => (h.stack[0].tags || []).includes('ID2期生'));
+      return !p.archive.some((card) => card.kind === 'holomen' && targets.some((h) => engine._canBloom(h, card)));
     },
     *run(ctx) {
       yield* ctx.bloomFromArchiveFlow({
@@ -26,23 +16,19 @@ export default {
       });
     },
   },
-
   spOshiSkill: {
     *run(ctx) {
       ctx.draw(4);
-      // 手札2枚をアーカイブ（選択。手札が2枚未満なら全部）
-      const picked = yield ctx.chooseCards({
-        cards: [...ctx.player.hand],
-        count: 2,
-        title: 'アーカイブする手札を選択（2枚）',
-      });
-      for (const card of picked) {
-        ctx.removeFromHand(card);
-        ctx.player.archive.push(card);
-        ctx.log(`${card.name} をアーカイブした`);
+      const take = Math.min(2, ctx.player.hand.length);
+      if (take > 0) {
+        yield* ctx.payCost({
+          type: 'hand',
+          min: take,
+          max: take,
+          ability: false,
+          title: 'アーカイブする手札を選択（2枚）',
+        });
       }
-      // アーカイブからBloomできる（任意）。「蘇るオリー」経由のBloomと分かるよう経路マーカーを渡す
-      // （hBP04-061 のブルームエフェクトはこのSP推しスキル経由のBloム時のみ発動する）
       yield* ctx.bloomFromArchiveFlow({ optional: true, bloomSourceSkill: 'SP推しスキル:蘇るオリー' });
     },
   },

@@ -1,15 +1,12 @@
-/**
- * 愛情いっぱい召し上がれ♪ (hBP06-086) サポート・イベント・LIMITED
- * 自分のデッキを1枚引く。その後、自分のホロメン1人のHP100回復。
- * LIMITED：ターンに1枚しか使えない。
- */
+/** 愛情いっぱい召し上がれ♪ (hBP06-086) サポート・イベント・LIMITED */
 export default {
   number: 'hBP06-086',
+  ai: { roleTags: ['draw', 'wall'] },
   support: {
+    canUse: (ctx) => ctx.player.deck.length > 0 || ctx.findHolomems('self', { damaged: true }).length > 0,
     *run(ctx) {
       ctx.draw(1);
-      const target = yield ctx.chooseHolomem({ side: 'self', title: 'HP100回復するホロメンを選択' });
-      if (target) ctx.heal(target.holomem, 100);
+      yield* ctx.healHolomems({ amount: 100, count: 1, title: 'HP100回復するホロメンを選択' });
     },
   },
 };

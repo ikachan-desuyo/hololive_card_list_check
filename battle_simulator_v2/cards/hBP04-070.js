@@ -1,26 +1,24 @@
-/**
- * 大空スバル (hBP04-070) 黄
- * コラボエフェクト「全力で頑張るから」:
- *   自分のホロメン1人を選ぶ。このターンの間、選んだホロメンのエール1枚につき、
- *   選んだホロメンのアーツ+10。ただし、数える枚数は3枚まで。
- *   （継続効果なので、アーツ解決時のエール枚数で毎回再評価する）
- * （アーツ「いっぱい応援して、楽しんでね！」はテキスト効果なし）
- */
+/** 大空スバル (hBP04-070) 黄・1st */
 export default {
   number: 'hBP04-070',
+  ai: { roleTags: ['finisher'] },
   collabEffect: {
     name: '全力で頑張るから',
     *run(ctx) {
-      const target = yield ctx.chooseHolomem({ side: 'self', title: 'アーツを強化するホロメンを選択' });
-      if (!target) return;
-      const chosen = target.holomem;
-      ctx.addTurnModifier({
+      const entry = yield ctx.chooseHolomem({
+        side: 'self',
+        title: 'アーツを強化するホロメンを選択',
+      });
+      if (!entry) return;
+      // Q417: 解決時点のエール枚数（最大3）をスナップショット固定する
+      const amount = Math.min(entry.holomem.cheers.length, 3) * 10;
+      if (amount <= 0) return;
+      yield* ctx.addTurnBuff({
+        target: { only: entry.holomem },
+        select: 'all',
         kind: 'artsPlus',
-        // 「エール1枚につき+10（最大3枚）」を解決時のエール数で再計算（コラボ後の増減に追従）
-        amount: (h) => Math.min(h.cheers.length, 3) * 10,
-        ownerIdx: ctx.playerIdx,
-        match: (h) => h === chosen,
-        description: `このターンの間、${chosen.stack[0].name} のエール数(最大3)×10 アーツ強化`,
+        amount,
+        description: `このターンの間、${entry.top.name} のアーツ+${amount}（全力で頑張るから）`,
       });
     },
   },

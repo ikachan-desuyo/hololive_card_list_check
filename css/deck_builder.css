@@ -394,3 +394,45 @@
       padding: 3px 6px;
     }
 
+    .deck-validation {
+      padding: 8px 10px;
+      border-radius: 6px;
+      font-size: 0.9em;
+      border: 1px solid #ccc;
+    }
+    .deck-validation.valid {
+      background: #e8f5e9;
+      border-color: #66bb6a;
+      color: #1b5e20;
+    }
+    .deck-validation.invalid {
+      background: #ffebee;
+      border-color: #ef5350;
+      color: #b71c1c;
+    }
+    .deck-validation ul {
+      margin: 4px 0 0 18px;
+      padding: 0;
+    }
+    body.dark .deck-validation.valid {
+      background: #1b3320;
+      border-color: #4caf50;
+      color: #a5d6a7;
+    }
+    body.dark .deck-validation.invalid {
+      background: #3b1c1c;
+      border-color: #e57373;
+      color: #ef9a9a;
+    }
+    .rule-badge {
+      display: inline-block;
+      margin-top: 2px;
+      padding: 1px 4px;
+      border-radius: 4px;
+      font-size: 9px;
+      font-weight: bold;
+    }
+    .rule-badge.limit1 { background: #ff9800; color: #fff; }
+    .rule-badge.banned { background: #d32f2f; color: #fff; }
+    .rule-badge.unlimited { background: #0288d1; color: #fff; }
+

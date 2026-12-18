@@ -60,16 +60,19 @@ export default {
   arts: {
     '力をかしてくださいね': {
       *run(ctx) {
+        // 2026-03-13 裁定変更: 解決時にセンター/コラボにいたマスコット付きホロメン個体に固定
+        const targets = [ctx.player.center, ctx.player.collab]
+          .filter((h) => h && h.attachments.some((a) => a.supportType === 'マスコット'));
+        if (targets.length === 0) return;
+        const targetUids = targets.map((h) => h.uid).filter((u) => u != null);
+        const allHaveUid = targetUids.length === targets.length;
         ctx.addTurnModifier({
           kind: 'artsPlus',
           amount: 20,
           ownerIdx: ctx.playerIdx,
-          match: (h) => {
-            const zone = ctx.engine._zoneOf(h);
-            if (zone !== 'center' && zone !== 'collab') return false;
-            return h.attachments.some((a) => a.supportType === 'マスコット');
-          },
-          description: 'このターン、マスコット付きのセンター/コラボホロメンのアーツ+20',
+          ...(allHaveUid ? { targetUids } : {}),
+          match: (h) => (allHaveUid ? targetUids.includes(h?.uid) : targets.includes(h)),
+          description: 'このターン、解決時にマスコット付きのセンター/コラボホロメンのアーツ+20',
         });
       },
     },

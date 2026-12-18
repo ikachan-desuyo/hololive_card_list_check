@@ -13,19 +13,18 @@ export default {
   collabEffect: {
     name: 'お出かけ天使',
     *run(ctx) {
-      const ownerIdx = ctx.playerIdx;
+      // 2026-03-13 裁定変更: ポジション指定を含む期限付き効果は解決時のセンター個体に固定する
+      const target = ctx.player.center;
+      if (!target) return;
+      const amount = ctx.hasTag(target.stack[0], '4期生') ? 30 : 10;
+      const hasUid = target.uid != null;
       ctx.addTurnModifier({
         kind: 'artsPlus',
-        ownerIdx,
-        match: (h) => ctx.engine.state.players[ownerIdx].center === h,
-        amount: (h) => {
-          // センターホロメンへ +10、さらに #4期生 を持つなら +20（合計+30）
-          let n = 10;
-          const top = h.stack && h.stack[0];
-          if (top && (top.tags || []).includes('4期生')) n += 20;
-          return n;
-        },
-        description: 'このターン、自分のセンターホロメンのアーツ+10（#4期生ならさらに+20）',
+        ownerIdx: ctx.playerIdx,
+        amount,
+        ...(hasUid ? { targetUids: [target.uid] } : {}),
+        match: (h) => (hasUid ? h?.uid === target.uid : h === target),
+        description: `このターン、解決時のセンターホロメンのアーツ+${amount}`,
       });
     },
   },

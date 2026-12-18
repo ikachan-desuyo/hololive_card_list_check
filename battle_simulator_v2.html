@@ -26,6 +26,16 @@
         <button data-ai="0">プレイヤー1</button>
         <button data-ai="1">プレイヤー2</button>
       </div>
+      <div class="setup-difficulty-section" id="setup-difficulty-section">
+        <div class="settings-label">CPU 難易度</div>
+        <div class="settings-row difficulty-buttons" id="setup-difficulty-buttons">
+          <button type="button" data-difficulty="easy" title="シンプル思考・練習向け">初級<span class="diff-sub">Easy</span></button>
+          <button type="button" data-difficulty="normal" title="標準的な先読み">中級<span class="diff-sub">Normal</span></button>
+          <button type="button" data-difficulty="hard" title="相手デッキ予測＋2ターン勝率先読み（既定推奨）">上級<span class="diff-sub">Hard</span></button>
+          <button type="button" data-difficulty="master" title="相手デッキ予測＋深い勝率モンテカルロ探索">最強<span class="diff-sub">Master</span></button>
+        </div>
+        <div class="settings-note" id="setup-difficulty-note"></div>
+      </div>
       <button id="start-button">ゲーム開始</button>
       <div id="setup-error"></div>
 
@@ -90,15 +100,25 @@
             <button data-ai="1">プレイヤー2</button>
           </div>
         </div>
+        <div class="settings-section" id="difficulty-section">
+          <div class="settings-label">CPU 難易度（不完全情報・フェアAI）</div>
+          <div class="settings-row difficulty-buttons" id="difficulty-buttons">
+            <button type="button" data-difficulty="easy" title="シンプル思考・練習向け">初級<span class="diff-sub">Easy</span></button>
+            <button type="button" data-difficulty="normal" title="標準的な先読み">中級<span class="diff-sub">Normal</span></button>
+            <button type="button" data-difficulty="hard" title="相手デッキ予測＋2ターン勝率先読み（既定推奨）">上級<span class="diff-sub">Hard</span></button>
+            <button type="button" data-difficulty="master" title="相手デッキ予測＋深い勝率モンテカルロ探索">最強<span class="diff-sub">Master</span></button>
+          </div>
+          <div class="settings-note" id="difficulty-note"></div>
+        </div>
         <div class="settings-section">
-          <div class="settings-label">先読みの深さ（CPU・深いほど高精度＆重い）</div>
+          <div class="settings-label">先読みの深さ（CPU・任意の上書き）</div>
           <div class="settings-row" id="lookahead-turns-buttons">
             <button data-lookahead-turns="1">1手</button>
             <button data-lookahead-turns="2">2手</button>
             <button data-lookahead-turns="3">3手</button>
             <button data-lookahead-turns="5">5手</button>
           </div>
-          <div class="settings-note">各手を何ターン先まで擬似対戦して選ぶか。1手=自分のターンのみ（最速）。2手=相手の反撃まで。3手=自分の次のターンまで（既定・推奨）。5手=自分のターン3回ぶん＝「メイン火力を展開して大技を撃てる所」まで読む（最重・じっくり）。深いほど思考時間が増えます。</div>
+          <div class="settings-note">難易度の既定先読みターン数を任意で上書きします（Easyでは未使用）。1手=自分のターンのみ（最速）。2手=相手の応手まで。3手=自分の次のターンまで。5手=大技展開まで（最重）。</div>
         </div>
         <div class="settings-section">
           <div class="settings-label">進行速度（CPUの指す速さ・ステップ送り）</div>

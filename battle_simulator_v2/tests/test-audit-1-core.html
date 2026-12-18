@@ -1,0 +1,710 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>Audit-1 コア・一般Q&amp;A・自動コンパイル63枚・特別弾96枚 テスト</title>
+  <style>
+    body { font-family: 'Segoe UI', sans-serif; max-width: 960px; margin: 2em auto; background: #1b1b2f; color: #eee; }
+    .pass { color: #6ee76e; }
+    .fail { color: #ff6b6b; font-weight: bold; }
+    #summary { font-size: 1.3em; margin: 1em 0; }
+    li { margin: 4px 0; }
+  </style>
+</head>
+<body>
+  <h1>Audit-1 再監査テスト（共通処理・Q&amp;A・自動63枚・特別弾96枚）</h1>
+  <div id="summary">実行中...</div>
+  <ul id="results"></ul>
+  <script type="module">
+    import { CardLibrary, CardKind } from '../core/cards.js';
+    import { Engine } from '../core/engine.js';
+    import { EffectRegistry } from '../core/effects/registry.js';
+    import { EffectContext } from '../core/effects/context.js';
+    import { compileCard } from '../core/effects/text-compiler.js';
+    import { isFrontlineMoveBlocked, pushHoloPower, popHoloPower, popLife } from '../core/zones.js';
+    import { isTreatedAllColors, getEffectiveBloomLevels, getEffectiveCheerCount } from '../core/effects/matchers.js';
+    import { collectDamageReplacements } from '../core/effects/replacements.js';
+    import { runMulligan } from '../core/rules/setup.js';
+    import { startTurn } from '../core/rules/turns.js';
+    import { mainActions } from '../core/rules/actions.js';
+    import { processDown } from '../core/rules/check-timing.js';
+    import { IMPLEMENTED } from '../cards/index.js';
+
+    const results = [];
+    function assert(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed'); }
+    function assertEq(actual, expected, msg) {
+      if (actual !== expected) throw new Error(`${msg || 'assertEq'}: expected=${expected} actual=${actual}`);
+    }
+    async function test(name, fn) {
+      try {
+        await fn();
+        results.push({ name, ok: true });
+        console.log(`TEST PASS: ${name}`);
+      } catch (e) {
+        results.push({ name, ok: false, error: e.message });
+        console.error(`TEST FAIL: ${name} — ${e.message}`);
+      }
+    }
+
+    function fakeCard(overrides = {}) {
+      return {
+        id: overrides.id || 'FAKE_' + Math.random().toString(36).slice(2, 7),
+        number: overrides.number || 'FAKE-001',
+        name: overrides.name || 'ダミー',
+        kind: overrides.kind || CardKind.HOLOMEN,
+        supportType: overrides.supportType || null,
+        limited: !!overrides.limited,
+        buzz: !!overrides.buzz,
+        color: overrides.color ?? '白',
+        hp: overrides.hp ?? 100,
+        bloomLevel: overrides.bloomLevel ?? 'Debut',
+        batonTouch: overrides.batonTouch || ['無色'],
+        life: overrides.life ?? 5,
+        tags: overrides.tags || [],
+        arts: overrides.arts || [{ name: 'パンチ', dmg: 20, cost: ['無色'], tokkou: [], text: '' }],
+        keywords: overrides.keywords || [],
+        oshiSkills: overrides.oshiSkills || [],
+        ...overrides,
+      };
+    }
+    function makeCheer(color = '赤') {
+      return fakeCard({ kind: CardKind.CHEER, name: `${color}エール`, color, bloomLevel: null, hp: null, arts: [] });
+    }
+    function makeEngine(reg, opts = {}) {
+      const dummyDeck = () => ({
+        oshi: fakeCard({ kind: CardKind.OSHI, life: 5, oshiSkills: [] }),
+        deck: Array.from({ length: 20 }, (_, i) => fakeCard({ name: `山${i}` })),
+        cheerDeck: Array.from({ length: 10 }, () => makeCheer('赤')),
+      });
+      const e = new Engine({
+        decks: [dummyDeck(), dummyDeck()],
+        seed: opts.seed ?? 42,
+        firstPlayer: opts.firstPlayer ?? 0,
+        stepPauses: false,
+        registry: reg,
+      });
+      e.state.phase = 'playing';
+      e.state.turn = opts.turn ?? 2;
+      e.state.turnPlayer = opts.turnPlayer ?? 0;
+      e.state.step = opts.step ?? 'main';
+      for (const p of e.state.players) {
+        p.life = [makeCheer('赤'), makeCheer('青'), makeCheer('黄')];
+        p.turnCount = opts.turnCount ?? 2;
+      }
+      if (opts.withStage !== false) {
+        e.state.players[0].center = e._createHolomem(fakeCard({ name: 'P0センター', hp: 150 }), 0);
+        e.state.players[1].center = e._createHolomem(fakeCard({ name: 'P1センター', hp: 150 }), 0);
+      }
+      return e;
+    }
+    function cloneCard(card, tag = '') {
+      return { ...card, id: `${card.id}_${tag}`, tags: [...(card.tags || [])], arts: (card.arts || []).map((a) => ({ ...a })), keywords: (card.keywords || []).map((k) => ({ ...k })) };
+    }
+    function driveGen(gen, handler = null) {
+      const reqs = [];
+      let r = gen.next();
+      let guard = 0;
+      while (!r.done && guard++ < 60) {
+        const req = r.value;
+        reqs.push(req);
+        let ans;
+        if (typeof handler === 'function') {
+          ans = handler(req, reqs.length - 1);
+        } else if (Array.isArray(handler)) {
+          ans = handler[reqs.length - 1];
+        }
+        if (ans === undefined) {
+          if (req.kind === 'confirm') ans = true;
+          else if (req.kind === 'chooseCards') ans = req.buildOptions().slice(0, req.min || 0).map((o) => o.value);
+          else {
+            const opts = req.buildOptions ? req.buildOptions() : [];
+            ans = opts[0] ? opts[0].value : null;
+          }
+        }
+        r = gen.next(ans);
+      }
+      return { value: r.value, reqs };
+    }
+    function drivePending(engine) {
+      let guard = 0;
+      while (engine.state.pending && guard++ < 40) {
+        const p = engine.state.pending;
+        if (p.type === 'main' || p.type === 'performance') break;
+        const opt = p.options.find((o) => o.id !== 'skip') || p.options[0];
+        if (!opt) break;
+        engine.apply(opt.id);
+      }
+    }
+
+    async function run() {
+      const lib = await CardLibrary.load('/json_file/card_data.json');
+      const specialNums = [
+        ...Array.from({ length: 67 }, (_, i) => `hBD24-${String(i + 1).padStart(3, '0')}`),
+        ...Array.from({ length: 34 }, (_, i) => `hEB01-${String(i + 1).padStart(3, '0')}`),
+        'hPR-001', 'hPR-002',
+        'hYS01-001', 'hYS01-002', 'hYS01-003', 'hYS01-004',
+      ];
+      const reg = new EffectRegistry();
+      await reg.preload(specialNums, lib);
+
+      // ===== 1. fromTurn サポート（Q37） =====
+      await test('1-1. zones.js: isFrontlineMoveBlocked が fromTurn を尊重する (Q37)', () => {
+        const e = makeEngine(reg, { turn: 3, turnPlayer: 0 });
+        const oppCenter = e.state.players[1].center;
+        e.state.modifiers.push({
+          kind: 'cannotMoveFrontline',
+          ownerIdx: 1,
+          fromTurn: 4,
+          untilTurn: 4,
+        });
+        assertEq(isFrontlineMoveBlocked(e.state, oppCenter, 1), false, 'turn 3 では未発効');
+        e.state.turn = 4;
+        assertEq(isFrontlineMoveBlocked(e.state, oppCenter, 1), true, 'turn 4 では有効');
+        e.effects.expireTurnModifiers();
+        assertEq(isFrontlineMoveBlocked(e.state, oppCenter, 1), false, 'turn 4 終了後は消滅');
+      });
+
+      await test('1-2. layers.js: _orderedModifiers & consumeOnceDamageReceivedMods が fromTurn を尊重する', () => {
+        const e = makeEngine(reg, { turn: 2, turnPlayer: 0 });
+        const p0 = e.state.players[0];
+        const h0 = p0.center;
+        e.state.modifiers.push({
+          kind: 'artsPlus', amount: 50, ownerIdx: 0, targetUids: [h0.uid], fromTurn: 3, untilTurn: 3,
+        });
+        e.state.modifiers.push({
+          kind: 'damageReceivedDelta', amount: -30, ownerIdx: 0, targetUids: [h0.uid], once: true, fromTurn: 3, untilTurn: 3,
+        });
+        assertEq(e.effects.artsBonus(h0, 0), 0, 'turn 2 では artsPlus 未発効');
+        assertEq(e.effects.damageReceivedDelta(h0, 'center', 'arts'), 0, 'turn 2 では軽減未発効');
+        e.effects.consumeOnceDamageReceivedMods(h0, 'center', 'arts');
+        assertEq(e.state.modifiers[1].used, undefined, '未発効の once 修正は消費されない');
+        e.state.turn = 3;
+        assertEq(e.effects.artsBonus(h0, 0), 50, 'turn 3 で artsPlus 有効');
+        assertEq(e.effects.damageReceivedDelta(h0, 'center', 'arts'), -30, 'turn 3 で軽減有効');
+        e.effects.consumeOnceDamageReceivedMods(h0, 'center', 'arts');
+        assertEq(e.state.modifiers[1].used, true, 'turn 3 で once 消費');
+        e.effects.expireTurnModifiers();
+        assertEq(e.effects.artsBonus(h0, 0), 0, 'turn 3 終了で消滅');
+      });
+
+      await test('1-3. actions.js: addTurnBuff の duration="oppTurn" 互換維持 vs "duringOppTurn" (Q37)', () => {
+        const e = makeEngine(reg, { turn: 5, turnPlayer: 0 });
+        const p0 = e.state.players[0];
+        const ctx = new EffectContext(e, 0);
+        driveGen(ctx.addTurnBuff({ target: { zone: 'center' }, kind: 'artsPlus', amount: 20, duration: 'oppTurn' }));
+        driveGen(ctx.addTurnBuff({ target: { zone: 'center' }, kind: 'artsPlus', amount: 40, duration: 'duringOppTurn' }));
+        assertEq(e.effects.artsBonus(p0.center, 0), 20, '現ターンは oppTurn の +20 のみ有効');
+        e.effects.expireTurnModifiers(); // turn 5 end
+        e.state.turn = 6;
+        assertEq(e.effects.artsBonus(p0.center, 0), 60, '次ターン(6)は +20 + +40 = +60');
+        e.effects.expireTurnModifiers(); // turn 6 end
+        assertEq(e.effects.artsBonus(p0.center, 0), 0, '次ターン終了で両方消滅');
+      });
+
+      await test('1-4. matchers/replacements/context/rules の直接走査も fromTurn を尊重する', () => {
+        const e = makeEngine(reg, { turn: 2, turnPlayer: 0 });
+        const p0 = e.state.players[0];
+        const h0 = p0.center;
+        e.state.modifiers.push(
+          { kind: 'treatedAllColors', ownerIdx: 0, targetUids: [h0.uid], fromTurn: 3, untilTurn: 3 },
+          { kind: 'bloomLevelAlias', ownerIdx: 0, targetUids: [h0.uid], level: '2nd', fromTurn: 3, untilTurn: 3 },
+          { kind: 'cheerCountMultiplier', ownerIdx: 0, targetUids: [h0.uid], multiplier: 2, fromTurn: 3, untilTurn: 3 },
+          { kind: 'damageReplaceReceived', ownerIdx: 0, targetUids: [h0.uid], fromTurn: 3, untilTurn: 3, apply: (ev) => ev.amount - 10 },
+          { kind: 'lifeImmuneOpponentAbility', ownerIdx: 0, fromTurn: 3, untilTurn: 3 },
+          { kind: 'limitedCapBonus', ownerIdx: 0, amount: 1, fromTurn: 3, untilTurn: 3 },
+          { kind: 'noRestOnReset', ownerIdx: 0, targetUids: [h0.uid], fromTurn: 3, untilTurn: 3 },
+        );
+        h0.cheers = [makeCheer('赤')];
+        assertEq(isTreatedAllColors(e, h0), false, 'treatedAllColors 未発効');
+        assertEq(getEffectiveBloomLevels(e, h0).has('2nd'), false, 'bloomLevelAlias 未発効');
+        assertEq(getEffectiveCheerCount(new EffectContext(e, 0), h0), 1, 'cheerCountMultiplier 未発効');
+        assertEq(collectDamageReplacements(e, 'receiver', { target: h0, receiverIdx: 0, amount: 50 }).length, 0, 'damageReplaceReceived 未発効');
+        const oppCtx = new EffectContext(e, 1);
+        oppCtx.reduceOpponentLife(1);
+        assertEq(p0.lifeDamage, 1, 'lifeImmune 未発効でライフダメージ+1');
+        assertEq(e._limitedCap(0), 1, 'limitedCapBonus 未発効');
+        assertEq(e._holomemSkipsRestOnReset(h0, 0), false, 'noRestOnReset 未発効');
+
+        e.state.turn = 3;
+        assertEq(isTreatedAllColors(e, h0), true, 'treatedAllColors 有効');
+        assertEq(getEffectiveBloomLevels(e, h0).has('2nd'), true, 'bloomLevelAlias 有効');
+        assertEq(getEffectiveCheerCount(new EffectContext(e, 0), h0), 2, 'cheerCountMultiplier 有効');
+        assertEq(collectDamageReplacements(e, 'receiver', { target: h0, receiverIdx: 0, amount: 50 }).length, 1, 'damageReplaceReceived 有効');
+        oppCtx.reduceOpponentLife(1);
+        assertEq(p0.lifeDamage, 1, 'lifeImmune 有効で無効化');
+        assertEq(e._limitedCap(0), 2, 'limitedCapBonus 有効');
+        assertEq(e._holomemSkipsRestOnReset(h0, 0), true, 'noRestOnReset 有効');
+      });
+
+      // ===== 2. リセットステップ 前衛移動禁止 (Q36, Q220) =====
+      await test('2-1. Q36: cannotMoveFrontline 中のコラボはリセットでバック移動せずお休みにもならない', () => {
+        const e = makeEngine(reg, { turn: 2, turnPlayer: 0, turnCount: 2 });
+        const p1 = e.state.players[1];
+        const col = e._createHolomem(fakeCard({ name: 'P1コラボ' }), 0);
+        p1.collab = col;
+        p1.back = [];
+        e.state.modifiers.push({
+          kind: 'cannotMoveFrontline', ownerIdx: 1, fromTurn: 3, untilTurn: 3,
+        });
+        // 現ターン(2)では移動可
+        assertEq(isFrontlineMoveBlocked(e.state, col, 1), false, 'turn 2 では未発効');
+        startTurn(e, 1); // turn 3 へ
+        assertEq(p1.collab, col, 'コラボポジションに残る');
+        assertEq(col.rested, false, 'お休み状態にならない (Q36)');
+        assertEq(p1.back.length, 0, 'バックに移動していない');
+      });
+
+      await test('2-2. Q220: センター不在・バック不在・コラボ移動禁止ならセンター不在のままターン進行', () => {
+        const e = makeEngine(reg, { turn: 2, turnPlayer: 0, turnCount: 2 });
+        const p1 = e.state.players[1];
+        const col = e._createHolomem(fakeCard({ name: 'P1単独コラボ' }), 0);
+        p1.center = null;
+        p1.collab = col;
+        p1.back = [];
+        e.state.modifiers.push({
+          kind: 'cannotMoveFrontline', ownerIdx: 1, untilTurn: 3,
+        });
+        startTurn(e, 1); // turn 3
+        assertEq(p1.center, null, 'センター不在のまま進行 (Q220)');
+        assertEq(p1.collab, col, 'コラボに留まる');
+        assertEq(col.rested, false, 'お休みしない');
+        assertEq(e.state.step, 'cheer', 'リセット→ドロー→エールステップへ正常進行');
+      });
+
+      // ===== 3. 自動コンパイル63枚の全件＆重要挙動 =====
+      await test('3-1. 未登録カードのうち効果テキスト有り63枚が欠損なくコンパイルされ、バニラ139枚に未実装漏れが無い', () => {
+        const regSet = new Set(Object.keys(IMPLEMENTED));
+        let autoCount = 0;
+        let vanillaCount = 0;
+        for (const [num, card] of lib.byNumber.entries()) {
+          if (regSet.has(num) || card.kind === CardKind.CHEER || num === 'hSD01-014') continue;
+          const hasText = (card.arts || []).some((a) => !!a.text)
+            || (card.keywords || []).some((k) => k.subtype !== 'エクストラ' || (k.text && k.text !== 'このホロメンはデッキに何枚でも入れられる' && !k.text.includes('ダウンした時')))
+            || (card.kind === CardKind.SUPPORT && !!card.supportText)
+            || (card.oshiSkills || []).length > 0;
+          if (!hasText) { vanillaCount++; continue; }
+          autoCount++;
+          const def = compileCard(card);
+          assert(def, `${num} ${card.name}: compileCard returned null`);
+          for (const kw of card.keywords || []) {
+            if (kw.subtype === 'ブルームエフェクト') assert(def.bloomEffect, `${num} bloomEffect missing`);
+            if (kw.subtype === 'コラボエフェクト') assert(def.collabEffect, `${num} collabEffect missing`);
+            if (kw.subtype === 'ギフト') throw new Error(`${num} has unhandled gift`);
+          }
+          if (card.kind === CardKind.SUPPORT && card.supportText) assert(def.support, `${num} support missing`);
+          for (const a of card.arts || []) {
+            if (a.text) assert(def.arts?.[a.name], `${num} art ${a.name} missing`);
+          }
+        }
+        assertEq(autoCount, 63, '自動コンパイル対象件数');
+        assertEq(vanillaCount, 139, 'バニラ件数');
+      });
+
+      await test('3-2. 4.1.2.3: デッキ上N枚条件付き選択（hBP08-063 / hBP09-060 / hBP09-105 / hBP10-024 / hBP10-041 / hBP10-063）はスキップ可能', () => {
+        // hBP08-063: #秘密結社holoX ホロメン1枚
+        const targets = [
+          { num: 'hBP08-063', slot: 'collabEffect', matchCardNum: 'hBP08-063' },
+          { num: 'hBP09-060', slot: 'bloomEffect', matchCardNum: 'hBP09-060' },
+          { num: 'hBP10-041', slot: 'collabEffect', matchCardNum: 'hBP10-041' },
+          { num: 'hBP10-063', slot: 'collabEffect', matchCardNum: 'hBP10-063' },
+        ];
+        for (const t of targets) {
+          const e = makeEngine(reg, { turn: 3 });
+          const p0 = e.state.players[0];
+          const srcCard = cloneCard(lib.getByNumber(t.num), 'src');
+          const srcH = e._createHolomem(srcCard, 0);
+          p0.collab = srcH;
+          const hit = cloneCard(lib.getByNumber(t.matchCardNum), 'hit');
+          p0.deck = [hit, fakeCard({ name: 'X' }), fakeCard({ name: 'Y' }), fakeCard({ name: 'Z' })];
+          const def = compileCard(srcCard);
+          const { reqs } = driveGen(def[t.slot].run(new EffectContext(e, 0, { sourceCard: srcCard, sourceHolomem: srcH })), (req) => {
+            if (req.kind === 'chooseCard') return null; // skip
+            return undefined;
+          });
+          const pickReq = reqs.find((r) => r.kind === 'chooseCard');
+          assert(pickReq, `${t.num}: chooseCard が呼ばれた`);
+          assert(pickReq.buildOptions().some((o) => o.id === 'skip'), `${t.num}: 4.1.2.3 skip選択肢あり`);
+          assertEq(p0.deck.length, 4, `${t.num}: skip後デッキ保存`);
+        }
+        // hBP09-105 BIG3
+        {
+          const e = makeEngine(reg, { turn: 3 });
+          const p0 = e.state.players[0];
+          p0.oshi = cloneCard(lib.getByNumber('hBD24-056'), 'o'); // 大空スバル
+          const hit = cloneCard(lib.getByNumber('hBP09-013'), 'hit'); // 大空スバル
+          p0.deck = [fakeCard(), fakeCard(), hit, fakeCard(), fakeCard()];
+          const def = compileCard(lib.getByNumber('hBP09-105'));
+          const { reqs } = driveGen(def.support.run(new EffectContext(e, 0, { sourceCard: lib.getByNumber('hBP09-105') })), (req) => {
+            if (req.kind === 'chooseCard' && req.title.includes('手札に加える')) return null;
+            return undefined;
+          });
+          const pickReq = reqs.find((r) => r.kind === 'chooseCard' && r.title.includes('手札に加える'));
+          assert(pickReq && pickReq.buildOptions().some((o) => o.id === 'skip'), 'hBP09-105: 4.1.2.3 skip選択肢あり');
+        }
+        // hBP10-024 アユンダ・リス (optionalCost + lookTop マージ)
+        {
+          const e = makeEngine(reg, { turn: 3 });
+          const p0 = e.state.players[0];
+          const srcCard = cloneCard(lib.getByNumber('hBP10-024'), 'r');
+          const srcH = e._createHolomem(srcCard, 0);
+          srcH.cheers = [makeCheer('緑')];
+          p0.center = srcH;
+          const hit = cloneCard(lib.getByNumber('hBP10-024'), 'rh');
+          p0.deck = [hit, fakeCard(), fakeCard(), fakeCard(), fakeCard()];
+          const def = compileCard(srcCard);
+          const { reqs } = driveGen(def.bloomEffect.run(new EffectContext(e, 0, { sourceCard: srcCard, sourceHolomem: srcH })), (req) => {
+            if (req.kind === 'confirm') return true;
+            if (req.kind === 'chooseCard' && req.title.includes('アーカイブ')) return req.buildOptions()[0].value;
+            if (req.kind === 'chooseCard' && req.title.includes('手札に加える')) return null;
+            return undefined;
+          });
+          const pickReq = reqs.find((r) => r.kind === 'chooseCard' && r.title.includes('手札に加える'));
+          assert(pickReq && pickReq.buildOptions().some((o) => o.id === 'skip'), 'hBP10-024: optionalCost内でも 4.1.2.3 skip あり');
+          assertEq(p0.deck.length, 5, 'hBP10-024: skip後デッキ5枚保存');
+          assertEq(p0.revealed.length, 0, 'hBP10-024: 解決領域クリーン');
+        }
+      });
+
+      await test('3-3. hEB01-027 サマーライブ 空振り禁止 canUse (10.7.2.3.7) & Q701', () => {
+        const def = compileCard(lib.getByNumber('hEB01-027'));
+        const e = makeEngine(reg, { turn: 3 });
+        const p0 = e.state.players[0];
+        p0.center = e._createHolomem(fakeCard({ name: '通常', tags: [] }), 0);
+        p0.archive = [];
+        const ctx = new EffectContext(e, 0, { sourceCard: lib.getByNumber('hEB01-027') });
+        assertEq(def.support.canUse(ctx), false, '#サマー不在 & アーカイブエール0 では使用不可');
+        p0.archive = [makeCheer('赤')];
+        assertEq(def.support.canUse(ctx), true, 'アーカイブエールありなら #サマー不在でも使用可 (Q701)');
+        p0.archive = [];
+        p0.center = e._createHolomem(cloneCard(lib.getByNumber('hEB01-004'), 's'), 0);
+        assertEq(def.support.canUse(ctx), true, '#サマー在ならアーカイブエール0でも使用可');
+      });
+
+      await test('3-4. text-compiler: cheerCountMultiplier (hBP10-084 / Q799-802) 反映', () => {
+        const e = makeEngine(reg, { turn: 3 });
+        const p0 = e.state.players[0];
+        const c72 = cloneCard(lib.getByNumber('hBP10-072'), 't72');
+        const h72 = e._createHolomem(c72, 0);
+        h72.cheers = [makeCheer('黄')];
+        p0.center = h72;
+        e.state.players[1].center.cheers = [makeCheer('赤'), makeCheer('赤')];
+        const def72 = compileCard(c72);
+        const ctx72 = new EffectContext(e, 0, { sourceCard: c72, sourceHolomem: h72 });
+        assertEq(def72.arts['郵便屋兼運び屋'].dmgBonus(ctx72), 20, '倍率1では 1 < 2 で+20');
+        e.state.modifiers.push({ kind: 'cheerCountMultiplier', ownerIdx: 0, multiplier: 2, color: '黄' });
+        assertEq(def72.arts['郵便屋兼運び屋'].dmgBonus(ctx72), 0, '黄エール×2では 2 < 2 が偽で+0');
+      });
+
+      await test('3-5. text-compiler: hBP04-052 noLifeOnDown=true / hBP04-014 タグアポストロフィ / hEB01-007 Q693 / hEB01-013 Q697 / hBP10-094', () => {
+        // hBP04-052
+        {
+          const e = makeEngine(reg, { turn: 3 });
+          const p1 = e.state.players[1];
+          const b = e._createHolomem(fakeCard({ name: 'B', hp: 20 }), 0);
+          p1.back = [b];
+          const c = cloneCard(lib.getByNumber('hBP04-052'), 'c52');
+          const h = e._createHolomem(c, 0);
+          driveGen(compileCard(c).bloomEffect.run(new EffectContext(e, 0, { sourceCard: c, sourceHolomem: h })));
+          assertEq(b.noLifeOnDown, true, 'hBP04-052 ライフ減らない明記');
+        }
+        // hBP04-035 (noLife明記なし → 減る)
+        {
+          const e = makeEngine(reg, { turn: 3 });
+          const p1 = e.state.players[1];
+          const col = e._createHolomem(fakeCard({ name: 'C', hp: 20 }), 0);
+          p1.collab = col;
+          const c = cloneCard(lib.getByNumber('hBP04-035'), 'c35');
+          const h = e._createHolomem(c, 0);
+          driveGen(compileCard(c).arts['社長パンチ'].run(new EffectContext(e, 0, { sourceCard: c, sourceHolomem: h })));
+          assertEq(!!col.noLifeOnDown, false, 'hBP04-035 は通常通りライフ減少');
+        }
+        // hBP04-014 #白上'sキャラクター
+        {
+          const e = makeEngine(reg, { turn: 3 });
+          const p0 = e.state.players[0];
+          const matchCard = fakeCard({ name: 'すこん部A', tags: ["白上'sキャラクター"] });
+          p0.archive = [matchCard];
+          const c = cloneCard(lib.getByNumber('hBP04-014'), 'c14');
+          const h = e._createHolomem(c, 0);
+          driveGen(compileCard(c).bloomEffect.run(new EffectContext(e, 0, { sourceCard: c, sourceHolomem: h })));
+          assert(p0.hand.includes(matchCard), "hBP04-014 #白上'sキャラクター回収");
+        }
+        // hEB01-007 Q693: デッキ0でも手札をデッキの下に戻す
+        {
+          const e = makeEngine(reg, { turn: 3 });
+          const p0 = e.state.players[0];
+          const hcard = fakeCard({ name: 'H' });
+          p0.deck = [];
+          p0.hand = [hcard];
+          const c = cloneCard(lib.getByNumber('hEB01-007'), 'c07');
+          const h = e._createHolomem(c, 0);
+          driveGen(compileCard(c).bloomEffect.run(new EffectContext(e, 0, { sourceCard: c, sourceHolomem: h })));
+          assertEq(p0.deck.length, 1, 'Q693: デッキ0枚でも手札1枚をデッキ下に戻す');
+          assertEq(p0.hand.length, 0, 'Q693: 手札から移動済み');
+        }
+        // hEB01-013 Q697: 最上段カードはコストアーカイブ不可
+        {
+          const e = makeEngine(reg, { turn: 3 });
+          const p0 = e.state.players[0];
+          const c = cloneCard(lib.getByNumber('hEB01-013'), 'c13');
+          const lower = fakeCard({ name: '下マリン' });
+          const h = e._createHolomem(c, 0);
+          h.stack = [c, lower];
+          p0.collab = h;
+          const { reqs } = driveGen(compileCard(c).collabEffect.run(new EffectContext(e, 0, { sourceCard: c, sourceHolomem: h })));
+          const pick = reqs.find((r) => r.kind === 'chooseCard');
+          assert(!pick || pick.buildOptions().every((o) => o.value !== c), 'Q697: 最上段カードは候補に含まれない');
+          assertEq(h.stack[0], c, 'Q697: 最上段カードは残る');
+        }
+        // hBP10-094: oncePerTurn + oshi check + deck > 0
+        {
+          const e = makeEngine(reg, { turn: 3 });
+          const p0 = e.state.players[0];
+          p0.oshi = cloneCard(lib.getByNumber('hBD24-022'), 'raden');
+          const def94 = compileCard(lib.getByNumber('hBP10-094'));
+          const ctx94 = new EffectContext(e, 0, { sourceCard: lib.getByNumber('hBP10-094') });
+          assertEq(def94.support.canUse(ctx94), true, '推しらでん+山ありで使用可');
+          driveGen(def94.support.run(ctx94));
+          assertEq(def94.support.canUse(ctx94), false, 'ターン1回使用後は不可');
+          const e2 = makeEngine(reg, { turn: 3 });
+          e2.state.players[0].oshi = cloneCard(lib.getByNumber('hBD24-022'), 'raden2');
+          e2.state.players[0].deck = [];
+          assertEq(def94.support.canUse(new EffectContext(e2, 0)), false, '山0では使用不可');
+        }
+      });
+
+      // ===== 4. 特別弾96枚監査修正 =====
+      await test('4-1. hBD24 全67枚: oshiSkill/spOshiSkill の過剰 canUse 撤去 + aiSkip 維持', () => {
+        const e = makeEngine(reg, { turn: 2, withStage: false });
+        const p0 = e.state.players[0];
+        p0.deck = [];
+        p0.center = e._createHolomem(fakeCard({ color: '無色' }), 0);
+        for (let i = 1; i <= 67; i++) {
+          const num = `hBD24-${String(i).padStart(3, '0')}`;
+          const def = reg.get(num);
+          assert(def, `${num} loaded`);
+          assertEq(def.oshiSkill.canUse(e, 0), true, `${num} oshiSkill 対象不在でも可`);
+          assertEq(def.spOshiSkill.canUse(e, 0), true, `${num} spOshiSkill デッキ0でも可`);
+          assertEq(def.oshiSkill.aiSkip(e, 0), true, `${num} oshiSkill aiSkip=true`);
+          assertEq(def.spOshiSkill.aiSkip(e, 0), true, `${num} spOshiSkill aiSkip=true`);
+        }
+      });
+
+      await test('4-2. hYS01-001..004: 過剰 canUse 撤去 & hYS01-004 特殊ダメ対応 (Q1/Q25/Q169/Q300)', () => {
+        const e = makeEngine(reg, { turn: 2 });
+        const p0 = e.state.players[0];
+        p0.collab = null;
+        p0.archive = [];
+        p0.center.damage = 0;
+        for (let i = 1; i <= 4; i++) {
+          const num = `hYS01-00${i}`;
+          const def = reg.get(num);
+          assertEq(def.oshiSkill.canUse(e, 0), true, `${num} oshiSkill コラボ不在でも可`);
+          assertEq(def.oshiSkill.aiSkip(e, 0), true, `${num} oshiSkill aiSkip=true`);
+        }
+        assertEq(reg.get('hYS01-002').spOshiSkill.canUse(e, 0), true, 'hYS01-002 SP 回復対象不在でも可');
+        assertEq(reg.get('hYS01-002').spOshiSkill.aiSkip(e, 0), true, 'hYS01-002 SP aiSkip=true');
+        assertEq(reg.get('hYS01-003').spOshiSkill.canUse(e, 0), true, 'hYS01-003 SP アーカイブ空でも可');
+        assertEq(reg.get('hYS01-003').spOshiSkill.aiSkip(e, 0), true, 'hYS01-003 SP aiSkip=true');
+        // hYS01-001 クイックガード: 白のみ軽減 (Q25 条件保持)
+        assertEq(reg.get('hYS01-001').onDamageOshiSkill.canUse(e, 0, p0.center, 30), true, '白に適用');
+        const redH = e._createHolomem(fakeCard({ color: '赤' }), 0);
+        assertEq(reg.get('hYS01-001').onDamageOshiSkill.canUse(e, 0, redH, 30), false, '赤には非適用');
+        // hYS01-004 バックショット: ホロメン発の特殊ダメージ→相手バックで発火 (Q169)
+        const e2 = makeEngine(reg, { turn: 2 });
+        e2.state.players[0].oshi = cloneCard(lib.getByNumber('hYS01-004'), 'sui');
+        pushHoloPower(e2.state.players[0], fakeCard({ name: 'HP1' }));
+        const oppBack = e2._createHolomem(fakeCard({ name: '相手B', hp: 150 }), 0);
+        e2.state.players[1].back = [oppBack];
+        const ctxS = new EffectContext(e2, 0, { sourceHolomem: e2.state.players[0].center });
+        driveGen(ctxS.dealSpecialDamage({ pos: { zone: 'back', index: 0 }, holomem: oppBack, top: oppBack.stack[0] }, 10));
+        assertEq(oppBack.damage, 60, '特殊10 + バックショット特殊50 = 60 (Q169)');
+      });
+
+      await test('4-3. hEB01-001/002/003: 推しスキル過剰 canUse 撤去 (Q1/Q204/Q296)', () => {
+        const e = makeEngine(reg, { turn: 2 });
+        e.state.players[0].deck = [];
+        e.state.players[0].center = e._createHolomem(fakeCard({ name: '別キャラ' }), 0);
+        e.state.players[1].back = [];
+        for (const num of ['hEB01-001', 'hEB01-002', 'hEB01-003']) {
+          const def = reg.get(num);
+          assertEq(def.oshiSkill.canUse(e, 0), true, `${num} oshiSkill 対象不在でも可`);
+          assertEq(def.oshiSkill.aiSkip(e, 0), true, `${num} oshiSkill aiSkip=true`);
+        }
+      });
+
+      await test('4-4. hEB01-021 & hEB01-024: X枚につき回復は1対象へ合計量回復 (Q761)', () => {
+        // hEB01-021
+        {
+          const e = makeEngine(reg, { turn: 3 });
+          const p0 = e.state.players[0];
+          const k21 = e._createHolomem(cloneCard(lib.getByNumber('hEB01-021'), 'k21'), 0);
+          k21.attachments = [
+            fakeCard({ name: 'こよりの助手くん', kind: CardKind.SUPPORT, supportType: 'ファン' }),
+            fakeCard({ name: 'こよりの助手くん', kind: CardKind.SUPPORT, supportType: 'ファン' }),
+            fakeCard({ name: 'こよりの助手くん', kind: CardKind.SUPPORT, supportType: 'ファン' }),
+          ];
+          k21.damage = 100;
+          const b = e._createHolomem(fakeCard({ name: '他', hp: 150 }), 0);
+          b.damage = 100;
+          p0.center = k21;
+          p0.back = [b];
+          const { reqs } = driveGen(reg.get('hEB01-021').collabEffect.run(new EffectContext(e, 0, { sourceCard: k21.stack[0], sourceHolomem: k21 })));
+          assertEq(reqs.filter((r) => r.kind === 'chooseHolomem').length, 1, 'hEB01-021: 選択は1回だけ');
+          assertEq(k21.damage, 40, 'hEB01-021: 1人に 3×20=60 回復');
+          assertEq(b.damage, 100, 'hEB01-021: 別のホロメンは回復しない');
+        }
+        // hEB01-024
+        {
+          const e = makeEngine(reg, { turn: 3 });
+          const p0 = e.state.players[0];
+          const k24 = e._createHolomem(cloneCard(lib.getByNumber('hEB01-024'), 'k24'), 0);
+          k24.cheers = [makeCheer('黄'), makeCheer('黄'), makeCheer('黄'), makeCheer('黄'), makeCheer('黄')];
+          k24.damage = 150;
+          const b = e._createHolomem(fakeCard({ name: '他', hp: 150 }), 0);
+          b.damage = 100;
+          p0.center = k24;
+          p0.back = [b];
+          p0.deck = Array.from({ length: 5 }, (_, i) => fakeCard({ name: `H${i}`, kind: CardKind.HOLOMEN }));
+          const ctx = new EffectContext(e, 0, { sourceCard: k24.stack[0], sourceHolomem: k24 });
+          const { reqs } = driveGen(reg.getArt('hEB01-024', '皆にはナイショの、特別な時間…♡').run(ctx));
+          assertEq(ctx.artBonus, 100, 'hEB01-024: 5×20=100 アーツ加算');
+          assertEq(reqs.filter((r) => r.kind === 'chooseHolomem').length, 1, 'hEB01-024: 回復対象選択は1回だけ (Q761)');
+          assertEq(k24.damage, 50, 'hEB01-024: 1人に 5×20=100 回復 (Q761)');
+          assertEq(b.damage, 100, 'hEB01-024: 別のホロメンは回復しない');
+        }
+      });
+
+      await test('4-5. hEB01-025/026/030/032/hPR-002 空振り防止 canUse & hEB01-028 アーツ限定 & hEB01-034 Q309', () => {
+        // hEB01-025
+        {
+          const e = makeEngine(reg, { turn: 3 });
+          const p0 = e.state.players[0];
+          const can = reg.get('hEB01-025').support.canUse;
+          p0.deck = [];
+          p0.life = [makeCheer('赤')];
+          assertEq(can(new EffectContext(e, 0)), false, 'hEB01-025: ライフ1+山0は不可');
+          p0.life = [makeCheer('赤'), makeCheer('赤')];
+          assertEq(can(new EffectContext(e, 0)), false, 'hEB01-025: ライフ2+山0は不可');
+          p0.deck = [fakeCard()];
+          p0.back = Array.from({ length: 5 }, (_, i) => e._createHolomem(fakeCard({ name: `B${i}` }), 0));
+          assertEq(can(new EffectContext(e, 0)), false, 'hEB01-025: ライフ2+ステージ6は不可 (Q115/Q343)');
+          p0.life = [makeCheer('赤')];
+          assertEq(can(new EffectContext(e, 0)), true, 'hEB01-025: ライフ1+ステージ6+山1は可');
+        }
+        // hEB01-026 Q699
+        {
+          const e = makeEngine(reg, { turn: 3 });
+          const p0 = e.state.players[0];
+          p0.oshi = cloneCard(lib.getByNumber('hEB01-002'), 'om');
+          p0.deck = [];
+          p0.hand = [cloneCard(lib.getByNumber('hEB01-026'), 'c26')];
+          assertEq(reg.get('hEB01-026').support.canUse(new EffectContext(e, 0, { sourceCard: p0.hand[0] })), false, 'hEB01-026: 山0+手札マリン無しは不可');
+          p0.hand.push(cloneCard(lib.getByNumber('hEB01-011'), 'm'));
+          assertEq(reg.get('hEB01-026').support.canUse(new EffectContext(e, 0, { sourceCard: p0.hand[0] })), true, 'hEB01-026: 山0+手札マリンありは可 (Q699)');
+        }
+        // hEB01-028: 特殊ダメージダウンでは2ドローしない、アーツダウンなら2ドローする
+        {
+          const e = makeEngine(reg, { turn: 3, turnPlayer: 0 });
+          const p0 = e.state.players[0];
+          const p1 = e.state.players[1];
+          const k2 = e._createHolomem(cloneCard(lib.getByNumber('hEB01-009'), 'k2'), 0);
+          p0.center = k2;
+          driveGen(reg.get('hEB01-028').support.run(new EffectContext(e, 0)));
+          const handBefore = p0.hand.length;
+          // 特殊ダメージメタ
+          p1.center._downMetaList = [{ type: 'special', sourceHolomem: k2, ownerIdx: 0 }];
+          let done = false;
+          processDown(e, p1, { zone: 'center', index: 0 }, () => { done = true; });
+          assert(done, 'processDown 完了(special)');
+          assertEq(p0.hand.length, handBefore, '特殊ダメージダウンではドローしない');
+          // アーツダメージメタ
+          p1.center = e._createHolomem(fakeCard({ name: 'P1B' }), 0);
+          p1.center._downMetaList = [{ type: 'art', sourceHolomem: k2, ownerIdx: 0 }];
+          done = false;
+          processDown(e, p1, { zone: 'center', index: 0 }, () => { done = true; });
+          assert(done, 'processDown 完了(art)');
+          assertEq(p0.hand.length, handBefore + 2, 'アーツダメージダウンで2枚ドロー');
+        }
+        // hEB01-030 / hEB01-032 / hPR-002
+        {
+          const e = makeEngine(reg, { turn: 3 });
+          const p0 = e.state.players[0];
+          p0.deck = [];
+          const c30 = cloneCard(lib.getByNumber('hEB01-030'), 'c30');
+          const c32 = cloneCard(lib.getByNumber('hEB01-032'), 'c32');
+          const cPr = cloneCard(lib.getByNumber('hPR-002'), 'cpr');
+          p0.hand = [c32];
+          assertEq(reg.get('hEB01-030').support.canUse(new EffectContext(e, 0, { sourceCard: c30 })), false, 'hEB01-030 山0不可');
+          assertEq(reg.get('hEB01-032').support.canUse(new EffectContext(e, 0, { sourceCard: c32 })), false, 'hEB01-032 山0+他手札0不可');
+          assertEq(reg.get('hPR-002').support.canUse(new EffectContext(e, 0, { sourceCard: cPr })), false, 'hPR-002 山0不可');
+          p0.hand.push(fakeCard({ name: '他カード' }));
+          assertEq(reg.get('hEB01-032').support.canUse(new EffectContext(e, 0, { sourceCard: c32 })), true, 'hEB01-032 山0でも他手札1枚ありなら可');
+        }
+        // hEB01-034 Q309: opp.center 不在でもコスト支払い確認を出せる
+        {
+          const e = makeEngine(reg, { turn: 3, turnPlayer: 0 });
+          const p0 = e.state.players[0];
+          const k2 = e._createHolomem(cloneCard(lib.getByNumber('hEB01-023'), 'k2'), 0);
+          const bomb = cloneCard(lib.getByNumber('hEB01-034'), 'bm');
+          k2.attachments = [bomb];
+          p0.center = k2;
+          e.state.players[1].center = null;
+          const { reqs } = driveGen(reg.get('hEB01-034').attached.onPerformanceStepEnd(new EffectContext(e, 0, { sourceCard: bomb, sourceHolomem: k2 })), () => true);
+          assert(reqs.some((r) => r.kind === 'confirm'), 'opp.center 不在でもアーカイブ確認が出る (Q309)');
+          assert(p0.archive.includes(bomb), 'ツールがアーカイブされた');
+        }
+      });
+
+      // ===== 5. 一般ルールQ&Aスポット確認 =====
+      await test('5-1. Q122 / Q153 / Q156 / Q196 基本ルール確認', () => {
+        // LIFO: ホロパワー & ライフ
+        const e = makeEngine(reg, { turn: 2 });
+        const p0 = e.state.players[0];
+        p0.holoPower = [];
+        const hp1 = fakeCard({ name: '古' });
+        const hp2 = fakeCard({ name: '新' });
+        pushHoloPower(p0, hp1);
+        pushHoloPower(p0, hp2);
+        assertEq(popHoloPower(p0, 1)[0], hp2, 'Q156: ホロパワーLIFO');
+        p0.life = [hp1, hp2];
+        assertEq(popLife(p0), hp2, 'Q153: ライフLIFO');
+        // Q196: Buzz ライフ減少は置換で -2
+        const buzz = e._createHolomem(cloneCard(lib.getByNumber('hBP09-029'), 'bz'), 0);
+        e.state.players[1].center = buzz;
+        e.state.players[1].lifeDamage = 0;
+        processDown(e, e.state.players[1], { zone: 'center', index: 0 }, () => {});
+        assertEq(e.state.players[1].lifeDamage, 2, 'Q196: Buzzダウンはライフ-2（-3ではない）');
+        // Q122: 強制マリガン6回目で敗北
+        const e2 = makeEngine(reg, { turn: 0 });
+        e2.state.phase = 'setup';
+        e2.state.players[0].hand = [fakeCard({ bloomLevel: '1st' })];
+        e2.state.players[0].mulliganCount = 6;
+        e2.state.players[1].hand = [fakeCard({ bloomLevel: 'Debut' })];
+        runMulligan(e2);
+        assertEq(e2.state.winner, 1, 'Q122: 強制マリガン6回目でDebutなしなら敗北');
+      });
+
+      const ul = document.getElementById('results');
+      const summary = document.getElementById('summary');
+      const failed = results.filter((r) => !r.ok);
+      for (const r of results) {
+        const li = document.createElement('li');
+        li.className = r.ok ? 'pass' : 'fail';
+        li.textContent = (r.ok ? '✅ ' : '❌ ') + r.name + (r.error ? ` — ${r.error}` : '');
+        ul.appendChild(li);
+      }
+      summary.textContent = failed.length === 0
+        ? `✅ ALL TESTS PASSED (${results.length}件)`
+        : `❌ ${failed.length}件失敗 / ${results.length}件`;
+      summary.id = failed.length === 0 ? 'all-passed' : 'has-failures';
+    }
+    run().catch((e) => {
+      const summary = document.getElementById('summary');
+      summary.textContent = '❌ テスト実行失敗: ' + e.message;
+      summary.id = 'has-failures';
+      console.error(e);
+    });
+  </script>
+</body>
+</html>

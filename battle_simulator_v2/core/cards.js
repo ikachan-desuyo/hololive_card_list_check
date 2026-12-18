@@ -13,6 +13,15 @@
  */
 
 import { ICON_COLOR_MAP } from './constants.js';
+import {
+  DEFAULT_DECK_RULES,
+  DECK_LIMIT_1,
+  isExcludedTeachingCard,
+  loadDeckRules,
+  validateDeckCounts,
+} from './deck-rules.js';
+
+export { DECK_LIMIT_1 };
 
 /** カードタイプの大分類 */
 export const CardKind = {
@@ -20,15 +29,6 @@ export const CardKind = {
   HOLOMEN: 'holomen',
   SUPPORT: 'support',
   CHEER: 'cheer',
-};
-
-/**
- * 制限カードリスト（デッキ構築ルール §4 / 公式デッキ構築ルールページ）: デッキに1枚まで。
- * カードナンバー → 表示名。新しい制限が出たらここに追記する。
- */
-export const DECK_LIMIT_1 = {
-  'hBP01-030': 'IRyS',
-  'hBP07-101': 'ASMRマイク',
 };
 
 function parseTokkou(tokkouList) {
@@ -66,9 +66,10 @@ function parseOshiSkill(skill) {
   };
 }
 
-/** 生データ1件をエンジン形式に正規化 */
+/** 生データ1件をエンジン形式に正規化（総合ルール ver.1.10.1 §2章準拠） */
 export function normalizeCard(raw) {
   const cardType = raw.card_type || '';
+  const teaching = isExcludedTeachingCard(raw);
   let kind;
   if (cardType === '推しホロメン') kind = CardKind.OSHI;
   else if (cardType === 'ホロメン' || cardType === 'Buzzホロメン') kind = CardKind.HOLOMEN;
@@ -80,10 +81,13 @@ export function normalizeCard(raw) {
 
   const card = {
     id: raw.id,
-    number: raw.number || (raw.id || '').split('_')[0],
+    // 説明用カード（number === "null"）は有効なカード番号を持たない (2.2 / §4)
+    number: teaching ? null : (raw.number || (raw.id || '').split('_')[0]),
     name: raw.name || '',
     kind,
     rawType: cardType,
+    isTeachingCard: teaching || undefined,
+    excludedFromDeck: teaching || undefined,
     buzz: cardType === 'Buzzホロメン',
     // サポート補助タイプ（'スタッフ'|'アイテム'|'イベント'|'ツール'|'マスコット'|'ファン'）
     supportType: kind === CardKind.SUPPORT ? (typeParts[1] || null) : null,
@@ -106,14 +110,29 @@ export function normalizeCard(raw) {
 
   for (const skill of raw.skills || []) {
     if (skill.type === 'アーツ') {
-      const dmgStr = String(skill.dmg ?? '0');
+      let artName = skill.name || '';
+      let dmgStr = String(skill.dmg ?? '0');
+      let artText = fwColon(skill.description || '');
+      if (!artName && skill.text) {
+        const lines = String(skill.text).split(/\r?\n/);
+        const head = (lines[0] || '').trim();
+        const m = /^(.+?)[　\s]+(\d+)([+±-]?)$/.exec(head);
+        if (m) {
+          artName = m[1].trim();
+          dmgStr = `${m[2]}${m[3] || ''}`;
+          artText = fwColon(lines.slice(1).join('\n').trim());
+        } else {
+          artName = head;
+          artText = fwColon(lines.slice(1).join('\n').trim());
+        }
+      }
       card.arts.push({
-        name: skill.name || '',
+        name: artName,
         dmg: parseInt(dmgStr, 10) || 0,
         dmgPlus: dmgStr.includes('+'),
         cost: parseArtCost(skill.icons),
         tokkou: parseTokkou(skill.icons?.tokkou),
-        text: fwColon(skill.description || ''),
+        text: artText,
       });
     } else if (skill.type === 'キーワード') {
       card.keywords.push({
@@ -136,11 +155,14 @@ export function normalizeCard(raw) {
       if (lm) card.extraLifeLossOnDown = Number(lm[1]);
       // ③「このホロメンはBloomできない」: Bloム不可（Spotは元々不可だが念のため明示フラグ）
       if (text.includes('Bloomできない')) card.cannotBloom = true;
-      // ④「このホロメンは〈X〉〈Y〉としても扱う」: 別名（合体ユニット。Bloム・〈名称〉参照で別名も一致）
-      const am = /このホロメンは(.+?)としても扱う/.exec(text);
+      // ④「この(ホロメン|ツール等)は〈X〉〈Y〉としても扱う」(2.11.2.3): 別名（合体ユニット等。Bloom・〈名称〉参照で別名も一致）
+      const am = /この(?:ホロメン|ツール|マスコット|ファン|サポート|カード|推しホロメン)は(.+?)としても扱う/.exec(text);
       if (am) {
         const names = am[1].match(/〈([^〉]+)〉/g);
-        if (names) card.nameAliases = names.map((s) => s.replace(/[〈〉]/g, ''));
+        if (names) {
+          const aliases = names.map((s) => s.replace(/[〈〉]/g, ''));
+          card.nameAliases = [...new Set([...(card.nameAliases || []), ...aliases])];
+        }
       }
     } else if (skill.type === '推しステージスキル') {
       // 推しホロメンの常時能力（永続）。テキストを保持し、効果はカード定義の oshiStageSkill フックで実装する。
@@ -153,13 +175,20 @@ export function normalizeCard(raw) {
 
 /** カードライブラリ: 全カードの正規化済みデータを保持 */
 export class CardLibrary {
-  constructor(rawData) {
+  constructor(rawData, deckRules = DEFAULT_DECK_RULES) {
     this.cards = new Map();
     this.byNumber = new Map(); // カードナンバー → 代表カード（最初のバリアント）
+    this.excludedCards = new Map(); // ティーチング説明用エントリ（number === "null" 等）
+    this.deckRules = deckRules || DEFAULT_DECK_RULES;
     for (const [id, raw] of Object.entries(rawData)) {
       const card = normalizeCard({ ...raw, id });
+      // 説明用カード（number === "null"）は通常サポート・byNumber の有効カードから除外する (2.2 / §4)
+      if (card.isTeachingCard) {
+        this.excludedCards.set(id, card);
+        continue;
+      }
       this.cards.set(id, card);
-      if (!this.byNumber.has(card.number)) this.byNumber.set(card.number, card);
+      if (card.number && !this.byNumber.has(card.number)) this.byNumber.set(card.number, card);
     }
   }
 
@@ -167,10 +196,14 @@ export class CardLibrary {
     return this.byNumber.get(number) || null;
   }
 
-  static async load(url = 'json_file/card_data.json') {
-    const res = await fetch(url);
+  static async load(url = 'json_file/card_data.json', rulesUrl = null) {
+    const resolvedRulesUrl = rulesUrl || url.replace(/[^/]+$/, 'deck_rules.json');
+    const [res, rules] = await Promise.all([
+      fetch(url),
+      loadDeckRules(resolvedRulesUrl),
+    ]);
     if (!res.ok) throw new Error(`カードデータの読み込みに失敗: HTTP ${res.status}`);
-    return new CardLibrary(await res.json());
+    return new CardLibrary(await res.json(), rules);
   }
 
   get(id) {
@@ -212,59 +245,55 @@ export class CardLibrary {
 
   /**
    * デッキ定義（{ フルID: 枚数 } / カードID配列 / 構造化形式）を検証付きでゲームデッキに展開する。
+   * opts.prefix が指定された場合、各物理カードの uid にプレフィックスを付与する（例: 'p0_' → 'p0_d0'）。
    * 戻り値: { oshi, deck: [card...], cheerDeck: [card...], errors: [...] }
    */
-  buildGameDeck(deckMap) {
-    const errors = [];
+  buildGameDeck(deckMap, opts = {}) {
     let oshi = null;
+    let oshiCount = 0;
     const deck = [];
     const cheerDeck = [];
+    const unknownIds = [];
+    const excludedCards = [];
+    const prefix = opts.prefix || '';
+    let deckSeq = 0;
+    let cheerSeq = 0;
+    let oshiSeq = 0;
 
     const normalized = CardLibrary.normalizeDeckMap(deckMap);
     for (const [id, count] of Object.entries(normalized)) {
+      const excluded = this.excludedCards.get(id);
+      if (excluded) {
+        excludedCards.push(excluded);
+        continue;
+      }
       const card = this.get(id);
       if (!card) {
-        errors.push(`カードが見つかりません: ${id}`);
+        unknownIds.push(id);
         continue;
       }
       for (let i = 0; i < count; i++) {
-        // 物理カード1枚ごとに独立したオブジェクトにする（浅いコピー）。
-        // 参照を共有すると「どの1枚を選んだか」の識別ができず、
-        // 選択UI・Set管理などの同一性に依存する処理が壊れる
+        // 物理カード1枚ごとに独立したオブジェクト＋決定論的 uid を付与する（浅いコピー）。
+        // 参照共有による同一性破綻と KnowledgeTracker の二重カウントを防ぐ (§4.3)。
         const copy = { ...card };
         if (copy.kind === CardKind.OSHI) {
-          if (oshi) errors.push(`推しホロメンが複数あります: ${copy.name}`);
-          oshi = copy;
+          copy.uid = `${prefix}o${oshiSeq++}`;
+          oshiCount++;
+          if (!oshi) oshi = copy;
         } else if (copy.kind === CardKind.CHEER) {
+          copy.uid = `${prefix}c${cheerSeq++}`;
           cheerDeck.push(copy);
         } else {
+          copy.uid = `${prefix}d${deckSeq++}`;
           deck.push(copy);
         }
       }
     }
 
-    if (!oshi) errors.push('推しホロメンがありません');
-    if (deck.length !== 50) errors.push(`デッキは50枚必要です（現在 ${deck.length}枚）`);
-    if (cheerDeck.length !== 20) errors.push(`エールデッキは20枚必要です（現在 ${cheerDeck.length}枚）`);
-
-    // メインデッキの同一カードナンバー枚数制限（デッキ構築ルール §4 / 6.1）:
-    //  ・通常は同番号4枚まで。
-    //  ・エクストラ能力「デッキに何枚でも入れられる」(card.unlimitedInDeck) を持つカードは例外（無制限）。
-    //  ・制限カードリストのカードは1枚まで。
-    const tally = new Map(); // number -> { count, name, unlimited }
-    for (const c of deck) {
-      const t = tally.get(c.number) || { count: 0, name: c.name, unlimited: !!c.unlimitedInDeck };
-      t.count++;
-      tally.set(c.number, t);
-    }
-    for (const [number, t] of tally) {
-      if (DECK_LIMIT_1[number]) {
-        if (t.count > 1) errors.push(`「${t.name}」(${number}) はデッキに1枚までです（制限カード・現在 ${t.count}枚）`);
-      } else if (!t.unlimited && t.count > 4) {
-        errors.push(`「${t.name}」(${number}) は同一カードナンバー4枚までです（現在 ${t.count}枚）`);
-      }
-    }
-
+    const errors = validateDeckCounts(
+      { oshi, oshiCount, deck, cheerDeck, unknownIds, excludedCards },
+      this.deckRules,
+    );
     return { oshi, deck, cheerDeck, errors };
   }
 }

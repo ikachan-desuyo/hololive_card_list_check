@@ -11,12 +11,20 @@ export default {
   bloomEffect: {
     name: 'ゴシックドール',
     *run(ctx) {
-      // エールデッキの上から1枚を、自分のホロメン1人に送る（送り先はプレイヤー選択）
-      const target = yield ctx.chooseHolomem({
-        side: 'self',
-        title: 'エールを送る自分のホロメンを選択',
-      });
-      if (target) ctx.sendCheerFromCheerDeckTop(target.holomem);
+      // Q65/Q68: エールデッキにカードがあれば色を確認してから送るホロメンを選ぶ（空でも回復は続行）
+      if (ctx.player.cheerDeck.length > 0 && ctx.holomems('self').length > 0) {
+        const [cheer] = ctx.lookTopCheerDeck(1);
+        if (cheer) {
+          ctx.flashReveal(cheer);
+          ctx.log(`${ctx.player.name}: エールデッキから ${cheer.name} を公開`);
+          const target = yield ctx.chooseHolomem({
+            side: 'self',
+            title: `公開した ${cheer.name} を送る自分のホロメンを選択`,
+          });
+          if (target) ctx.sendRevealedCheer(cheer, target.holomem);
+          else ctx.cheerDeckToBottom([cheer]);
+        }
+      }
       // その後、このホロメン（アキ自身）にツールが付いていればHP40回復
       const self = ctx.sourceHolomem;
       if (self && self.attachments.some((a) => a.supportType === 'ツール')) {

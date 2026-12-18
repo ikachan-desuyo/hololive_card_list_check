@@ -1,6 +1,38 @@
 # 🎯 リリースノート
 
-## 📝 最新バージョン: 4.25.0（2026年12月19日）
+## 📝 最新バージョン: 4.27.0（2026年12月19日）
+
+### 🎮 バトルシミュレーター v2 全カード100%カバレッジ・不完全情報AI・大規模構造刷新
+- **全1,529有効ユニーク種 100%動作達成**:
+  - `battle_simulator_v2/cards/index.js` に全 **1,230ファイル** を商品コード順・番号順で一括登録（`import-check.html` **1,230/1,230 OK**）
+  - 新弾（`hBP09` / `hBP10` / `hEB01` / `hSD20` / `hSD21`）および既存未登録6種を含む全効果定義を統合。カバレッジ実測: 手書き **1,230種** ＋ 自動コンパイル **63種** ＋ ネイティブ処理 **236種**（エクストラ能力のみ **47種** / 純バニラ **189種**）＝ **未実装（TODO）0種**
+  - `tests/coverage-export.html` の `needsEffect` を精緻化（`subtype === 'エクストラ'` を除外し、`oshiStageText` を計上）し、`docs/CARD_EFFECT_CHECKLIST.md` を再生成
+  - 仕上げ検証で検出した `core/effects/text-compiler.js`（`compileArt` の領域限定ガード）、`core/effects/runner.js`・`core/effects/context.js`（非ジェネレータ `run` / `onEnter` 呼び出し安全化）、`core/ai_frozen/score.js`（数値型AIヒント互換シム）を修正
+- **CPU AI の不完全情報化・難易度4段階対応**:
+  - 公開観測からの相手残りデッキ・エール色予測（`core/ai/belief.js`）、`KnowledgeTracker` 既知固定＋`BeliefState` サンプリングによる完全フェア決定化（`core/ai/determinize.js`）を導入
+  - `LookaheadAI`（`core/ai/lookahead.js`）を期待勝率評価・Sequential Halving・CRN 対応へ刷新し、難易度4段階（`easy` / `normal` / `hard` / `master`）およびUI連携を実装
+- **エンジン・UI のモジュール分割とルール ver.1.10.1 整合**:
+  - `core/rules/*`（6モジュール）、`core/effects/*`（9モジュール）、`ui/*`（9モジュール）へ分割整理
+  - デッキ構築ルール共通化（`json_file/deck_rules.json` / `js/deck_rules.js`）と `hSD07-003` エラッタ反映（v4.26.0 内容を含む）
+- **新弾サンプルデッキ＆テーマプロファイル追加**:
+  - `test_deck/` に **百灯キョーコ**（`hSD20`＋`hBP10`）・**熱千めら**（`hSD21`＋`hBP10`）・**轟はじめ**（`hBP09`）・**獅白ぼたん**（`hBP10`）の4デッキを追加（公式構築ルール検証エラー0、計21デッキ）
+  - `core/ai/deck-profiles.js` に上記4デッキ向けの方向付けプロファイルを追加
+- **全テストスイート検証完了**:
+  - 15テストスイート計 **382/382 PASS**・コンソールエラー0（`test.html` 184 / `test-phase3a` 15 / `test-phase3c` 29 / `test-belief` 10 / `test-ai-ismcts` 8 / `test-ui-refactor` 7 / `test-ui-difficulty` 9 / `test-cards-eb-sd` 18 / `test-cards-hbp09` 30 / `test-cards-hbp10` 20 / `test-refactor-b1..b4` 11+10+10+13 / `online-test` 8）
+  - 新弾×既存デッキの `Hard`/`Master` 自動対戦6戦すべて完走・勝敗決着・終局70/70保存則維持・エラー0、`abtest.html`（`seeds=1-1&turns=2`）も正常動作（4戦完走・`draw=0`・NEW 3-1）
+
+---
+
+## 📝 過去のバージョン: 4.26.0（2026年12月19日）
+
+### 🃏 デッキ構築ルール共通化・エラッタ反映
+- デッキビルダーに公式デッキ構築ルール検証（推し1・メイン50・エール20・同番号4枚・無制限例外・制限カード1枚・説明用カード除外）を追加
+- 共通ルールデータ `json_file/deck_rules.json` と `js/deck_rules.js` を追加
+- `hSD07-003`（不知火フレア）の公式エラッタテキスト（2025-03-10）を反映
+
+---
+
+## 📝 過去のバージョン: 4.25.0（2026年12月19日）
 
 ### 🃏 カードデータ更新
 - **最新カードリスト反映**: `json_file/card_data.json` を 3,304件（ユニークカード番号 1,530種）へ更新（+273件 / 新規120種）

@@ -1,6 +1,6 @@
 /**
  * 定数定義
- * ルールの根拠は battle_simulator_v2/docs/RULES_SPEC.md（条番号は総合ルール ver.1.9.0）
+ * ルールの根拠は battle_simulator_v2/docs/RULES_SPEC.md（条番号は総合ルール ver.1.10.1）
  */
 
 // 色（内部表現は日本語で統一。card_data.json の color フィールドと一致させる）
@@ -53,4 +53,5 @@ export const LOSS_REASONS = {
   DECK_OUT: 'デッキからカードを引けない',
   MULLIGAN_OUT: '引き直し回数が上限に達した',
   CONCEDE: '投了',
+  LOOP_DRAW: '永久循環による引き分け',
 };

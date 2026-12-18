@@ -25,9 +25,9 @@ export default {
     *onArtsUse(ctx) {
       const host = ctx.sourceHolomem?.stack[0];
       if (!host || !ctx.nameIs(host, 'アキ・ローゼンタール')) return;
-      if (ctx.holomems('self', (e) => e.holomem.damage > 0).length === 0) return;
+      // Q111: HPが減っていないホロメンも選べる（ただし回復した扱いにはならない）
       const entry = yield ctx.chooseHolomem({
-        side: 'self', filter: (e) => e.holomem.damage > 0,
+        side: 'self',
         title: 'HP10回復する自分のホロメンを選択',
       });
       if (entry) ctx.heal(entry.holomem, 10);

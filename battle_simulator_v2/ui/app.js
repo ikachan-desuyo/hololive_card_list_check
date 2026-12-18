@@ -1,30 +1,42 @@
 /**
- * アプリ本体: デッキ選択 → エンジン生成 → 盤面描画とドラッグ&ドロップ操作
+ * アプリ本体（オーケストレーター）: デッキ選択 → エンジン生成 → 盤面描画・AI・リプレイ・Undo・設定統合
+ *
+ * 責務分割された ui/ サブモジュール:
+ *   - build-watch.js : 開発時の更新検知（CORE_WATCH_FILES + 使用カード定義の Last-Modified 監視）
+ *   - deck-loader.js : テストデッキ(manifest.json)＋保存デッキ(localStorage)の一覧取得・解決
+ *   - online-ui.js   : オンラインロビー制御・セッション同期・視点/相手情報マスク
+ *   - pointer-dnd.js : Pointer Events ベースの自前D&Dと選択肢マッピング
+ *   - inspector.js   : カード詳細HTML・インスペクタ/アーカイブモーダル・選択ポップアップ・ホバープレビュー
+ *   - fx-overlay.js  : ステップバー/トースト・サイコロ・公開カード・アタック矢印SVG・ターン切替通知
+ *   - board.js       : 盤面・手札のDOMレンダリング
+ *   - replays.js     : リプレイの保存・読込・シリアライズ
  *
  * 操作モデル:
  *   - カード操作はドラッグ&ドロップ（エンジンの決定ポイントの選択肢を src/dst にマッピング）
  *   - ステップ進行・引き直し・推しスキルなどカードを動かさない操作は右パネルのボタン
  *   - フィールドの表向きカードはクリックで詳細（インスペクタ）
- * 現状はホットシート（1画面で両プレイヤーを操作）。CPU対戦は次フェーズ。
  */
 
 import { CardLibrary } from '../core/cards.js';
 import { Engine, cloneGameDeck } from '../core/engine.js';
 import { EffectRegistry } from '../core/effects/registry.js';
 import { HeuristicAI } from '../core/ai/heuristic.js';
-import { LookaheadAI } from '../core/ai/lookahead.js';
+import { AI_DIFFICULTIES, createAIForDifficulty } from '../core/ai/lookahead.js';
 import { scoreOptions, bestOptionId } from '../core/ai/score.js';
 import { STEP_NAMES } from '../core/constants.js';
 import { renderSide, renderHand, renderOppHand } from './board.js';
-import { IMPLEMENTED } from '../cards/index.js';
 import {
   loadCacheReplays, loadFileReplays, saveReplayToCache, deleteCacheReplay,
   exportCacheReplaysText, importReplaysText, replayLabel, buildReplayFromEngine,
 } from './replays.js';
-import { isFirebaseConfigured } from '../online/firebase-config.js';
-
-// test_deck/ にあるデッキ一覧の取得に失敗した時のフォールバック（通常は manifest.json を読む）
-const TEST_DECKS_FALLBACK = ['ラミィデッキ', 'あの青空のせいだ', 'ジジ', 'FUWAMOCO'];
+import { collectBuildStamps, buildChangedAndStore } from './build-watch.js';
+import { loadDeckSources, resolveDeckMap } from './deck-loader.js';
+import { createOnlineController } from './online-ui.js';
+import { optionDnD, createDnDController } from './pointer-dnd.js';
+import {
+  escapeText, showInspector, showArchive, showChooser, setupModals, setupPreview,
+} from './inspector.js';
+import { createFxController } from './fx-overlay.js';
 
 let lib = null;
 let engine = null;
@@ -33,93 +45,34 @@ let currentDeckKeys = null; // 直近の [key1, key2]（デッキ名・表示用
 let showAllActions = false;
 let resumingStart = false; // リロード後の自動再開中はビルド更新チェックを行わない
 
-// ============ 開発中の更新反映（ゲーム開始時に最新コードを取り込む） ============
-//
-// v2 は SW キャッシュをバイパスしているため、ページを読み込めば最新の JS を取得できる。
-// だがタブを開いたまま編集すると、メモリ上の旧 JS のまま「対戦開始」してしまう。
-// そこで開始時に「主要スクリプト＋このデッキで使うカード定義」の更新時刻(Last-Modified)を確認し、
-// 前回からの変化を検知したらページをリロードして最新コードで自動再開する（ハードリロード不要）。
-const CORE_WATCH_FILES = [
-  'ui/app.js', 'ui/board.js',
-  'core/engine.js', 'core/cards.js',
-  'core/effects/context.js', 'core/effects/registry.js', 'core/effects/text-compiler.js',
-  'cards/index.js',
-];
+let replayTimer = null; // 再生中のタイマー（中断用）
+let isReplaying = false; // 観戦再生中か（設定UIの出し分けに使う）
+let boardViewIdx = 0; // 盤面で「手前(下=side-player)」に描くプレイヤー番号。オンラインP2は1（自分の盤面を手前に）。
 
-async function fileStamp(relPath) {
-  try {
-    const res = await fetch(relPath, { method: 'HEAD', cache: 'no-store' });
-    if (!res.ok) return null;
-    return res.headers.get('last-modified') || res.headers.get('etag') || '';
-  } catch {
-    return null; // 取得不可（オフライン等）は「変化なし」扱いにして開始を妨げない
-  }
-}
+// ============ オンライン・演出・D&D コントローラ ============
 
-/** 主要ファイル＋使用カード定義ファイルの更新時刻マップを集める */
-async function collectBuildStamps(cardNumbers) {
-  const paths = [
-    ...CORE_WATCH_FILES.map((p) => `battle_simulator_v2/${p}`),
-    ...[...new Set(cardNumbers)].filter((n) => IMPLEMENTED[n]).map((n) => `battle_simulator_v2/cards/${n}.js`),
-  ];
-  const entries = await Promise.all(paths.map(async (p) => [p, await fileStamp(p)]));
-  const map = {};
-  for (const [p, s] of entries) if (s != null) map[p] = s;
-  return map;
-}
+const online = createOnlineController({
+  resolveDeckMap,
+  startGame,
+  getEngine: () => engine,
+  render,
+  onBeforeStart: () => {
+    aiOverride = [false, false]; // オンラインはAIを動かさない（手ログだけ適用）
+    aiAgents[0] = aiAgents[1] = null;
+  },
+});
 
-/** 前回記録と比較し、既知ファイルに変化があれば true。新規ファイルは変化扱いしない（記録は更新する） */
-function buildChangedAndStore(stamps) {
-  let prev = {};
-  try { prev = JSON.parse(localStorage.getItem('bsv2_buildStamps') || '{}'); } catch { /* 破損は無視 */ }
-  let changed = false;
-  for (const [p, s] of Object.entries(stamps)) {
-    if (p in prev && prev[p] !== s) changed = true;
-  }
-  localStorage.setItem('bsv2_buildStamps', JSON.stringify({ ...prev, ...stamps }));
-  return changed;
-}
+const fx = createFxController({
+  sideElFor,
+  selfPlayerIdx,
+});
+
+const dnd = createDnDController({
+  getEngine: () => engine,
+  onChoose: (x, y, opts) => showChooser(x, y, opts, '', (id) => engine?.apply(id)),
+});
 
 // ============ デッキ選択画面 ============
-
-async function loadDeckSources() {
-  const sources = [];
-  // test_deck/ の実在デッキを manifest.json（ディレクトリから生成）から取得。失敗時はフォールバック。
-  let testDecks = TEST_DECKS_FALLBACK;
-  try {
-    const res = await fetch('battle_simulator_v2/test_deck/manifest.json', { cache: 'no-store' });
-    if (res.ok) {
-      const list = await res.json();
-      if (Array.isArray(list) && list.length) testDecks = list;
-    }
-  } catch { /* フォールバックを使う */ }
-  for (const name of testDecks) {
-    sources.push({ label: `テスト: ${name}`, key: `test:${name}` });
-  }
-  try {
-    const saved = JSON.parse(localStorage.getItem('deckData') || '{}');
-    for (const name of Object.keys(saved)) {
-      sources.push({ label: `保存デッキ: ${name}`, key: `saved:${name}` });
-    }
-  } catch { /* localStorage 不正は無視 */ }
-  return sources;
-}
-
-async function resolveDeckMap(key) {
-  const i = key.indexOf(':');
-  const kind = i >= 0 ? key.slice(0, i) : null; // 'test' / 'saved' / null(接頭辞なし)
-  const name = i >= 0 ? key.slice(i + 1) : key;
-  // 接頭辞 test: または接頭辞なし（リプレイの素のデッキ名等）→ まずテストデッキを試す。
-  if (kind === 'test' || kind === null) {
-    const res = await fetch(`battle_simulator_v2/test_deck/${encodeURIComponent(name)}.json`);
-    if (res.ok) return res.json();
-    if (kind === 'test') throw new Error(`テストデッキの読み込みに失敗: ${name}`);
-    // 接頭辞なしはテストに無ければ保存デッキへフォールバック
-  }
-  const saved = JSON.parse(localStorage.getItem('deckData') || '{}');
-  if (!saved[name]) throw new Error(`デッキが見つかりません: ${name}`);
-  return saved[name];
-}
 
 async function initSetupScreen() {
   const sources = await loadDeckSources();
@@ -158,6 +111,12 @@ async function initSetupScreen() {
     aiOverride = null; // 手動変更したらURL上書きは解除
     saveSettings({ aiPlayers: current });
     refreshSettingsUI();
+  });
+  // デッキ選択画面のCPU難易度設定（設定パネルと同じ settings.aiDifficulty を読み書き＝同期）
+  document.getElementById('setup-difficulty-buttons')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-difficulty]');
+    if (!btn) return;
+    selectDifficulty(btn.dataset.difficulty);
   });
   refreshSettingsUI(); // 現在の設定をボタンに反映
 }
@@ -243,53 +202,34 @@ async function startGame(opts = {}) {
     document.getElementById('setup-screen').style.display = 'none';
     document.getElementById('game-screen').classList.add('active');
     isReplaying = !!opts.isReplay;
-    isOnline = !!opts.online;
-    gameStartAnnounced = false; lastTurnKey = null; // 対戦開始の先攻/後攻アナウンスを新規対局ごとに出し直す
+    online.setOnline(!!opts.online);
+    aiAgents[0] = aiAgents[1] = null; // 新規対局ごとにAIインスタンスとBeliefキャッシュを初期化
+    fx.resetForNewGame(); // 対戦開始の先攻/後攻アナウンスを新規対局ごとに出し直す
     updateModeUI(); // モード（ソロ/観戦再生/オンライン）に応じて設定UIを出し分ける
     engine.start();
-    // 詳細ログ用: 各プレイヤーが「人間 / CPU(先読み or 簡易)」のどれかを記録（どのAIで打ったか後で確認できる）
+    // 詳細ログ用: 各プレイヤーが「人間 / CPU(難易度・探索方式)」のどれかを記録
     for (let i = 0; i < 2; i++) {
-      const mode = !aiEnabled(i) ? '人間'
-        : (lookaheadEnabled(i) ? `CPU(先読みAI・${lookaheadTurns()}手)` : 'CPU(簡易AI)');
-      engine.state.detailLogs.push(`[プレイヤー${i + 1}] = ${mode}`);
+      engine.state.detailLogs.push(`[プレイヤー${i + 1}] = ${describePlayerMode(i)}`);
     }
   } catch (e) {
     errBox.textContent = e.message;
   }
 }
 
-// ============ リプレイ（観戦再生） ============
-
-let replayTimer = null; // 再生中のタイマー（中断用）
-let isReplaying = false; // 観戦再生中か（設定UIの出し分けに使う）
-let isOnline = false;     // オンライン対戦中か
-let isSpectator = false;  // オンラインで観戦者か
-let onlineSession = null; // OnlineSession インスタンス
-let myOnlineIdx = null;   // オンラインでの自分のプレイヤー番号(0/1)。観戦はnull
-let onlineRealApply = null; // オンライン用エンジンの素のapply（手ログ適用用）
-let onlineDriveTimer = null; // ステップ自動送り（責任者）用タイマー
-let onlineRenderTimer = null; // 連続適用（途中入室の追いつき等）で描画を間引くためのタイマー
-let boardViewIdx = 0; // 盤面で「手前(下=side-player)」に描くプレイヤー番号。オンラインP2は1（自分の盤面を手前に）。
-let gameStartAnnounced = false; // 対戦開始時の先攻/後攻アナウンスを1回だけ出すフラグ
+// ============ モード・視点ヘルパー ============
 
 /** 「あなた」に当たるプレイヤー番号（オンライン対戦者＝自分／ソロ対CPU＝人間1人）。無ければnull（ホットシート/観戦）。 */
 function selfPlayerIdx() {
-  if (isOnline) return isSpectator ? null : myOnlineIdx;
+  if (online.isOnline) return online.isSpectator ? null : online.myIdx;
   const humans = [0, 1].filter((i) => !aiEnabled(i));
   return humans.length === 1 ? humans[0] : null;
-}
-
-/** トースト/オーバーレイの .show を付け直して表示アニメを再生する（連続表示でも毎回再生されるよう一旦リフローを挟む）。 */
-function restartShowAnim(el) {
-  el.classList.remove('show');
-  void el.offsetWidth; // リフローを挟んでアニメーションを確実に再生させる
-  el.classList.add('show');
 }
 
 /** プレイヤー番号 → 盤面のDOM要素（視点 boardViewIdx に応じて手前/奥を割り当て）。 */
 function sideElFor(playerIdx) {
   return document.getElementById(playerIdx === boardViewIdx ? 'side-player' : 'side-opponent');
 }
+
 // 再生スピード（1手の間隔）。進行速度設定(stepSpeed)に連動させる＝再生中は「進行速度」が再生スピードとして効く。
 const REPLAY_DELAYS = { fast: 350, normal: 1100, slow: 2200, manual: 1100 };
 function replayDelayMs() { return REPLAY_DELAYS[getSettings().stepSpeed] ?? 1100; }
@@ -301,11 +241,12 @@ function replayDelayMs() { return REPLAY_DELAYS[getSettings().stepSpeed] ?? 1100
  *   - ソロ: 全部表示。
  */
 function updateModeUI() {
-  const mode = isOnline ? 'online' : isReplaying ? 'replay' : 'solo';
+  const mode = online.isOnline ? 'online' : isReplaying ? 'replay' : 'solo';
   const setSec = (id, show) => { const sec = document.getElementById(id)?.closest('.settings-section'); if (sec) sec.style.display = show ? '' : 'none'; };
   const setBtn = (id, show) => { const b = document.getElementById(id); if (b) b.style.display = show ? '' : 'none'; };
   // セクション可視性
   setSec('ai-buttons', mode === 'solo');
+  setSec('difficulty-buttons', mode === 'solo');
   setSec('lookahead-turns-buttons', mode === 'solo');
   setSec('show-eval-buttons', mode === 'solo');
   setSec('confirm-optional-buttons', mode !== 'replay');       // ソロ・オンラインは表示、再生は隠す
@@ -313,13 +254,15 @@ function updateModeUI() {
   // ボタン可視性
   setBtn('save-replay-button', mode === 'solo');
   setBtn('reset-game-button', mode !== 'online');             // オンラインは「退室」を使う
-  setBtn('concede-p1-button', mode === 'solo' || (mode === 'online' && myOnlineIdx === 0));
-  setBtn('concede-p2-button', mode === 'solo' || (mode === 'online' && myOnlineIdx === 1));
+  setBtn('concede-p1-button', mode === 'solo' || (mode === 'online' && online.myIdx === 0));
+  setBtn('concede-p2-button', mode === 'solo' || (mode === 'online' && online.myIdx === 1));
   setBtn('online-leave-button', mode === 'online');
   // 進行速度ラベル
   const label = document.getElementById('pause-speed-buttons')?.closest('.settings-section')?.querySelector('.settings-label');
   if (label) label.textContent = mode === 'replay' ? '再生速度（観戦）' : '進行速度（CPUの指す速さ・ステップ送り）';
 }
+
+// ============ リプレイ（観戦再生） ============
 
 /**
  * リプレイ(applied列)を本物の盤面で再生する。エンジンは記録と同条件で構築し、AIは動かさず記録手だけを順に適用。
@@ -461,13 +404,9 @@ function undoOneMove() {
   engine = fresh;
   // 再生で作り直した盤面に対し、演出系の「表示済み」マーカーを現局面に合わせる
   // （古い大型表示=サイコロ/公開/ターン通知/ステップトーストを再生し直さないため）。
-  lastRevealSeq = fresh.state.lastReveal ? fresh.state.lastReveal.seq : 0;
-  lastAttackSeq = fresh.state.lastAttack ? fresh.state.lastAttack.seq : 0;
-  lastLogLen = fresh.state.logs.length;
-  lastTurnKey = `${fresh.state.turn}:${fresh.state.turnPlayer}`;
+  fx.syncAfterUndo(fresh.state);
   lastChoicePending = null;
   selectedChoiceId = null;
-  stepToastQueue.length = 0;
   render();
   return true;
 }
@@ -479,7 +418,7 @@ function updateUndoButton(s) {
   // 観戦再生中・完全CPU対戦・対局前(セットアップ)・対局終了後は隠す。
   // = 人間が操作する対局の本編(playing)中だけ出す。
   const anyHuman = !aiEnabled(0) || !aiEnabled(1);
-  const show = !isReplaying && !isOnline && anyHuman && s.phase === 'playing'; // オンラインは戻せない（同期状態）
+  const show = !isReplaying && !online.isOnline && anyHuman && s.phase === 'playing'; // オンラインは戻せない（同期状態）
   // CSS既定が display:none のため、表示時は空文字('')ではなく明示的に 'block' を入れる
   // （'' だとインライン指定が消えてCSSの none に戻り、見えなくなる）。
   btn.style.display = show ? 'block' : 'none';
@@ -570,551 +509,7 @@ function setupReplayUI() {
   });
 }
 
-// ============ オンライン対戦 ============
-
-/** デッキ選択画面のオンライン対戦UI（ルーム作成/参加/観戦）を配線する。 */
-function setupOnlineUI() {
-  const panel = document.getElementById('online-panel');
-  if (!panel) return;
-  if (!isFirebaseConfigured()) {
-    document.getElementById('online-status').textContent = '⚠ 未設定: online/firebase-config.js に Firebase の設定を入れると有効になります';
-    for (const id of ['online-create', 'online-join', 'online-spectate']) {
-      const b = document.getElementById(id); if (b) b.disabled = true;
-    }
-  }
-  document.getElementById('online-create')?.addEventListener('click', () => onlineCreateRoom());
-  document.getElementById('online-join')?.addEventListener('click', () => onlineJoinRoom());
-  document.getElementById('online-spectate')?.addEventListener('click', () => onlineSpectate());
-}
-
-/**
- * オンライン対戦者（観戦者でない）から見て、相手の決定（=自分のものでない pending）かどうか。
- * 真なら、その効果選択・カード選択・エール送り等を自分の画面に出さない＝相手の手札/デッキの中身が漏れない。
- * 観戦者は全情報可視なので対象外（隠さない）。
- */
-function hideOpponentChoice(s) {
-  if (!isOnline || !s.pending) return false;
-  if (isSpectator) return true; // 観戦者は対話的な選択UI（効果選択・カード選択・エール送り）を出さない＝盤面と両手札・結果だけ見る
-  return s.pending.player != null && s.pending.player !== myOnlineIdx;
-}
-
-/** 現在の決定ポイントを「手ログに書く責任者」のプレイヤー番号。online-test と同じ規則。 */
-function responsibleIdx(state) {
-  const pd = state.pending;
-  if (!pd) return null;
-  if (pd.player != null) return pd.player;
-  return state.turnPlayer != null ? state.turnPlayer : 0; // stepPause等は手番側、未確定はホスト
-}
-
-/** OnlineSession から status=playing 通知が来たら、設定どおりにエンジンを構築して対局開始。 */
-async function startOnline(config) {
-  isOnline = true;
-  isSpectator = !!config.spectator;
-  myOnlineIdx = config.myIdx;
-  aiOverride = [false, false]; // オンラインはAIを動かさない（手ログだけ適用）
-  aiAgents[0] = aiAgents[1] = null;
-  await startGame({
-    map1: config.deckA || undefined, map2: config.deckB || undefined,
-    key1: config.a, key2: config.b,
-    seed: config.seed, first: config.first,
-    online: true, // AI/自動送りを止める＋ビルド更新リロード/前回デッキ保存をスキップ
-  });
-  if (!engine) { document.getElementById('setup-error').textContent = 'オンライン対局の開始に失敗しました'; return; }
-  // エンジンの apply をネット経由に差し替える（UIの全クリックが手ログ追記になる）。
-  onlineRealApply = engine.apply.bind(engine);
-  engine.apply = (id) => {
-    if (isSpectator) return; // 観戦者は操作しない
-    if (responsibleIdx(engine.state) === myOnlineIdx) onlineSession?.writeMove(id);
-    // 自分の決定でない手（相手の番）は無視。実際の適用は手ログ受信時(onlineRealApply)に行う。
-  };
-  render();
-  scheduleOnlineAutoDrive();
-}
-
-/** 手ログから受信した手を実際に適用する（素のapplyを使う＝再書き込みしない）。 */
-function applyOnlineMove(id) {
-  if (!engine || !onlineRealApply) return;
-  try {
-    if (typeof id === 'string' && id.startsWith('__concede:')) engine.concede(Number(id.split(':')[1]));
-    else onlineRealApply(id);
-  } catch (e) { console.warn('オンライン手の適用に失敗', id, e.message); }
-  // 連続適用（途中入室の追いつきで過去手を一気に適用する等）では描画・自動送りを1tickにまとめて間引く。
-  // 通常のライブ進行は手と手の間が空くので、実質1手ごとに描画される。
-  if (onlineRenderTimer) clearTimeout(onlineRenderTimer);
-  onlineRenderTimer = setTimeout(() => { onlineRenderTimer = null; render(); scheduleOnlineAutoDrive(); }, 0);
-}
-
-/** ステップ境界(stepPause)など「自動で進める手」を、責任者だけが少し間を置いて手ログに書く。 */
-function scheduleOnlineAutoDrive() {
-  if (onlineDriveTimer) { clearTimeout(onlineDriveTimer); onlineDriveTimer = null; }
-  if (!isOnline || isSpectator || !engine || engine.state.phase === 'ended') return;
-  const st = engine.state;
-  const pd = st.pending;
-  if (!pd) return;
-  if (responsibleIdx(st) !== myOnlineIdx) return; // 自分が責任者の時だけ
-  // 自動で進める対象 = ステップ境界(stepPause)。※stepPauseには player(turnPlayer) が付くので、
-  //   「player!=null なら対話的」と判定すると毎回「▶次へ」待ちになる（このバグを修正）。
-  //   手番非依存(player==null)の自動決定があればそれも進める。対話的決定(main/performance/attachCheer/効果選択)はUIクリック。
-  const isAuto = pd.type === 'stepPause' || pd.player == null;
-  if (!isAuto) return;
-  const id = pd.type === 'stepPause' ? 'ok' : pd.options[0]?.id;
-  if (id == null) return;
-  onlineDriveTimer = setTimeout(() => { onlineDriveTimer = null; if (engine && engine.state.pending === pd) onlineSession?.writeMove(id); }, 400);
-}
-
-/** OnlineSession を作って hooks を配線する（Firebase/loopback 共通）。 */
-async function makeOnlineSession() {
-  const { createNet } = await import('../online/net.js');
-  const { OnlineSession } = await import('../online/online.js');
-  const net = await createNet('firebase');
-  const setStatus = (t) => { const el = document.getElementById('online-status'); if (el) el.textContent = t; };
-  const sess = new OnlineSession(net, {
-    onStart: (cfg) => startOnline(cfg),
-    onMove: (seq, id) => applyOnlineMove(id),
-    onMeta: (meta) => {
-      if (meta.status === 'waiting') setStatus(`ルーム ${onlineSession?.code}：相手の参加を待っています…`);
-      else if (meta.status === 'playing') setStatus('対局中');
-    },
-    onStatus: setStatus,
-    onError: (m) => setStatus('⚠ ' + m),
-  });
-  onlineSession = sess;
-  return sess;
-}
-
-function selectedOnlineDeck() {
-  // デッキ選択画面のプレイヤー1のドロップダウンを「自分のデッキ」として使う
-  const key = document.getElementById('deck-p1').value;
-  return key;
-}
-
-/** ロビー操作: ルーム作成 / 参加 / 観戦。 */
-async function onlineCreateRoom() {
-  if (!ensureFirebaseReady()) return;
-  const name = document.getElementById('online-name').value || 'プレイヤー';
-  const key = selectedOnlineDeck();
-  if (!key) { document.getElementById('online-status').textContent = '自分のデッキ（プレイヤー1）を選んでください'; return; }
-  const map = CardLibrary.normalizeDeckMap(await resolveDeckMap(key));
-  const sess = await makeOnlineSession();
-  const code = await sess.host({ name, deckKey: key, deckMap: map });
-  document.getElementById('online-code-display').textContent = `あなたのルームコード: ${code}（相手に伝えてください）`;
-}
-async function onlineJoinRoom() {
-  if (!ensureFirebaseReady()) return;
-  const name = document.getElementById('online-name').value || 'プレイヤー';
-  const code = document.getElementById('online-join-code').value;
-  const key = selectedOnlineDeck();
-  if (!key) { document.getElementById('online-status').textContent = '自分のデッキ（プレイヤー1）を選んでください'; return; }
-  const map = CardLibrary.normalizeDeckMap(await resolveDeckMap(key));
-  const sess = await makeOnlineSession();
-  await sess.join(code, { name, deckKey: key, deckMap: map });
-}
-async function onlineSpectate() {
-  if (!ensureFirebaseReady()) return;
-  const name = document.getElementById('online-name').value || '観戦者';
-  const code = document.getElementById('online-join-code').value;
-  const sess = await makeOnlineSession();
-  await sess.spectate(code, { name });
-}
-function ensureFirebaseReady() {
-  if (!isFirebaseConfigured()) {
-    document.getElementById('online-status').textContent = '⚠ オンライン対戦は未設定です（online/firebase-config.js に Firebase 設定を入れてください）';
-    return false;
-  }
-  return true;
-}
-
-/** オンライン退室＝デッキ選択画面へ戻る（リロードで状態を完全リセット）。 */
-function leaveOnline() {
-  try { onlineSession?.leave(); } catch { /* noop */ }
-  location.reload();
-}
-
-// ============ ドラッグ&ドロップのマッピング ============
-
-/**
- * 決定ポイントの選択肢 → D&D の { src, dsts } 変換。
- * null を返した選択肢はボタン操作（パス・引き直し・推しスキルなど）。
- */
-function optionDnD(pending, opt) {
-  const a = pending.player;       // acting player
-  const o = 1 - a;
-  switch (pending.type) {
-    case 'placementCenter':
-      return { src: `${a}:hand:${opt.handIndex}`, dsts: [`${a}:zone:center`] };
-    case 'placementPenalty':
-      return { src: `${a}:hand:${opt.handIndex}`, dsts: [`${a}:zone:deck`] };
-    case 'placementBack':
-      if (opt.id === 'done') return null;
-      return { src: `${a}:hand:${opt.handIndex}`, dsts: [`${a}:zone:back`] };
-    case 'chooseCenter':
-      return { src: `${a}:back:${opt.backIndex}`, dsts: [`${a}:zone:center`] };
-    case 'attachCheer':
-    case 'attachLifeCheer':
-      return { src: `${a}:revealed:0`, dsts: [`${a}:mem:${opt.pos.zone}:${opt.pos.index}`] };
-    case 'main':
-      switch (opt.kind) {
-        case 'place':
-          return { src: `${a}:hand:${opt.handIndex}`, dsts: [`${a}:zone:back`] };
-        case 'bloom':
-          return { src: `${a}:hand:${opt.handIndex}`, dsts: [`${a}:mem:${opt.pos.zone}:${opt.pos.index}`] };
-        case 'supportAttach':
-          return { src: `${a}:hand:${opt.handIndex}`, dsts: [`${a}:mem:${opt.pos.zone}:${opt.pos.index}`] };
-        case 'support':
-          return { src: `${a}:hand:${opt.handIndex}`, dsts: [`${a}:zone:table`] };
-        case 'collab':
-          return { src: `${a}:back:${opt.backIndex}`, dsts: [`${a}:zone:collab`] };
-        case 'baton':
-          return { src: `${a}:back:${opt.backIndex}`, dsts: [`${a}:zone:center`, `${a}:mem:center:0`] };
-        default:
-          return null; // oshiSkill / pass はボタン
-      }
-    case 'performance':
-      if (opt.kind !== 'art') return null;
-      return {
-        src: `${a}:${opt.zone}:0`,
-        dsts: [`${o}:mem:${opt.target.zone}:0`, `${o}:zone:${opt.target.zone}`],
-      };
-    default:
-      return null; // redraw などはボタン
-  }
-}
-
-/** 現在の決定ポイントの D&D マップを構築 */
-function buildDndMap() {
-  const pending = engine?.state.pending;
-  if (!pending) return [];
-  return pending.options
-    .map((opt) => ({ opt, dnd: optionDnD(pending, opt) }))
-    .filter((x) => x.dnd);
-}
-
-let dndMap = [];
-
-function wireDnD() {
-  dndMap = buildDndMap();
-  const srcs = new Set(dndMap.map((x) => x.dnd.src));
-  for (const e of document.querySelectorAll('[data-src]')) {
-    if (srcs.has(e.dataset.src)) e.classList.add('can-drag');
-  }
-}
-
-/**
- * 自前ドラッグ&ドロップ（Pointer Events ベース）
- *
- * HTML5 ネイティブ D&D は 3D transform 下でヒットテストが不安定（カーソル点滅・
- * ドロップ不能）だったため使わない。pointerdown→move→up を自前で追跡し、
- * 判定は document.elementsFromPoint で行う（transform の影響を受けない）。
- */
-let dragState = null;       // { src, srcEl, candidates, dsts, startX, startY, started, ghost }
-let dragEndedAt = 0;        // ドラッグ直後のclick抑止用（フラグだと再描画でclickが
-                            // 発生しなかった時に残留して次のクリックを呑むため時刻で判定）
-
-/** カーソル位置の要素列から、有効なドロップ先を探す */
-function dropTargetAt(x, y, dsts) {
-  for (const node of document.elementsFromPoint(x, y)) {
-    let n = node;
-    while (n && n !== document.body) {
-      const key = n.dataset?.drop;
-      if (key && dsts.includes(key)) return { el: n, key };
-      n = n.parentElement;
-    }
-  }
-  return null;
-}
-
-function startDrag(e) {
-  const st = dragState;
-  st.started = true;
-  document.body.classList.add('dragging');
-  // ドロップ可能な場所をハイライト
-  for (const el of document.querySelectorAll('[data-drop]')) {
-    if (st.dsts.includes(el.dataset.drop)) el.classList.add('drop-ok');
-  }
-  // カーソルに追従するゴースト（掴んだカードの絵柄）
-  // 注意: ホロメンはBloomで複数枚重なっている。querySelector('img') だと
-  // DOM順で最初の「一番下のカード」が取れてしまうため、本体(.holomem-main)を優先する
-  const ghost = document.createElement('div');
-  ghost.className = 'drag-ghost';
-  const img =
-    st.srcEl.querySelector('.holomem-main img') ||   // ステージのホロメン（スタックの一番上）
-    st.srcEl.querySelector(':scope > img') ||        // 手札・公開中カード
-    st.srcEl.querySelector('img');
-  ghost.style.backgroundImage = img?.src ? `url(${img.src})` : 'var(--sleeve)';
-  document.body.appendChild(ghost);
-  st.ghost = ghost;
-  moveDrag(e);
-}
-
-function moveDrag(e) {
-  const st = dragState;
-  st.ghost.style.left = `${e.clientX - 46}px`;
-  st.ghost.style.top = `${e.clientY - 64}px`;
-  // ホバー中のドロップ先を強調
-  const hit = dropTargetAt(e.clientX, e.clientY, st.dsts);
-  for (const el of document.querySelectorAll('.drop-hover')) el.classList.remove('drop-hover');
-  if (hit) hit.el.classList.add('drop-hover');
-}
-
-function cleanupDrag(st) {
-  document.body.classList.remove('dragging');
-  for (const el of document.querySelectorAll('.drop-ok')) el.classList.remove('drop-ok');
-  for (const el of document.querySelectorAll('.drop-hover')) el.classList.remove('drop-hover');
-  st?.ghost?.remove();
-}
-
-function endDrag(st, e) {
-  const hit = dropTargetAt(e.clientX, e.clientY, st.dsts);
-  cleanupDrag(st);
-  if (!hit) return;
-  const matched = st.candidates.filter((x) => x.dnd.dsts.includes(hit.key));
-  if (matched.length === 1) {
-    engine.apply(matched[0].opt.id);
-  } else if (matched.length > 1) {
-    // 同じ移動で複数の選択肢（例: 複数アーツ）→ 小さな選択ポップアップ
-    showChooser(e.clientX, e.clientY, matched.map((x) => x.opt));
-  }
-}
-
-function setupDnDListeners() {
-  const screen = document.getElementById('game-screen');
-
-  screen.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
-    const srcEl = e.target.closest?.('[data-src]');
-    if (!srcEl || !srcEl.classList.contains('can-drag')) return;
-    const src = srcEl.dataset.src;
-    const candidates = dndMap.filter((x) => x.dnd.src === src);
-    if (candidates.length === 0) return;
-    dragState = {
-      src, srcEl, candidates,
-      dsts: [...new Set(candidates.flatMap((x) => x.dnd.dsts))],
-      startX: e.clientX, startY: e.clientY,
-      started: false, ghost: null,
-    };
-  });
-
-  document.addEventListener('pointermove', (e) => {
-    if (!dragState) return;
-    if (!dragState.started) {
-      const dx = e.clientX - dragState.startX;
-      const dy = e.clientY - dragState.startY;
-      if (dx * dx + dy * dy < 36) return; // 6px動くまではクリック扱い
-      // タッチの手札カードは、横優位のスワイプをドラッグにせずブラウザの横スクロール
-      // に委ねる（手札の play は上方向ドラッグ。pointercancel 取りこぼし対策）。
-      // 盤面の駒（touch-action:none で横スクロールが無い）は全方向ドラッグのまま。
-      if (e.pointerType === 'touch' && dragState.src.includes(':hand:')
-          && Math.abs(dx) > Math.abs(dy)) return;
-      startDrag(e);
-    } else {
-      moveDrag(e);
-    }
-    e.preventDefault();
-  });
-
-  document.addEventListener('pointerup', (e) => {
-    if (!dragState) return;
-    const st = dragState;
-    dragState = null;
-    if (st.started) {
-      dragEndedAt = Date.now();
-      endDrag(st, e);
-    }
-  });
-
-  // スマホで手札を横スワイプすると、ブラウザが横スクロールのためにポインタを
-  // 奪い pointercancel を送ってくる（touch-action: pan-x）。掴みかけの状態を破棄する。
-  document.addEventListener('pointercancel', () => {
-    if (!dragState) return;
-    const st = dragState;
-    dragState = null;
-    if (st.started) cleanupDrag(st);
-  });
-
-  // ドラッグ直後の click はインスペクタ等を開かない（capture で握りつぶす）
-  // 効果のホロメン選択（choice-target）はインスペクタより優先してここで処理する
-  screen.addEventListener('click', (e) => {
-    if (Date.now() - dragEndedAt < 150) {
-      e.stopPropagation();
-      e.preventDefault();
-      return;
-    }
-    const target = e.target.closest?.('[data-choice-id]');
-    if (target) {
-      e.stopPropagation();
-      e.preventDefault();
-      engine.apply(target.dataset.choiceId);
-    }
-  }, true);
-}
-
-// ============ モーダル/ポップアップ ============
-
-function escapeText(s) {
-  const d = document.createElement('div');
-  d.textContent = s ?? '';
-  return d.innerHTML;
-}
-
-// アーツ必要コスト（エール）と特攻のアイコン画像（カード一覧と同じ images/ を使用）。
-// コストは日本語色（'赤'…'白'/'無色'）、特攻は {color:'紫', value:50} で来る。
-const COST_ICON_IMG = {
-  赤: 'images/TCG-ColorArtIcon-Red.png',
-  青: 'images/TCG-ColorArtIcon-Blue.png',
-  黄: 'images/TCG-ColorArtIcon-Yellow.png',
-  緑: 'images/TCG-ColorArtIcon-Green.png',
-  紫: 'images/TCG-ColorArtIcon-Purple.png',
-  白: 'images/TCG-ColorArtIcon-White.png',
-  無色: 'images/TCG-ColorArtIcon-Colorless.png',
-};
-const TOKKOU_ICON_IMG = {
-  赤: 'images/tokkou_50_red.png',
-  青: 'images/tokkou_50_blue.png',
-  黄: 'images/tokkou_50_yellow.png',
-  緑: 'images/tokkou_50_green.png',
-  紫: 'images/tokkou_50_purple.png',
-  白: 'images/tokkou_50_white.png',
-};
-
-/** 必要エール1個ぶんの表示（対応画像があれば画像、無ければ文字チップ） */
-function costIconHtml(color) {
-  const src = COST_ICON_IMG[color];
-  return src
-    ? `<img src="${src}" alt="${escapeText(color)}" class="cost-icon" style="height:18px;width:18px;object-fit:contain;vertical-align:middle;">`
-    : `<span class="cost-chip">${escapeText(color)}</span>`;
-}
-
-/** 特攻1件ぶんの表示（+50 は対応画像、それ以外は文字） */
-function tokkouIconHtml(t) {
-  const src = t.value === 50 ? TOKKOU_ICON_IMG[t.color] : null;
-  return src
-    ? `<img src="${src}" alt="特攻:${escapeText(t.color)}+${t.value}" class="tokkou-icon" style="height:26px;object-fit:contain;vertical-align:middle;">`
-    : `${escapeText(t.color)}+${t.value}`;
-}
-
-/** カード1枚の詳細HTML */
-function cardDetailHtml(card) {
-  const rows = [];
-  rows.push(`<div class="detail-type">${escapeText(card.rawType)}${card.color ? ` / ${escapeText(card.color)}` : ''}${card.limited ? ' / LIMITED' : ''}</div>`);
-  if (card.bloomLevel) rows.push(`<div>Bloomレベル: ${escapeText(card.bloomLevel)}</div>`);
-  if (card.hp != null) rows.push(`<div>HP: ${card.hp}</div>`);
-  if (card.life != null) rows.push(`<div>ライフ: ${card.life}</div>`);
-  if (card.batonTouch?.length) rows.push(`<div>バトンタッチ: ${escapeText(card.batonTouch.join(''))}</div>`);
-  if (card.tags?.length) rows.push(`<div class="detail-tags">${card.tags.map((t) => `<span>${escapeText(t)}</span>`).join('')}</div>`);
-  for (const kw of card.keywords || []) {
-    rows.push(`<div class="detail-skill"><b>《${escapeText(kw.subtype)}》${escapeText(kw.name)}</b><br>${escapeText(kw.text)}</div>`);
-  }
-  for (const art of card.arts || []) {
-    const cost = art.cost.length ? art.cost.map(costIconHtml).join(' ') : 'なし';
-    rows.push(
-      `<div class="detail-skill art">` +
-      `<div class="art-head"><b>アーツ: ${escapeText(art.name)}</b>` +
-      `<span class="art-dmg">${art.dmg}${art.dmgPlus ? '+' : ''}</span></div>` +
-      `<div class="art-cost">コスト: ${cost}` +
-      `${art.tokkou?.length ? `　特攻: ${art.tokkou.map(tokkouIconHtml).join(' ')}` : ''}</div>` +
-      `${art.text ? `<div>${escapeText(art.text)}</div>` : ''}` +
-      `</div>`
-    );
-  }
-  // 推しステージスキル（常時能力）は推しスキルより上に表示する
-  if (card.oshiStageText) {
-    rows.push(`<div class="detail-skill"><b>推しステージスキル</b><br>${escapeText(card.oshiStageText)}</div>`);
-  }
-  for (const skill of card.oshiSkills || []) {
-    rows.push(`<div class="detail-skill"><b>${skill.sp ? 'SP' : ''}推しスキル</b><br>${escapeText(skill.text)}</div>`);
-  }
-  if (card.supportText) {
-    rows.push(`<div class="detail-skill"><b>サポート効果</b><br>${escapeText(card.supportText)}</div>`);
-  }
-  return rows.join('');
-}
-
-/** インスペクタ: スタック・付帯カードを画像+詳細で表示 */
-function showInspector({ title, sections, note }) {
-  const modal = document.getElementById('inspector-modal');
-  document.getElementById('inspector-title').textContent = title;
-  const body = document.getElementById('inspector-body');
-  body.innerHTML = '';
-  if (note) {
-    const n = document.createElement('div');
-    n.className = 'inspector-note';
-    n.textContent = note;
-    body.appendChild(n);
-  }
-  for (const section of sections) {
-    const h = document.createElement('div');
-    h.className = 'inspector-section-label';
-    h.textContent = section.label;
-    body.appendChild(h);
-    for (const card of section.cards) {
-      const row = document.createElement('div');
-      row.className = 'inspector-card';
-      row.innerHTML = `
-        <img src="${card.imageUrl || ''}" alt="${escapeText(card.name)}" loading="lazy">
-        <div class="inspector-card-info">
-          <div class="inspector-card-name">${escapeText(card.name)}</div>
-          ${cardDetailHtml(card)}
-        </div>`;
-      body.appendChild(row);
-    }
-  }
-  modal.classList.add('active');
-}
-
-/** アーカイブ一覧モーダル */
-function showArchive(sideIdx) {
-  const p = engine.state.players[sideIdx];
-  const modal = document.getElementById('inspector-modal');
-  document.getElementById('inspector-title').textContent = `${p.name} のアーカイブ（${p.archive.length}枚）`;
-  const body = document.getElementById('inspector-body');
-  body.innerHTML = '';
-  if (p.archive.length === 0) {
-    body.innerHTML = '<div class="inspector-note">アーカイブは空です</div>';
-  } else {
-    const grid = document.createElement('div');
-    grid.className = 'archive-grid';
-    // 新しい順に表示
-    [...p.archive].reverse().forEach((card) => {
-      const c = document.createElement('div');
-      c.className = 'archive-grid-card';
-      c.innerHTML = `<img src="${card.imageUrl || ''}" alt="${escapeText(card.name)}" loading="lazy"><div>${escapeText(card.name)}</div>`;
-      c.addEventListener('click', () => {
-        showInspector({ title: card.name, sections: [{ label: 'アーカイブ', cards: [card] }] });
-      });
-      grid.appendChild(c);
-    });
-    body.appendChild(grid);
-  }
-  modal.classList.add('active');
-}
-
-/**
- * 小ポップアップ（例: アーツ選択・推しスキル選択）。
- * opt.run があればそれを実行、無ければ engine.apply(opt.id)
- */
-function showChooser(x, y, options, infoHtml = '') {
-  const chooser = document.getElementById('chooser');
-  chooser.innerHTML = '';
-  if (infoHtml) {
-    const info = document.createElement('div');
-    info.className = 'chooser-info';
-    info.innerHTML = infoHtml;
-    chooser.appendChild(info);
-  }
-  for (const opt of options) {
-    const btn = document.createElement('button');
-    btn.textContent = opt.label;
-    btn.addEventListener('click', () => {
-      chooser.style.display = 'none';
-      if (opt.run) opt.run();
-      else engine.apply(opt.id);
-    });
-    chooser.appendChild(btn);
-  }
-  chooser.style.display = 'flex';
-  chooser.style.left = `${Math.min(x, window.innerWidth - 340)}px`;
-  chooser.style.top = `${Math.min(y, window.innerHeight - 40 * options.length - 20)}px`;
-}
+// ============ 描画フック・進行管理 ============
 
 /** メインステップ中に発動可能な推しスキルのアクション一覧 */
 function oshiSkillActions(sideIdx) {
@@ -1124,36 +519,9 @@ function oshiSkillActions(sideIdx) {
   return s.pending.options.filter((o) => o.kind === 'oshiSkill');
 }
 
-function setupModals() {
-  // 選択モーダルの「盤面を確認」: モーダルを一時的に隠して場のカードを見られるようにする
-  document.getElementById('choice-peek').addEventListener('click', () => {
-    document.getElementById('choice-modal').classList.add('peek');
-    document.getElementById('choice-restore').classList.add('show');
-  });
-  document.getElementById('choice-restore').addEventListener('click', () => {
-    document.getElementById('choice-modal').classList.remove('peek');
-    document.getElementById('choice-restore').classList.remove('show');
-  });
-
-  document.getElementById('inspector-close').addEventListener('click', () => {
-    document.getElementById('inspector-modal').classList.remove('active');
-  });
-  document.getElementById('inspector-modal').addEventListener('click', (e) => {
-    if (e.target.id === 'inspector-modal') e.currentTarget.classList.remove('active');
-  });
-  document.addEventListener('click', (e) => {
-    const chooser = document.getElementById('chooser');
-    if (chooser.style.display !== 'none' && !chooser.contains(e.target)) {
-      chooser.style.display = 'none';
-    }
-  });
-}
-
-// ============ 描画 ============
-
 const hooks = {
   onInspect: (data) => showInspector(data),
-  onArchive: (sideIdx) => showArchive(sideIdx),
+  onArchive: (sideIdx) => showArchive(engine.state.players[sideIdx]),
   // HP表示は装着カード等の修正込みの実効値を使う（基礎HPだと「0なのに生きてる」表示になる）
   effectiveHp: (holomem) => engine.effectiveHp(holomem),
   // 継続効果・装着・アウラ等によるアーツ補正（±N）。盤面でアーツが盛られているか可視化する
@@ -1183,7 +551,7 @@ const hooks = {
     showChooser(ev.clientX, ev.clientY, [
       ...acts,
       { label: '📄 カード詳細を見る', run: () => showInspector(detail) },
-    ], info);
+    ], info, (id) => engine?.apply(id));
   },
 };
 
@@ -1197,9 +565,13 @@ const PAUSE_SPEEDS = { fast: 350, normal: 700, slow: 1300, manual: 0 };
 
 function getSettings() {
   try {
-    return { stepSpeed: 'normal', ...JSON.parse(localStorage.getItem('bsv2_settings') || '{}') };
+    return {
+      stepSpeed: 'normal',
+      aiDifficulty: DEFAULT_AI_DIFFICULTY,
+      ...JSON.parse(localStorage.getItem('bsv2_settings') || '{}'),
+    };
   } catch {
-    return { stepSpeed: 'normal' };
+    return { stepSpeed: 'normal', aiDifficulty: DEFAULT_AI_DIFFICULTY };
   }
 }
 
@@ -1209,7 +581,7 @@ function saveSettings(patch) {
 
 function handleStepPause(s) {
   // 観戦再生・オンラインでは自動送りしない（再生ドライバ／責任者の手ログ駆動が送るため、ここで先に送ると競合）。
-  if (isReplaying || isOnline) return;
+  if (isReplaying || online.isOnline) return;
   if (s.pending?.type !== 'stepPause') return;
   if (pauseTimer) return; // この pending 用に予約済み
   const ms = PAUSE_SPEEDS[getSettings().stepSpeed] ?? 700;
@@ -1221,240 +593,34 @@ function handleStepPause(s) {
   }, ms);
 }
 
-let lastTurnKey = null;
-
-// ============ ステップ表示 ============
-
-/**
- * ステップ切り替えトースト。
- * エンジンは1回の操作で複数ステップを連続消化する（リセット→手札→エール等）ため、
- * render時のstate差分では中間ステップを取りこぼす。ログの新規行からステップ行を
- * 拾ってキューに積み、順番に短いトーストで流す。
- */
-let lastLogLen = 0;
-const stepToastQueue = [];
-let stepToastActive = false;
-
-function enqueueStepToasts(s) {
-  const newLines = s.logs.slice(lastLogLen);
-  lastLogLen = s.logs.length;
-  for (const line of newLines) {
-    const m = /^【(.+?)】(.*)/.exec(line);
-    const dice = /^🎲 サイコロ: (\d)/.exec(line);
-    if (dice) {
-      showDice(Number(dice[1])); // サイコロは専用の大型表示
-    } else if (m) {
-      stepToastQueue.push(m[2].includes('スキップ') ? `${m[1]}（スキップ）` : m[1]);
-    } else if (
-      /^.*?: 1枚ドロー/.test(line) ||
-      /特攻発動/.test(line) ||
-      /エール(デッキから|公開)/.test(line) // エールデッキから送られたエールの種類を見せる
-    ) {
-      stepToastQueue.push(line.replace(/^.*?: /, ''));
-    }
-  }
-  pumpStepToast();
-}
-
-function pumpStepToast() {
-  if (stepToastActive || stepToastQueue.length === 0) return;
-  stepToastActive = true;
-  const t = document.getElementById('step-toast');
-  t.textContent = stepToastQueue.shift();
-  restartShowAnim(t);
-  setTimeout(() => {
-    stepToastActive = false;
-    pumpStepToast();
-  }, 1000);
-}
-
-/** サイコロの結果を中央に大きく表示（実物風のピップ描画） */
-const DICE_PIPS = {
-  1: [4],
-  2: [2, 6],
-  3: [2, 4, 6],
-  4: [0, 2, 6, 8],
-  5: [0, 2, 4, 6, 8],
-  6: [0, 2, 3, 5, 6, 8],
-};
-
-let diceShownAt = 0; // サイコロ表示中はモーダルを遅延させるための時刻
-
-function showDice(value) {
-  diceShownAt = Date.now();
-  const overlay = document.getElementById('dice-overlay');
-  const die = document.getElementById('dice-face');
-  die.innerHTML = '';
-  for (let cell = 0; cell < 9; cell++) {
-    const pip = document.createElement('div');
-    pip.className = DICE_PIPS[value]?.includes(cell) ? 'pip' : 'pip empty';
-    die.appendChild(pip);
-  }
-  document.getElementById('dice-label').textContent = `サイコロ: ${value}`;
-  restartShowAnim(overlay);
-}
-
-/** 効果で公開されたカード（エール等）を中央に大きく表示 */
-let lastRevealSeq = 0;
-
-function handleCardReveal(s) {
-  const reveal = s.lastReveal;
-  if (!reveal || reveal.seq === lastRevealSeq) return;
-  lastRevealSeq = reveal.seq;
-  diceShownAt = Date.now(); // サイコロと同様、表示中は選択モーダルを遅延させる
-  const overlay = document.getElementById('reveal-overlay');
-  const img = document.getElementById('reveal-image');
-  img.src = reveal.card.imageUrl || '';
-  img.alt = reveal.card.name;
-  document.getElementById('reveal-label').textContent = `公開: ${reveal.card.name}`;
-  restartShowAnim(overlay);
-}
-
-/** アタック演出: 攻撃元→対象を矢印・ハイライト・ダメージ表示で可視化（engine.state.lastAttack を監視） */
-let lastAttackSeq = 0;
-const SVG_NS = 'http://www.w3.org/2000/svg';
-
-function ensureAttackLayer() {
-  let svg = document.getElementById('attack-fx');
-  if (!svg) {
-    svg = document.createElementNS(SVG_NS, 'svg');
-    svg.id = 'attack-fx';
-    svg.innerHTML = '<defs><marker id="fx-arrowhead" markerWidth="10" markerHeight="10" refX="7" refY="5" orient="auto">'
-      + '<path d="M0,0 L10,5 L0,10 Z" fill="#ffd54a"/></marker></defs>';
-    document.body.appendChild(svg);
-  }
-  return svg;
-}
-
-function fxCellElement(side, zone, index) {
-  // まず該当ホロメンのセル。倒れて消えていればゾーン枠にフォールバック
-  const cell = document.querySelector(`[data-src="${side}:${zone}:${index}"]`);
-  if (cell) return cell;
-  const sideEl = sideElFor(side);
-  return sideEl ? sideEl.querySelector('.' + (zone === 'back' ? 'backs' : zone)) : null;
-}
-
-function handleAttack(s) {
-  const atk = s.lastAttack;
-  if (!atk || atk.seq === lastAttackSeq) return;
-  lastAttackSeq = atk.seq;
-  const fromEl = fxCellElement(atk.attackerSide, atk.attackerZone, 0);
-  const toEl = fxCellElement(atk.targetSide, atk.targetZone, atk.targetIndex || 0);
-  if (!fromEl || !toEl) return;
-  const fr = fromEl.getBoundingClientRect();
-  const tr = toEl.getBoundingClientRect();
-  const x1 = fr.left + fr.width / 2; const y1 = fr.top + fr.height / 2;
-  const x2 = tr.left + tr.width / 2; const y2 = tr.top + tr.height / 2;
-
-  const svg = ensureAttackLayer();
-  const line = document.createElementNS(SVG_NS, 'line');
-  line.setAttribute('class', 'fx-line');
-  line.setAttribute('x1', x1); line.setAttribute('y1', y1);
-  line.setAttribute('x2', x2); line.setAttribute('y2', y2);
-  line.setAttribute('marker-end', 'url(#fx-arrowhead)');
-  svg.appendChild(line);
-
-  const label = document.createElement('div');
-  label.className = 'fx-label';
-  label.textContent = `⚔ ${atk.artName || 'アーツ'}`;
-  label.style.left = `${(x1 + x2) / 2}px`;
-  label.style.top = `${(y1 + y2) / 2}px`;
-  document.body.appendChild(label);
-
-  let dmgEl = null;
-  if (atk.dmg > 0) {
-    dmgEl = document.createElement('div');
-    dmgEl.className = 'fx-dmg';
-    dmgEl.textContent = `−${atk.dmg}`;
-    dmgEl.style.left = `${x2}px`;
-    dmgEl.style.top = `${y2}px`;
-    document.body.appendChild(dmgEl);
-  }
-
-  fromEl.classList.add('fx-attacking');
-  toEl.classList.add('fx-hit');
-  setTimeout(() => {
-    line.remove(); label.remove(); if (dmgEl) dmgEl.remove();
-    fromEl.classList.remove('fx-attacking'); toEl.classList.remove('fx-hit');
-  }, 1000);
-}
-
-/** 常時表示のステップ進行バー */
-const STEP_ORDER = ['reset', 'draw', 'cheer', 'main', 'performance', 'end'];
-const STEP_SHORT = { reset: 'リセット', draw: '手札', cheer: 'エール', main: 'メイン', performance: 'パフォーマンス', end: 'エンド' };
-
-function renderStepBar(s) {
-  const bar = document.getElementById('step-bar');
-  bar.innerHTML = '';
-  if (s.phase === 'setup') {
-    const chip = document.createElement('span');
-    chip.className = 'step-chip active';
-    chip.textContent = 'セットアップ';
-    bar.appendChild(chip);
-    return;
-  }
-  for (const step of STEP_ORDER) {
-    const chip = document.createElement('span');
-    chip.className = 'step-chip' + (s.step === step ? ' active' : '');
-    chip.textContent = STEP_SHORT[step];
-    bar.appendChild(chip);
-  }
-}
-
-/** ターンが切り替わったら中央に大きく通知 + ターン側の盤面を発光 */
-function notifyTurnChange(s) {
-  sideElFor(s.turnPlayer)?.classList.add('turn-active');
-  sideElFor(1 - s.turnPlayer)?.classList.remove('turn-active');
-
-  if (s.phase !== 'playing') return;
-  const key = `${s.turn}:${s.turnPlayer}`;
-  if (key === lastTurnKey) return;
-  const isFirstRender = lastTurnKey === null;
-  lastTurnKey = key;
-  if (isFirstRender && s.turn > 1) return; // リロード直後などは出さない
-  const toast = document.getElementById('turn-toast');
-  // 対戦開始（最初のターン）は「先攻/後攻」を視点付きで大きく告知する（誰が先攻か分かりやすく）。
-  if (!gameStartAnnounced && s.turn === 1 && s.firstPlayer != null) {
-    gameStartAnnounced = true;
-    const self = selfPlayerIdx();
-    const fpName = s.players[s.firstPlayer].name;
-    toast.textContent = self != null
-      ? `🎲 あなたは【${s.firstPlayer === self ? '先攻' : '後攻'}】 ─ ${fpName} のターンから開始`
-      : `🎲 先攻は ${fpName} ─ ${fpName} のターンから開始`;
-    toast.classList.add('start-banner');
-  } else {
-    toast.textContent = `ターン${s.turn} ─ ${s.players[s.turnPlayer].name} のターン`;
-    toast.classList.remove('start-banner');
-  }
-  restartShowAnim(toast);
-}
+// ============ 描画 ============
 
 function render() {
   if (!engine) return;
   const s = engine.state;
 
   // 視点: オンライン対戦者は自分の盤面を手前(下)にする。観戦/ソロはP1が手前。
-  boardViewIdx = (isOnline && !isSpectator && myOnlineIdx != null) ? myOnlineIdx : 0;
+  boardViewIdx = (online.isOnline && !online.isSpectator && online.myIdx != null) ? online.myIdx : 0;
   renderSide(document.getElementById('side-player'), s.players[boardViewIdx], boardViewIdx, hooks);
   renderSide(document.getElementById('side-opponent'), s.players[1 - boardViewIdx], 1 - boardViewIdx, hooks);
-  notifyTurnChange(s);
-  renderStepBar(s);
-  enqueueStepToasts(s);
-  handleCardReveal(s);
-  handleAttack(s);
+  fx.notifyTurnChange(s);
+  fx.renderStepBar(s);
+  fx.enqueueStepToasts(s);
+  fx.handleCardReveal(s);
+  fx.handleAttack(s);
 
   // 手札表示。
   //   オンライン対戦者: 常に自分の手札を下に、相手は裏向き。
   //   観戦者: 常にP1を下・P2を上に固定し、両方とも表向き（手番で入れ替わらず見やすい）。
   //   ソロ: 人間が1人ならその人、ホットシートは手番側。
   const humans = [0, 1].filter((i) => !aiEnabled(i));
-  const handPlayer = (isOnline && isSpectator)
+  const handPlayer = (online.isOnline && online.isSpectator)
     ? 0
-    : (isOnline && !isSpectator && myOnlineIdx != null)
-      ? myOnlineIdx
+    : (online.isOnline && !online.isSpectator && online.myIdx != null)
+      ? online.myIdx
       : (humans.length === 1 ? humans[0] : (s.pending && s.pending.player != null ? s.pending.player : s.turnPlayer));
   renderHand(document.getElementById('hand'), s.players[handPlayer].hand, handPlayer, hooks);
-  renderOppHand(document.getElementById('opp-hand'), s.players[1 - handPlayer].hand, isSpectator);
+  renderOppHand(document.getElementById('opp-hand'), s.players[1 - handPlayer].hand, online.isSpectator);
 
   // 下の手札が誰のものかを明示（ホットシートの切替に気づける）＋先攻/後攻を常時表示（対局中いつでも確認できる）。
   const ownerTag = document.getElementById('hand-owner');
@@ -1462,7 +628,7 @@ function render() {
   ownerTag.innerHTML = `🖐 ${escapeText(s.players[handPlayer].name)} の手札（${s.players[handPlayer].hand.length}枚）${fpTag}`;
   ownerTag.className = handPlayer === 0 ? 'p1' : 'p2';
 
-  wireDnD();
+  dnd.wire();
   renderStatus(s, handPlayer);
   renderMobileControls(s);
   renderPregameModal(s);
@@ -1492,7 +658,7 @@ function renderEffectChoiceModal(s) {
   const bar = document.getElementById('choice-bar');
   // オンライン: 相手の決定（効果選択・カード選択・エール送り等）は自分の画面に出さない。
   // → 相手のデッキサーチ候補や手札の中身が見えたり、選べてしまう問題を防ぐ（観戦者は全部見える）。
-  if (hideOpponentChoice(s)) { modal.classList.remove('active'); bar.classList.remove('active'); return; }
+  if (online.hideOpponentChoice(s)) { modal.classList.remove('active'); bar.classList.remove('active'); return; }
   let isEffect = s.pending?.type === 'effectChoice';
   // AIの選択は表示しない（デッキサーチ候補などの非公開情報が見えてしまうため）
   if (isEffect && aiEnabled(s.pending.player)) isEffect = false;
@@ -1521,7 +687,7 @@ function renderEffectChoiceModal(s) {
   }
 
   // サイコロ表示中は次の選択モーダルを出さない（サイコロが隠れて見えなくなるため）
-  const sinceDice = Date.now() - diceShownAt;
+  const sinceDice = Date.now() - fx.diceShownAt;
   if (isEffect && sinceDice < DICE_MODAL_DELAY_MS) {
     modal.classList.remove('active');
     bar.classList.remove('active');
@@ -1739,7 +905,7 @@ function renderPregameModal(s) {
   if (isPregame && pending.type === 'redraw' && aiEnabled(pending.player)) { modal.classList.remove('active'); return; }
   if (!isPregame) { modal.classList.remove('active'); return; }
   // オンライン: 自分の引き直しでない（相手の番/観戦）ならモーダルを出さず待機する
-  if (isOnline && (isSpectator || pending.player !== myOnlineIdx)) { modal.classList.remove('active'); return; }
+  if (online.isOnline && (online.isSpectator || pending.player !== online.myIdx)) { modal.classList.remove('active'); return; }
 
   const title = document.getElementById('pregame-title');
   const body = document.getElementById('pregame-body');
@@ -1788,7 +954,7 @@ function renderPregameModal(s) {
 
 // オンライン対戦中は常にOFF: 評価値はAIの脅威見積り（相手手札のエール付与サポート等【全情報許可】）を
 // 織り込むため、対人戦で表示すると間接的な情報漏えいになる（設定持ち越し・?showeval=1 でも無効化）。
-function showEvalOn() { return !isOnline && getSettings().showEval === true; }
+function showEvalOn() { return !online.isOnline && getSettings().showEval === true; }
 
 function clearEvalBadges() {
   for (const b of document.querySelectorAll('.eval-badge')) b.remove();
@@ -1879,10 +1045,10 @@ function renderActions(s) {
   if (!s.pending) return;
   // オンライン: 自分の決定でない局面では操作を出さず待機表示（観戦者は常に操作不可）。
   // ※安全のためエンジンのapplyも非責任者のクリックを無視するが、UI上も明示する。
-  if (isOnline && (isSpectator || responsibleIdx(s) !== myOnlineIdx)) {
+  if (online.isOnline && (online.isSpectator || online.responsibleIdx(s) !== online.myIdx)) {
     const w = document.createElement('div');
     w.className = 'actions-title';
-    w.textContent = isSpectator ? '👀 観戦中（両者の手札が見えます）' : '⏳ 相手の番です（待機中）';
+    w.textContent = online.isSpectator ? '👀 観戦中（両者の手札が見えます）' : '⏳ 相手の番です（待機中）';
     box.appendChild(w);
     return;
   }
@@ -1974,29 +1140,21 @@ function renderResult(s) {
     : `🏆 ${s.players[s.winner].name} の勝利！（${s.lossReason}）`;
 }
 
-// カードプレビュー（ホバー）
-function setupPreview() {
-  const preview = document.getElementById('card-preview');
-  const img = preview.querySelector('img');
-  const name = preview.querySelector('.preview-name');
-  document.addEventListener('mouseover', (e) => {
-    const card = e.target.closest('[data-preview]');
-    if (card && card.dataset.preview) {
-      img.src = card.dataset.preview;
-      name.textContent = card.dataset.previewName || '';
-      preview.style.display = 'block';
-    }
-  });
-  document.addEventListener('mouseout', (e) => {
-    if (e.target.closest('[data-preview]')) preview.style.display = 'none';
-  });
-}
-
 // ============ AI（CPU操作） ============
+
+const DEFAULT_AI_DIFFICULTY = 'hard';
+const DIFFICULTY_DESCRIPTIONS = {
+  easy: '初級（Easy）：シンプル思考・練習向け（公開盤面のみ・評価ノイズあり）',
+  normal: '中級（Normal）：標準的な先読み（相手デッキ予測・K=4 / 2ターン）',
+  hard: '上級（Hard・推奨）：相手デッキ予測＋2ターン勝率先読み（K=10・既定）',
+  master: '最強（Master）：相手デッキ予測＋深い勝率モンテカルロ探索（K=20 / 3ターン・2段階枝刈り）',
+};
 
 const aiAgents = [null, null];
 let aiOverride = null; // URLパラメータによる一時上書き（保存しない）
-let lookaheadOverride = null; // ?lookahead=1|2|both で先読みAIを使うプレイヤー（実験用）
+let difficultyOverride = null; // ?difficulty=easy|normal|hard|master による一時上書き（保存しない）
+let lookaheadOverride = null; // ?lookahead=0|1|2|3|both で先読みAIを使うプレイヤー（後方互換・実験用）
+let lookaheadTurnsOverride = null; // ?deep= / ?lookahead=3 による一時上書き（保存しない）
 let aiTimer = null;
 let aiBusy = false; // AI処理中フラグ。apply中の再入render→handleAIが古いpending向けタイマーを予約するのを防ぐ
 // CPUの「1手ごと」の進行間隔。設定パネルの速度（stepSpeed）に連動させる＝速い/普通/ゆっくりでCPUの指す速さも変わる。
@@ -2005,33 +1163,102 @@ let aiBusy = false; // AI処理中フラグ。apply中の再入render→handleAI
 const AI_DELAYS = { fast: 150, normal: 600, slow: 1200, manual: 600 };
 function aiDelayMs() { return AI_DELAYS[getSettings().stepSpeed] ?? 600; }
 
+function normalizeDifficulty(val) {
+  if (!val) return null;
+  const k = String(val).trim().toLowerCase();
+  return Object.prototype.hasOwnProperty.call(AI_DIFFICULTIES, k) ? k : null;
+}
+
+function aiDifficulty() {
+  if (difficultyOverride) return difficultyOverride;
+  return normalizeDifficulty(getSettings().aiDifficulty) || DEFAULT_AI_DIFFICULTY;
+}
+
+function customLookaheadTurns() {
+  if (lookaheadTurnsOverride != null) return lookaheadTurnsOverride;
+  const saved = Number(getSettings().lookaheadTurnsOverride);
+  return (saved === 1 || saved === 2 || saved === 3 || saved === 5) ? saved : null;
+}
+
 function aiEnabled(idx) {
-  if (isOnline) return false; // オンラインは常にAI無効（先読みAIは完全情報シミュレーションのため対人では不正になる）
+  if (online.isOnline) return false; // オンラインは常にAI無効（対人戦での不正・自動操作防止）
   if (aiOverride) return aiOverride[idx];
   return !!(getSettings().aiPlayers || [false, false])[idx];
 }
 
 function lookaheadEnabled(idx) {
-  // 既定: CPUは1手先読みAI（ヒューリスティックより有意に強い）。?lookahead=0 で高速な簡易AIに切替。
+  // ?lookahead=0|none の場合は強制的に簡易AI、それ以外は難易度設定に従う
   if (lookaheadOverride) return lookaheadOverride[idx];
-  return true;
+  return AI_DIFFICULTIES[aiDifficulty()]?.mode === 'lookahead';
 }
 
-// 先読みの深さ（何ターン先まで擬似対戦するか）。1=自分のターンのみ / 2=相手の応手 / 3=自分の次まで / 5=自分のターン3回ぶん（大技展開まで）。
-// 既定は3手（自己対戦での実測で最も強い。2手は「攻めると損」で消極化し弱い）。5手はじっくり読む重いモード。
-function lookaheadTurns() {
-  const t = Number(getSettings().lookaheadTurns);
-  return (t === 1 || t === 2 || t === 5) ? t : 3;
+function resolveEffectiveDifficulty(laOn) {
+  const diff = aiDifficulty();
+  if (laOn && AI_DIFFICULTIES[diff]?.mode !== 'lookahead') return DEFAULT_AI_DIFFICULTY;
+  return diff;
+}
+
+function effectiveDisplayTurns() {
+  const diff = aiDifficulty();
+  const preset = AI_DIFFICULTIES[diff] || AI_DIFFICULTIES[DEFAULT_AI_DIFFICULTY];
+  const custom = customLookaheadTurns();
+  if (preset.mode !== 'lookahead') return null;
+  return custom != null ? custom : preset.turns;
+}
+
+function describePlayerMode(idx) {
+  if (!aiEnabled(idx)) return '人間';
+  const laOn = lookaheadEnabled(idx);
+  if (lookaheadOverride && !laOn) return 'CPU(簡易AI)';
+  const diff = resolveEffectiveDifficulty(laOn);
+  const preset = AI_DIFFICULTIES[diff] || AI_DIFFICULTIES[DEFAULT_AI_DIFFICULTY];
+  if (preset.mode === 'heuristic') return `CPU(${preset.label}・簡易AI)`;
+  const custom = customLookaheadTurns();
+  const turns = custom != null ? custom : preset.turns;
+  return `CPU(${preset.label}・${turns}手先読み/K=${preset.samples})`;
+}
+
+function selectDifficulty(rawDiff) {
+  if (online.isOnline) return; // オンラインは難易度変更無効
+  const diff = normalizeDifficulty(rawDiff);
+  if (!diff) return;
+  difficultyOverride = null; // 手動変更したらURL上書きは解除
+  lookaheadTurnsOverride = null;
+  if (lookaheadOverride && AI_DIFFICULTIES[diff].mode === 'lookahead') lookaheadOverride = null;
+  const preset = AI_DIFFICULTIES[diff];
+  saveSettings({
+    aiDifficulty: diff,
+    lookaheadTurns: preset.mode === 'lookahead' ? preset.turns : null,
+    lookaheadTurnsOverride: null,
+  });
+  aiAgents[0] = aiAgents[1] = null; // 次の手番で新難易度のAIを作り直す
+  refreshSettingsUI();
 }
 
 /** AI担当プレイヤーの決定ポイントを少し間を置いて自動で進める */
 function getAgent(idx) {
-  if (!aiAgents[idx]) aiAgents[idx] = lookaheadEnabled(idx) ? new LookaheadAI(idx, { turns: lookaheadTurns() }) : new HeuristicAI(idx);
+  if (!aiAgents[idx]) {
+    const laOn = lookaheadEnabled(idx);
+    if (lookaheadOverride && !laOn) {
+      aiAgents[idx] = new HeuristicAI(idx);
+    } else {
+      const diff = resolveEffectiveDifficulty(laOn);
+      const opts = { cardLibrary: lib };
+      if (currentSeed != null && Number.isFinite(Number(currentSeed))) {
+        opts.seed = ((Number(currentSeed) | 0) + (idx + 1) * 1000003) >>> 0;
+      }
+      const custom = customLookaheadTurns();
+      if (custom != null && AI_DIFFICULTIES[diff]?.mode === 'lookahead') {
+        opts.turns = custom;
+      }
+      aiAgents[idx] = createAIForDifficulty(idx, diff, opts);
+    }
+  }
   return aiAgents[idx];
 }
 
 function handleAI(s) {
-  if (isReplaying || isOnline) return; // 観戦再生・オンラインはAIを動かさない（手ログだけ適用）
+  if (isReplaying || online.isOnline) return; // 観戦再生・オンラインはAIを動かさない（手ログだけ適用）
   if (!s.pending || s.phase === 'ended') return;
   const idx = s.pending.player;
   if (!aiEnabled(idx)) return;
@@ -2103,11 +1330,21 @@ function setupSettingsPanel() {
     refreshSettingsUI();
   });
 
-  // 先読みの深さ（1手/2手/3手）
+  // CPU 難易度（Easy / Normal / Hard / Master）
+  document.getElementById('difficulty-buttons')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-difficulty]');
+    if (!btn) return;
+    selectDifficulty(btn.dataset.difficulty);
+  });
+
+  // 先読みの深さ（1手/2手/3手/5手・任意の上書き）
   document.getElementById('lookahead-turns-buttons').addEventListener('click', (e) => {
+    if (online.isOnline) return;
     const v = e.target.dataset?.lookaheadTurns;
     if (!v) return;
-    saveSettings({ lookaheadTurns: Number(v) });
+    const turns = Number(v);
+    lookaheadTurnsOverride = null;
+    saveSettings({ lookaheadTurns: turns, lookaheadTurnsOverride: turns });
     aiAgents[0] = aiAgents[1] = null; // 深さが変わるので次の手番でAIを作り直す（実行中のゲームにも即反映）
     refreshSettingsUI();
   });
@@ -2137,13 +1374,13 @@ function setupSettingsPanel() {
   const doConcede = (idx) => {
     if (!engine) return;
     if (!confirm(`プレイヤー${idx + 1}が投了します。よろしいですか？`)) return;
-    if (isOnline) onlineSession?.concede(); // オンラインは手ログ経由で全員に同期
+    if (online.isOnline) online.concede(); // オンラインは手ログ経由で全員に同期
     else engine.concede(idx);
     document.getElementById('settings-panel').classList.remove('open');
   };
   document.getElementById('concede-p1-button').addEventListener('click', () => doConcede(0));
   document.getElementById('concede-p2-button').addEventListener('click', () => doConcede(1));
-  document.getElementById('online-leave-button')?.addEventListener('click', leaveOnline);
+  document.getElementById('online-leave-button')?.addEventListener('click', () => online.leave());
 
   // ゲームリセット
   document.getElementById('reset-game-button').addEventListener('click', () => {
@@ -2182,6 +1419,24 @@ function refreshSettingsUI() {
   for (const btn of document.querySelectorAll('#ai-buttons button, #setup-ai-buttons button')) {
     btn.classList.toggle('active', aiEnabled(Number(btn.dataset.ai)));
   }
+  // 設定パネルとデッキ選択画面、両方の難易度セレクタを同期表示する
+  const diff = aiDifficulty();
+  const customTurns = customLookaheadTurns();
+  const anyCpu = aiEnabled(0) || aiEnabled(1);
+  for (const btn of document.querySelectorAll('#difficulty-buttons button, #setup-difficulty-buttons button')) {
+    btn.classList.toggle('active', btn.dataset.difficulty === diff);
+  }
+  const setupDiffSec = document.getElementById('setup-difficulty-section');
+  if (setupDiffSec) setupDiffSec.classList.toggle('is-cpu-off', !anyCpu);
+  const baseDesc = DIFFICULTY_DESCRIPTIONS[diff] || DIFFICULTY_DESCRIPTIONS[DEFAULT_AI_DIFFICULTY];
+  const overrideSuffix = (customTurns != null && AI_DIFFICULTIES[diff]?.mode === 'lookahead')
+    ? `（※先読み ${customTurns}手に上書き中）` : '';
+  const diffNote = document.getElementById('difficulty-note');
+  if (diffNote) diffNote.textContent = baseDesc + overrideSuffix;
+  const setupDiffNote = document.getElementById('setup-difficulty-note');
+  if (setupDiffNote) {
+    setupDiffNote.textContent = baseDesc + overrideSuffix + (anyCpu ? '' : '（CPU有効時に適用されます）');
+  }
   const confirmOptOn = getSettings().confirmOptionalEffects !== false;
   for (const btn of document.querySelectorAll('#confirm-optional-buttons button')) {
     btn.classList.toggle('active', (btn.dataset.confirmOptional === 'on') === confirmOptOn);
@@ -2190,9 +1445,9 @@ function refreshSettingsUI() {
   for (const btn of document.querySelectorAll('#show-eval-buttons button')) {
     btn.classList.toggle('active', (btn.dataset.showEval === 'on') === showEval);
   }
-  const laTurns = lookaheadTurns();
+  const laTurns = effectiveDisplayTurns();
   for (const btn of document.querySelectorAll('#lookahead-turns-buttons button')) {
-    btn.classList.toggle('active', Number(btn.dataset.lookaheadTurns) === laTurns);
+    btn.classList.toggle('active', laTurns != null && Number(btn.dataset.lookaheadTurns) === laTurns);
   }
   document.getElementById('seed-display').textContent = `シード値: ${currentSeed ?? '-'}`;
 }
@@ -2237,7 +1492,7 @@ async function main() {
   await initSetupScreen();
   setupPreview();
   setupModals();
-  setupDnDListeners();
+  dnd.setupListeners();
   document.getElementById('undo-button').addEventListener('click', () => {
     if (!undoOneMove()) console.log('↩ これ以上は戻せません');
   });
@@ -2245,7 +1500,7 @@ async function main() {
   setupMobileControls();
   setupReplayUI();
   renderReplayList();
-  setupOnlineUI();
+  online.setupUI();
   updateBoardScale();
   window.addEventListener('resize', updateBoardScale);
   MOBILE_MQ.addEventListener?.('change', updateBoardScale);
@@ -2267,20 +1522,30 @@ async function main() {
   if (aiParam) {
     aiOverride = [aiParam === '1' || aiParam === 'both', aiParam === '2' || aiParam === 'both'];
   }
-  // CPUは既定で1手先読み。?lookahead=0|none で高速な簡易AI（ヒューリスティック）に切替。
-  // ?lookahead=1|2 で片側だけ先読み等の指定も可能。
+  // 難易度指定: ?difficulty=easy|normal|hard|master（設定には保存しない一時上書き）
+  const diffParam = normalizeDifficulty(params.get('difficulty'));
+  if (diffParam) {
+    difficultyOverride = diffParam;
+  }
+  // 後方互換: ?lookahead=0|none で簡易AI、?lookahead=1|2|both で片側/両側先読み、?lookahead=3 で両側3手先読み
   const laParam = params.get('lookahead');
-  if (laParam === '0' || laParam === 'none') lookaheadOverride = [false, false];
-  else if (laParam) lookaheadOverride = [laParam === '1' || laParam === 'both', laParam === '2' || laParam === 'both'];
+  if (laParam === '0' || laParam === 'none') {
+    lookaheadOverride = [false, false];
+  } else if (laParam === '3') {
+    lookaheadOverride = [true, true];
+    lookaheadTurnsOverride = 3;
+  } else if (laParam) {
+    lookaheadOverride = [laParam === '1' || laParam === 'both', laParam === '2' || laParam === 'both'];
+  }
   // 開発・確認用: ?showeval=1 で「評価値を表示」をONにして起動
   if (params.get('showeval')) saveSettings({ showEval: true });
-  // 開発・確認用: ?deep=1|2|3 で「先読みの深さ（手数）」を指定して起動
+  // 開発・確認用: ?deep=1|2|3|5 で「先読みの深さ（手数）」を一時上書きして起動
   const deepParam = params.get('deep');
   if (deepParam != null) {
     const t = Number(deepParam);
-    saveSettings({ lookaheadTurns: (t === 1 || t === 2 || t === 5) ? t : 3 });
+    lookaheadTurnsOverride = (t === 1 || t === 2 || t === 5) ? t : 3;
   }
-  if (aiParam) refreshSettingsUI(); // URL上書きをCPUトグル表示にも反映
+  if (aiParam || diffParam || laParam || deepParam != null) refreshSettingsUI(); // URL上書きをUI表示にも反映
 
   // 更新検知でリロードした場合は、保存しておいた選択でそのままゲームを自動再開する
   let pendingStart = null;
@@ -2363,7 +1628,7 @@ async function main() {
 
   // 開発用: ?dicetest=N でサイコロ表示を静止表示（見た目確認用）
   if (params.get('dicetest')) {
-    showDice(Number(params.get('dicetest')) || 6);
+    fx.showDice(Number(params.get('dicetest')) || 6);
     const overlay = document.getElementById('dice-overlay');
     overlay.style.animation = 'none';
     overlay.style.opacity = '1';

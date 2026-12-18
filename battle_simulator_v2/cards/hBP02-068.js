@@ -12,16 +12,19 @@ export default {
   collabEffect: {
     name: '音の魔人',
     *run(ctx) {
+      // 2026-03-13 裁定変更: 解決時にセンター/コラボにいた#歌ホロメン個体に固定
+      const targets = [ctx.player.center, ctx.player.collab]
+        .filter((h) => h && ctx.hasTag(h.stack[0], '歌'));
+      if (targets.length === 0) return;
+      const targetUids = targets.map((h) => h.uid).filter((u) => u != null);
+      const allHaveUid = targetUids.length === targets.length;
       ctx.addTurnModifier({
         kind: 'artsPlus',
         amount: 30,
         ownerIdx: ctx.playerIdx,
-        match: (h) => {
-          const zone = ctx.engine._zoneOf(h);
-          if (zone !== 'center' && zone !== 'collab') return false;
-          return (h.stack[0].tags || []).includes('歌');
-        },
-        description: 'このターン、自分の#歌を持つセンター/コラボホロメンのアーツ+30',
+        ...(allHaveUid ? { targetUids } : {}),
+        match: (h) => (allHaveUid ? targetUids.includes(h?.uid) : targets.includes(h)),
+        description: 'このターン、解決時の#歌を持つセンター/コラボホロメンのアーツ+30',
       });
     },
   },

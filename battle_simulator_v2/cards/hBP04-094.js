@@ -1,45 +1,33 @@
-/**
- * まいたけダンス (hBP04-094) サポート・イベント
- * 自分の〈儒烏風亭らでん〉1人を選ぶ。自分のステージのエール1～2枚を、選んだホロメンに
- * 付け替えられる。その後、選んだホロメンにエールが3枚以上付いている時、
- * このターンの間、選んだホロメンのアーツ+10。
- */
+/** まいたけダンス (hBP04-094) サポート・イベント */
+const canResolveRaden = (ctx, e) => {
+  if (!ctx.nameIs(e.top, '儒烏風亭らでん')) return false;
+  if (e.holomem.cheers.length >= 3) return true; // Q406: 3枚以上なら0枚移動でも+10で状態変化あり
+  return ctx.holomems('self', (o) => o.holomem !== e.holomem && o.holomem.cheers.length > 0).length > 0;
+};
+
 export default {
   number: 'hBP04-094',
+  ai: { roleTags: ['ramp', 'finisher'], synergyWith: { names: ['儒烏風亭らでん'] } },
   support: {
-    canUse(ctx) {
-      return ctx.holomems('self', (e) => e.top.name === '儒烏風亭らでん').length > 0;
-    },
+    canUse: (ctx) => ctx.holomems('self', (e) => canResolveRaden(ctx, e)).length > 0,
     *run(ctx) {
       const target = yield ctx.chooseHolomem({
         side: 'self',
-        filter: (e) => e.top.name === '儒烏風亭らでん',
+        filter: (e) => canResolveRaden(ctx, e),
         title: '〈儒烏風亭らでん〉を選択',
       });
       if (!target) return;
       const raden = target.holomem;
-      for (let i = 0; i < 2; i++) {
-        const entries = [];
-        for (const e of ctx.holomems('self')) {
-          if (e.holomem === raden) continue;
-          for (const ch of e.holomem.cheers) entries.push({ ch, from: e.holomem });
-        }
-        if (entries.length === 0) break;
-        const picked = yield ctx.chooseCard({
-          cards: entries.map((e) => e.ch),
-          title: `${raden.stack[0].name} に付け替えるエールを選択（${i + 1}/2・任意）`,
-          optional: true, skipLabel: '終了する',
-        });
-        if (!picked) break;
-        const from = entries.find((e) => e.ch === picked).from;
-        ctx.moveCheer(picked, from, raden);
-      }
+      const mustMove = raden.cheers.length < 3; // Q429: 2枚以下なら1枚以上の付け替え必須
+      yield* ctx.moveCheers({
+        to: { only: raden },
+        min: mustMove ? 1 : 0,
+        max: 2,
+        optional: !mustMove,
+        excludeSameHost: true,
+      });
       if (raden.cheers.length >= 3) {
-        ctx.addTurnModifier({
-          kind: 'artsPlus', amount: 10, ownerIdx: ctx.playerIdx,
-          match: (h) => h === raden,
-          description: `このターンの間、${raden.stack[0].name} のアーツ+10`,
-        });
+        yield* ctx.addTurnBuff({ target: { only: raden }, select: 'all', kind: 'artsPlus', amount: 10 });
       }
     },
   },

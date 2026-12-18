@@ -1,49 +1,38 @@
-/**
- * 百鬼あやめ (hBP06-037) 赤・1st・HP140 / JP・2期生・シューター
- * ブルームエフェクト「お参りデート」:
- *   自分のアーカイブの赤エール2枚を好きな順でエールデッキの下に戻せる。
- *   → 任意（「戻せる」）。1枚ずつ選んでエールデッキの下に積むことで「好きな順」を再現。
- * アーツ「ずっと元気でいられますように…」(50):
- *   自分のエールデッキの上から1枚をアーカイブできる：
- *   相手のセンターホロメンかコラボホロメンに特殊ダメージ30を与える。
- *   → コスト（エールデッキの上から1枚をアーカイブ）を払えば特殊ダメージ30。
- */
+/** 百鬼あやめ (hBP06-037) 赤・1st */
 export default {
   number: 'hBP06-037',
+  ai: { roleTags: ['recycle', 'removal'] },
   bloomEffect: {
     name: 'お参りデート',
     *run(ctx) {
-      // 赤エールを最大2枚、好きな順でエールデッキの下に戻す（任意）
-      // 選択順 = 戻す順（picked は選択順を保持）でそのまま「好きな順」を再現
-      const cheers = ctx.player.archive.filter((c) => c.kind === 'cheer' && c.color === '赤');
-      const picked = yield ctx.chooseCards({
-        cards: cheers,
+      yield* ctx.returnCheerToCheerDeckBottom({
+        from: 'archive',
+        match: { kind: 'cheer', color: '赤' },
         min: 0,
         max: 2,
-        title: 'エールデッキの下に戻す赤エールを選択（最大2枚・任意）',
+        optional: true,
       });
-      for (const c of picked) {
-        ctx.removeFromArchive(c);
-        ctx.player.cheerDeck.push(c); // 下に戻す。選んだ順がそのまま「好きな順」
-        ctx.log(`${ctx.player.name}: ${c.name} をエールデッキの下に戻した`);
-      }
     },
   },
   arts: {
     'ずっと元気でいられますように…': {
       *run(ctx) {
-        if (ctx.player.cheerDeck.length === 0) return; // コスト（エールデッキの上から1枚）を払えない
-        const ok = yield ctx.confirm('エールデッキの上から1枚をアーカイブして特殊ダメージ30を与えますか？');
-        if (!ok) return;
-        const cheer = ctx.player.cheerDeck.shift(); // 上から1枚
-        ctx.player.archive.push(cheer);
-        ctx.log(`${ctx.player.name}: エールデッキの上から ${cheer.name} をアーカイブ`);
-        const target = yield ctx.chooseHolomem({
+        if (ctx.player.cheerDeck.length === 0) return;
+        if (!(yield ctx.confirm('エールデッキの上から1枚をアーカイブして特殊ダメージ30を与えますか？'))) return;
+        const paid = yield* ctx.payCost({
+          type: 'cheerDeckTop',
+          count: 1,
+          optional: true,
+          title: 'エールデッキの上から1枚をアーカイブして特殊ダメージ30を与えますか？',
+        });
+        if (!paid.paid) return;
+        for (const c of paid.items) ctx.flashReveal(c);
+        yield* ctx.dealSpecialDamageTo({
+          target: { zone: ['center', 'collab'] },
           side: 'opp',
-          filter: (e) => e.pos.zone === 'center' || e.pos.zone === 'collab',
+          amount: 30,
           title: '特殊ダメージ30を与える相手ホロメンを選択（センターかコラボ）',
         });
-        if (target) yield* ctx.dealSpecialDamage(target, 30);
       },
     },
   },

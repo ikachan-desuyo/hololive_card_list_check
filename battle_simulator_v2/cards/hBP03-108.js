@@ -1,29 +1,20 @@
-/**
- * はあとん (hBP03-108) サポート・ファン
- *
- * [サポート効果] このファンが付いているホロメンが能力でサイコロを振った時、
- *   このファンをアーカイブできる：そのサイコロの結果をすべて無くし、
- *   はじめからサイコロを振り直す。
- *   → onDiceRollReact（ダイス割り込み。付いているホロメン自身が振った時のみ。ファンをアーカイブして振り直し）。
- *      hBP01-123（野うさぎ同盟）と同型。
- *
- * 付け先: 自分の〈赤井はあと〉だけ・1人につき何枚でも。
- */
+/** はあとん (hBP03-108) サポート・ファン */
 import { rollDie } from '../core/rng.js';
+import { nameIs } from '../core/effects/matchers.js';
 
 export default {
   number: 'hBP03-108',
+  ai: { synergyWith: { names: ['赤井はあと'] } },
   attachRule: {
-    canAttach(holomem) {
-      return holomem.stack[0].name === '赤井はあと';
-    },
-    unlimited: true, // 1人に何枚でも
+    canAttach: (h) => nameIs(null, h.stack[0], '赤井はあと'),
+    unlimited: true,
   },
   onDiceRollReact: {
+    batchReroll: true,
     title: 'はあとんをアーカイブして、サイコロを振り直す？',
     yesLabel: 'アーカイブする（振り直し）',
     canUse(engine, info) {
-      return info.roller && info.roller === info.fanHolomem; // 付いているホロメン自身が振った時
+      return info.roller && info.roller === info.fanHolomem;
     },
     apply(engine, info) {
       const h = info.fanHolomem;

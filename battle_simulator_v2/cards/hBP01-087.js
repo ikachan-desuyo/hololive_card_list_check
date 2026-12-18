@@ -1,62 +1,37 @@
-/**
- * こぼ・かなえる (hBP01-087) 青・2nd・HP200（#ID #ID3期生）
- *
- * アーツ「雨のマントラ」(40+, 特攻 紫+50):
- *   このホロメンのエール1枚をアーカイブできる：相手のバックホロメン全員に特殊ダメージ20を与える
- *   （ダウンしても相手のライフは減らない）。
- *
- * アーツ「波のマントラ」(40+, 特攻 紫+50):
- *   このホロメンのエール2枚をアーカイブできる：相手のセンターホロメンに、相手のバックホロメン全員が
- *   受けているダメージの合計数と同じ数値の特殊ダメージを与える。
- *
- * いずれもコスト（エールのアーカイブ）は「できる」=任意。支払わなければ追加効果は発生しない。
- */
+/** こぼ・かなえる (hBP01-087) 青・2nd */
 export default {
   number: 'hBP01-087',
+  ai: {
+    roleTags: ['removal', 'finisher'],
+    confirmValue: ({ engine, idx }) => (engine.state.players[1 - idx].back.length > 0 ? 10 : -10),
+  },
   arts: {
     '雨のマントラ': {
       *run(ctx) {
-        const cheers = ctx.sourceHolomem?.cheers || [];
-        if (cheers.length < 1) return;
-        const ok = yield ctx.confirm(
-          'このホロメンのエール1枚をアーカイブして、相手のバックホロメン全員に特殊ダメージ20を与えますか？'
-        );
-        if (!ok) return;
-        const picked = yield ctx.chooseCard({
-          cards: cheers,
-          title: 'アーカイブするエールを選択',
+        if (ctx.holomems('opp', { zone: 'back' }).length === 0) return;
+        const paid = yield* ctx.payCost({
+          type: 'selfCheer',
+          count: 1,
+          optional: true,
+          title: 'このホロメンのエール1枚をアーカイブして、相手のバックホロメン全員に特殊ダメージ20を与えますか？',
         });
-        if (!picked) return;
-        yield* ctx.archiveCheer(ctx.sourceHolomem, picked);
-        const backs = ctx.holomems('opponent', (e) => e.pos.zone === 'back');
-        for (const e of backs) {
-          yield* ctx.dealSpecialDamage(e, 20, { noLifeOnDown: true });
-        }
+        if (!paid.paid) return;
+        yield* ctx.dealSpecialDamageTo({ target: { zone: 'back' }, select: 'all', amount: 20, noLifeOnDown: true });
       },
     },
     '波のマントラ': {
       *run(ctx) {
-        const cheers = ctx.sourceHolomem?.cheers || [];
-        if (cheers.length < 2) return;
-        const center = ctx.holomems('opponent', (e) => e.pos.zone === 'center')[0];
-        if (!center) return;
-        const ok = yield ctx.confirm(
-          'このホロメンのエール2枚をアーカイブして、相手のセンターに「相手バック全員の被ダメージ合計」の特殊ダメージを与えますか？'
-        );
-        if (!ok) return;
-        // エール2枚を選んでアーカイブ（エールは2枚以上を確認済み）
-        const picked = yield ctx.chooseCards({
-          cards: ctx.sourceHolomem.cheers.slice(),
-          count: 2,
-          title: 'アーカイブするエールを選択（2枚）',
-        });
-        if (picked.length < 2) return; // 2枚支払えなければ効果は発生しない（コスト未充足）
-        for (const c of picked) {
-          yield* ctx.archiveCheer(ctx.sourceHolomem, c);
-        }
-        const backs = ctx.holomems('opponent', (e) => e.pos.zone === 'back');
+        const backs = ctx.holomems('opp', { zone: 'back' });
         const total = backs.reduce((s, e) => s + (e.holomem.damage || 0), 0);
-        if (total > 0) yield* ctx.dealSpecialDamage(center, total, {});
+        if (total <= 0 || !ctx.opponent.center) return;
+        const paid = yield* ctx.payCost({
+          type: 'selfCheer',
+          count: 2,
+          optional: true,
+          title: `このホロメンのエール2枚をアーカイブして、相手センターに特殊ダメージ${total}を与えますか？`,
+        });
+        if (!paid.paid) return;
+        yield* ctx.dealSpecialDamageTo({ target: { zone: 'center' }, select: 'unique', amount: total });
       },
     },
   },

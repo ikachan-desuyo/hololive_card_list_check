@@ -1,24 +1,11 @@
-/**
- * アキ・ローゼンタール (hBP03-022) 緑・1st・Buzzホロメン・HP250（#1期生 #ハーフエルフ #お酒）
- *
- * アーツ「情熱のベリーダンサー」(50):
- *   自分の推しホロメンが〈アキ・ローゼンタール〉の時、自分のツールが付いているホロメン全員のHP10回復。
- *
- * ギフト「異国の世界の姿」:
- *   [センターポジション・コラボポジション限定]相手のパフォーマンスステップが開始する時に使える：
- *   このターンの間、自分のライフは相手の能力で減らない。
- *   → triggers.onPerformanceStepStart で実装。相手のパフォーマンス開始時（自分が非ターンプレイヤー）に
- *     turn 修正 kind:'lifeImmuneOpponentAbility' を自分(ownerIdx)に付与。ctx.reduceOpponentLife が
- *     この免疫を見てライフ減少をキャンセルする（「相手の能力でライフが減らない」）。
- */
+/** アキ・ローゼンタール (hBP03-022) 緑・1st・Buzz */
 export default {
   number: 'hBP03-022',
+  ai: { roleTags: ['wall'], synergyWith: { names: ['アキ・ローゼンタール'] } },
   triggers: {
     *onPerformanceStepStart(ctx) {
-      if (ctx.state.turnPlayer === ctx.playerIdx) return; // 「相手の」パフォーマンスステップ
-      const z = ctx.sourceHolomemPos()?.zone;
-      if (z !== 'center' && z !== 'collab') return;       // [センター・コラボ限定]
-      // 既に免疫が乗っているなら重複不要
+      if (ctx.state.turnPlayer === ctx.playerIdx) return;
+      if (!ctx.inSourceZone('center', 'collab')) return;
       if (ctx.state.modifiers.some((m) => m.kind === 'lifeImmuneOpponentAbility' && m.ownerIdx === ctx.playerIdx)) return;
       ctx.addTurnModifier({
         kind: 'lifeImmuneOpponentAbility',
@@ -31,13 +18,12 @@ export default {
   arts: {
     '情熱のベリーダンサー': {
       *run(ctx) {
-        const oshi = ctx.player.oshi;
-        if (!oshi || oshi.name !== 'アキ・ローゼンタール') return;
-        const targets = ctx.holomems('self', (e) =>
-          e.holomem.attachments.some((a) => a.supportType === 'ツール'));
-        for (const t of targets) {
-          ctx.heal(t.holomem, 10);
-        }
+        if (!ctx.player.oshi || !ctx.nameIs(ctx.player.oshi, 'アキ・ローゼンタール')) return;
+        yield* ctx.healTargets({
+          target: { hasAttachment: { supportType: 'ツール' } },
+          select: 'all',
+          amount: 10,
+        });
       },
     },
   },

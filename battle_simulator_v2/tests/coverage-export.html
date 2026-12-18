@@ -17,9 +17,11 @@
     import { compileCard } from '../core/effects/text-compiler.js';
 
     function needsEffect(card) {
-      // 効果実装が必要か（バニラ判定）。キーワード/推しスキル/サポート効果/テキスト付きアーツがあれば必要。
-      if ((card.keywords || []).length > 0) return true;
+      // 効果実装が必要か（バニラ/エクストラ特性のみ判定）。
+      // subtype === 'エクストラ' は core/cards.js の normalizeCard でネイティブ処理完結するため除外する。
+      if ((card.keywords || []).some((k) => k.subtype !== 'エクストラ')) return true;
       if ((card.oshiSkills || []).length > 0) return true;
+      if (card.oshiStageText) return true;
       if (card.supportText) return true;
       if ((card.arts || []).some((a) => a.text && a.text.trim())) return true;
       return false;

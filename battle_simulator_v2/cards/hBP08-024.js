@@ -1,42 +1,25 @@
 /**
- * セシリア・イマーグリーン (hBP08-024) 緑・1st・HP170（#EN,#Justice,#語学）
- *
- * ギフト「グーテ・ライゼ -良き旅を-」:
- *   [センターポジション・コラボポジション限定]相手のメインステップの間、
- *   自分のお休みしている〈セシリア・イマーグリーン〉全員のHPは相手の能力で減らず、変動しない。
- *   → 常時アウラ（auraDamageDelta）。発生源(src=このホロメン)がセンター/コラボにいる間、
- *     相手のメインステップ中（相手ターンの main ステップ＝アーツは出ず能力ダメージのみ）に、
- *     自分のお休みしている〈セシリア・イマーグリーン〉が受けるダメージを0にする(-100000)。
- *     _auraSum は持ち主のステージのみ走査するため、対象は自然に「自分の」ホロメンに限定される。
- *     hBP04-024（自己センター限定版）の拡張: 対象は src 自身に限らず、
- *     名前が〈セシリア・イマーグリーン〉でお休み中のホロメン全員。
- *
- * アーツ「風の赴くままに」(dmg:60 / 緑):
- *   このホロメンをお休みさせる。
- *   → アーツ run でこのホロメン(ctx.sourceHolomem)を rested=true にする。ダメージ適用後に実行される。
- *
- * 保留: なし（全て context.js / aura 機構のプリミティブで実装）。
+ * セシリア・イマーグリーン (hBP08-024) 緑・1st・HP170
+ * ギフト「グーテ・ライゼ -良き旅を-」: [センター/コラボ限定]相手メイン間、自お休み〈セシリア〉全員は相手の能力でHPが減らない (Layer 2 damageImmune)
+ * アーツ「風の赴くままに」(60): 自身をお休みさせる
  */
 export default {
   number: 'hBP08-024',
-  auraDamageDelta(src, target, zone, engine) {
-    // [センター・コラボ限定] 発生源(このセシリア)がセンター/コラボにいる時のみ有効
+  auraDamageImmune(src, target, _zone, engine, kind) {
+    if (kind === 'hpSet') return false; // HPが増える設定は「HPが減らない」に抵触しない
     const srcZone = engine._zoneOf(src);
-    if (srcZone !== 'center' && srcZone !== 'collab') return 0;
-    // 相手のメインステップの間のみ
+    if (srcZone !== 'center' && srcZone !== 'collab') return false;
     const s = engine.state;
-    if (s.step !== 'main') return 0;
-    const owner = engine.state.players.findIndex((p) => engine._stageHolomems(p).includes(target));
-    if (owner < 0 || s.turnPlayer === owner) return 0; // 「相手の」メインステップ（持ち主のターンでない）
-    // 対象: 自分のお休みしている〈セシリア・イマーグリーン〉全員
-    if (!target.rested) return 0;
-    if (target.stack?.[0]?.name !== 'セシリア・イマーグリーン') return 0;
-    return -100000; // 相手の能力で減らず、変動しない
+    if (s.step !== 'main') return false;
+    const owner = s.players.findIndex((p) => engine._stageHolomems(p).includes(target));
+    const srcOwner = engine.effects._ownerOf(src);
+    if (owner < 0 || srcOwner !== owner || s.turnPlayer === owner) return false;
+    if (!target.rested || !engine._nameIs(target.stack?.[0], 'セシリア・イマーグリーン')) return false;
+    return { ignoreByNoReduce: false };
   },
   arts: {
     '風の赴くままに': {
       *run(ctx) {
-        // このホロメンをお休みさせる
         if (ctx.sourceHolomem && !ctx.sourceHolomem.rested) {
           ctx.sourceHolomem.rested = true;
           ctx.log(`${ctx.sourceHolomem.stack[0].name} をお休みさせた`);

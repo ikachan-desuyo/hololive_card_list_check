@@ -1,18 +1,19 @@
-/**
- * 兎田ぺこら (hBP05-014) 白・Debut・HP110（#3期生）
- * アーツ「かわいいぺこか？」(20): サイコロを1回振れる：偶数なら、自分のデッキを1枚引く。
- */
+/** 兎田ぺこら (hBP05-014) 白・Debut */
 export default {
   number: 'hBP05-014',
+  ai: { roleTags: ['draw'] },
   arts: {
     'かわいいぺこか？': {
       *run(ctx) {
-        const ok = yield ctx.confirm('サイコロを振りますか？', '振る', '振らない');
-        if (!ok) return;
-        const v = (yield* ctx.rollDice());
-        // 〈兎田ぺこら〉の能力でサイコロを振った（hBP03-023「カードするぺこ」の判定用共有フラグ）
-        ctx.markOncePerTurn('兎田ぺこら:diceRolled');
-        if (v % 2 === 0) ctx.draw(1);
+        yield* ctx.rollDiceFlow({
+          count: 1,
+          optional: true,
+          title: 'サイコロを振りますか？',
+          branches: [{
+            test: (v) => { ctx.markOncePerTurn('兎田ぺこら:diceRolled'); return v % 2 === 0; },
+            run: (c) => c.draw(1),
+          }],
+        });
       },
     },
   },

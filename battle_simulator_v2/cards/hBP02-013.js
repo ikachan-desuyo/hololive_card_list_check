@@ -17,6 +17,7 @@ export default {
   number: 'hBP02-013',
   // ギフト「みんなと一緒！」: 異なるカード名のマスコットを2枚まで付けられる
   hostAttachRule: {
+    mascotLimit: 2,
     mascot(h, card) {
       const mascots = h.attachments.filter((a) => a.supportType === 'マスコット');
       if (mascots.length >= 2) return false;                 // 2枚まで

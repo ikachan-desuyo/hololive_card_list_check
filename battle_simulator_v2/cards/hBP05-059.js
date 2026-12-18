@@ -1,14 +1,11 @@
-/**
- * ネリッサ・レイヴンクロフト (hBP05-059) 紫・1st・HP160（#Advent,#歌）
- * アーツ「ワンアンドオンリー」(30): 自分の推しホロメンが〈ネリッサ・レイヴンクロフト〉なら、自分のデッキを1枚引く。
- * アーツ「ツノに触らないで！」(50): テキスト効果なし。
- */
+/** ネリッサ・レイヴンクロフト (hBP05-059) 紫・1st */
 export default {
   number: 'hBP05-059',
+  ai: { roleTags: ['draw'], synergyWith: { names: ['ネリッサ・レイヴンクロフト'] } },
   arts: {
     'ワンアンドオンリー': {
       *run(ctx) {
-        if (ctx.player.oshi?.name === 'ネリッサ・レイヴンクロフト') ctx.draw(1);
+        if (ctx.nameIs(ctx.player.oshi, 'ネリッサ・レイヴンクロフト')) ctx.draw(1);
       },
     },
   },

@@ -1,14 +1,8 @@
-/**
- * ちょこのオムライス (hSD04-013) サポート・イベント（#食べ物）
- * [サポート効果] 自分のホロメン1人を選ぶ。選んだホロメンのHP20回復。
- *   自分のステージに#料理を持つホロメンがいる時、さらに、
- *   このターンの間、選んだホロメンのアーツ+20。
- */
+/** ちょこのオムライス (hSD04-013) サポート・イベント（#食べ物） */
 export default {
   number: 'hSD04-013',
   ai: {
     supportValue({ engine, player }) {
-      // 回復対象がいて、かつダメージを負っているなら価値が上がる
       const stage = engine._stageHolomems(player);
       const hasDamaged = stage.some((h) => h.damage > 0);
       const hasCooking = stage.some((h) => (h.stack?.[0]?.tags || []).includes('料理'));
@@ -16,29 +10,19 @@ export default {
     },
   },
   support: {
-    canUse(ctx) {
-      // ステージに自分のホロメンがいれば使用可能
-      return ctx.holomems('self').length > 0;
-    },
+    canUse: (ctx) => ctx.holomems('self', { damaged: true }).length > 0
+      || (ctx.holomems('self').length > 0 && ctx.findHolomems('self', { tag: '料理' }).length > 0),
     *run(ctx) {
+      const hasCooking = ctx.findHolomems('self', { tag: '料理' }).length > 0;
       const target = yield ctx.chooseHolomem({
         side: 'self',
-        title: 'HP20回復するホロメンを選択',
+        filter: hasCooking ? undefined : { damaged: true },
+        title: hasCooking ? 'HP20回復＆アーツ+20するホロメンを選択' : 'HP20回復するホロメンを選択',
       });
       if (!target) return;
-      const chosen = target.holomem;
-      ctx.heal(chosen, 20);
-
-      // 自分のステージに #料理 を持つホロメンがいるか
-      const hasCooking = ctx.holomems('self', (e) => ctx.hasTag(e.top, '料理')).length > 0;
+      ctx.heal(target.holomem, 20);
       if (hasCooking) {
-        ctx.addTurnModifier({
-          kind: 'artsPlus',
-          amount: 20,
-          ownerIdx: ctx.playerIdx,
-          match: (h) => h === chosen,
-          description: `このターン、${chosen.stack[0].name} のアーツ+20`,
-        });
+        yield* ctx.addTurnBuff({ target: { only: target.holomem }, select: 'all', kind: 'artsPlus', amount: 20, description: `このターン、${target.top.name} のアーツ+20` });
       }
     },
   },

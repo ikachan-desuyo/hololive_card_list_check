@@ -1,30 +1,17 @@
-/**
- * 儒烏風亭らでん Debut (hBP04-021) 緑
- * コラボエフェクト「あなたに学びと面白いをお届け」:
- *   このターンに自分が #きのこ を持つイベントを使っていた時、
- *   自分の #ReGLOSS を持つホロメン1人のHPを20回復する。
- * アーツ「らでんスタンバイ」(30): テキスト効果なし（素のダメージのみ）。
- *
- * 保留: なし
- */
+/** 儒烏風亭らでん (hBP04-021) 緑・Debut */
 export default {
   number: 'hBP04-021',
+  ai: { roleTags: ['wall'], synergyWith: { tags: ['ReGLOSS', 'きのこ'] } },
   collabEffect: {
     name: 'あなたに学びと面白いをお届け',
     *run(ctx) {
-      const usedKinokoEvent = ctx.countSupportThisTurn(
-        (c) => c.supportType === 'イベント' && ctx.hasTag(c, 'きのこ')
-      ) > 0;
-      if (!usedKinokoEvent) {
-        ctx.log('このターンに #きのこ を持つイベントを使っていないため発動しない');
-        return;
-      }
-      const target = yield ctx.chooseHolomem({
-        side: 'self',
-        filter: ({ top }) => ctx.hasTag(top, 'ReGLOSS'),
+      if (ctx.countSupportThisTurn((c) => c.supportType === 'イベント' && ctx.hasTag(c, 'きのこ')) === 0) return;
+      yield* ctx.healHolomems({
+        target: { tag: 'ReGLOSS' },
+        amount: 20,
+        count: 1,
         title: 'HPを20回復する #ReGLOSS のホロメンを選択',
       });
-      if (target) ctx.heal(target.holomem, 20);
     },
   },
 };

@@ -11,15 +11,50 @@
  */
 
 import { evaluateState } from './evaluate.js';
-import { bestOptionId } from './score.js';
+import { bestOptionId, scoreOptions } from './score.js';
+import { createRng } from '../rng.js';
 
 const MAIN_ACTION_CAP = 25; // 1メインステップの行動上限（無限ループ保険）
 
+/** 決定論的シード付きソフトマックス選択（Easy 難易度のノイズ選択用・Math.random 不使用） */
+function softmaxSelect(options, scores, temperature, rng) {
+  const valid = options.filter((o) => Number.isFinite(scores[o.id]));
+  if (valid.length === 0) return options[0]?.id ?? null;
+  if (valid.length === 1) return valid[0].id;
+  let maxS = -Infinity;
+  for (const o of valid) {
+    if (scores[o.id] > maxS) maxS = scores[o.id];
+  }
+  const exps = valid.map((o) => Math.exp(Math.max(-30, (scores[o.id] - maxS) / temperature)));
+  const sum = exps.reduce((a, b) => a + b, 0);
+  if (!(sum > 0)) return valid[0].id;
+  let r = rng() * sum;
+  for (let i = 0; i < valid.length; i++) {
+    r -= exps[i];
+    if (r <= 0) return valid[i].id;
+  }
+  return valid[valid.length - 1].id;
+}
+
 export class HeuristicAI {
-  constructor(playerIdx) {
+  constructor(playerIdx, opts = {}) {
     this.playerIdx = playerIdx;
     this.mainActionsThisTurn = 0;
     this.lastTurnSeen = 0;
+    this.noiseTemperature = Math.max(0, Number(opts.noiseTemperature) || 0);
+    this.baseSeed = opts.seed != null ? (opts.seed >>> 0) : 0x51a7f31d;
+    this.rng = typeof opts.rng === 'function' ? opts.rng : null;
+  }
+
+  _pickOption(engine, pending) {
+    if (!pending || !pending.options || pending.options.length === 0) return null;
+    if (pending.options.length === 1) return pending.options[0].id;
+    if (this.noiseTemperature <= 0) {
+      return bestOptionId(engine, this.playerIdx, pending);
+    }
+    const scores = scoreOptions(engine, this.playerIdx, pending);
+    const rng = this.rng || createRng((this.baseSeed ^ ((engine.state.turn || 0) * 2654435761) ^ ((engine.state.appliedIds?.length || 0) * 40503)) >>> 0);
+    return softmaxSelect(pending.options, scores, this.noiseTemperature, rng);
   }
 
   /** 現在の決定ポイントに対する選択肢IDを返す */
@@ -40,13 +75,13 @@ export class HeuristicAI {
         this.mainActionsThisTurn = 0;
         return 'pass';
       }
-      const id = bestOptionId(engine, this.playerIdx, pending);
+      const id = this._pickOption(engine, pending);
       if (id === 'pass') this.mainActionsThisTurn = 0;
       else this.mainActionsThisTurn++;
       return id;
     }
 
-    return bestOptionId(engine, this.playerIdx, pending);
+    return this._pickOption(engine, pending);
   }
 
   /** エール送付の選択（テスト用に残す薄いラッパ。実体はスコアラ） */

@@ -1,43 +1,27 @@
 /**
- * オーロ・クロニー (hBP07-052) 青・1st・HP160（#EN #Promise）
- * コラボエフェクト「お時間ですわ！」:
- *   自分のアーカイブのマスコット1枚をこのホロメンに付けられる。（任意・1枚まで）
- * アーツ「私の新キャッチフレーズ。どうだい？」(30+):
- *   自分のステージに〈オーロ・クロニー〉以外の#Promiseを持つホロメンがいるなら、このアーツ+10。
+ * オーロ・クロニー (hBP07-052) 青・1st・HP160
+ * コラボエフェクト「お時間ですわ！」: アーカイブのマスコット1枚を自身に付けられる
+ * アーツ「私の新キャッチフレーズ。どうだい？」(30+): 〈オーロ・クロニー〉以外の#Promiseがいれば+10
  */
 export default {
   number: 'hBP07-052',
-
+  ai: { collabValue: () => 45 },
   collabEffect: {
     name: 'お時間ですわ！',
     *run(ctx) {
-      const self = ctx.sourceHolomem;
-      // アーカイブのマスコットで、このホロメンに付けられるもの（マスコットは1人1枚制限）
-      const mascots = ctx.player.archive.filter(
-        (c) => c.kind === 'support' && c.supportType === 'マスコット' && ctx.engine._canAttachSupport(self, c),
-      );
-      if (mascots.length === 0) return;
-      const picked = yield ctx.chooseCard({
-        cards: mascots,
-        title: 'このホロメンに付けるマスコットを選ぶ（任意）',
+      yield* ctx.recoverArchiveToAttach({
+        match: { supportType: 'マスコット' },
+        target: { self: true },
+        count: 1,
         optional: true,
-        skipLabel: '付けない',
+        triggerAttach: false,
+        title: 'このホロメンに付けるマスコットを選ぶ（任意）',
       });
-      if (!picked) return;
-      ctx.removeFromArchive(picked);
-      ctx.attachSupport(picked, self);
     },
   },
-
   arts: {
     '私の新キャッチフレーズ。どうだい？': {
-      dmgBonus(ctx) {
-        // 〈オーロ・クロニー〉以外の#Promiseホロメンがステージにいるなら+10
-        const hasOther = ctx
-          .holomems('self', (e) => e.top && e.top.name !== 'オーロ・クロニー' && ctx.hasTag(e.top, 'Promise'))
-          .length > 0;
-        return hasOther ? 10 : 0;
-      },
+      dmgBonus: (ctx) => (ctx.findHolomems('self', { excludeName: 'オーロ・クロニー', tag: 'Promise' }).length > 0 ? 10 : 0),
     },
   },
 };

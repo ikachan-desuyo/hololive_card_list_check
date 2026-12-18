@@ -1,7 +1,13 @@
 let decks = {};
 let currentDeck = null;
 let cards = [];
+let allCardMap = {};
+let deckRules = null;
 let releaseMap = {};
+
+function findCardById(id) {
+  return allCardMap[id] || cards.find(c => c.id === id) || null;
+}
 
 function sortDeckByTypeAndId(cardIds) {
   // 優先度関数：文字列でなくカテゴリマッチに変更
@@ -14,8 +20,8 @@ function sortDeckByTypeAndId(cardIds) {
   }
 
   return [...cardIds].sort((a, b) => {
-    const cardA = cards.find(c => c.id === a);
-    const cardB = cards.find(c => c.id === b);
+    const cardA = findCardById(a);
+    const cardB = findCardById(b);
     const typeA = cardA?.card_type ?? "";
     const typeB = cardB?.card_type ?? "";
     const prioA = getPriority(typeA);
@@ -75,34 +81,13 @@ function addCardToDeck(cardId) {
     alert("先にデッキを選択してください");
     return;
   }
-  // 上限チェック
   const deck = decks[currentDeck];
-  const card = cards.find(c => c.id === cardId);
+  const card = findCardById(cardId);
   if (!card) return;
-  // 現在の構成をカウント
-  const typeCounts = { oshi: 0, cheer: 0, other: 0 };
-  deck.forEach(id => {
-    const c = cards.find(x => x.id === id);
-    if (!c) return;
-    if (c.card_type === "推しホロメン") typeCounts.oshi += 1;
-    else if (c.card_type === "エール") typeCounts.cheer += 1;
-    else typeCounts.other += 1;
-  });
-  // 追加後の仮カウント
-  if (card.card_type === "推しホロメン") typeCounts.oshi += 1;
-  else if (card.card_type === "エール") typeCounts.cheer += 1;
-  else typeCounts.other += 1;
-  // 上限判定
-  if (typeCounts.oshi > 1) {
-    alert("推しホロメンは1枚までです");
-    return;
-  }
-  if (typeCounts.cheer > 20) {
-    alert("エールカードは最大20枚までです");
-    return;
-  }
-  if (typeCounts.other > 50) {
-    alert("その他カードは最大50枚までです");
+  const activeRules = deckRules || window.DeckRules.DEFAULT_DECK_RULES;
+  const check = window.DeckRules.canAddCard(deck, card, allCardMap, activeRules);
+  if (!check.ok) {
+    alert(check.reason);
     return;
   }
   deck.push(cardId);
@@ -201,6 +186,10 @@ function updateDeckUI() {
 
   if (!currentDeck) {
     document.getElementById("cardSelectionArea").style.display = "none";
+    const breakdownEl = document.getElementById("deckBreakdown");
+    if (breakdownEl) breakdownEl.textContent = "";
+    const validationEl = document.getElementById("deckValidation");
+    if (validationEl) validationEl.innerHTML = "";
     return;
   }
 
@@ -209,31 +198,38 @@ function updateDeckUI() {
   // ✅ 選択枚数合計表示
   document.getElementById("cardStats").textContent = `選択枚数：${decks[currentDeck].length}枚`;
 
-  // ✅ デッキ構成分類（推し・エール・その他）
-  function classifyDeckByType(deckIds) {
-    const typeCounts = { oshi: 0, cheer: 0, other: 0 };
-    deckIds.forEach(id => {
-      const card = cards.find(c => c.id === id);
-      if (!card) return;
-      if (card.card_type === "推しホロメン") typeCounts.oshi += 1;
-      else if (card.card_type === "エール") typeCounts.cheer += 1;
-      else typeCounts.other += 1;
-    });
-    return typeCounts;
-  }
+  // ✅ 公式デッキ構築ルール（6.1 / json_file/deck_rules.json）で検証
+  const activeRules = deckRules || window.DeckRules.DEFAULT_DECK_RULES;
+  const validation = window.DeckRules.validateDeck(decks[currentDeck], allCardMap, activeRules);
+  const { counts } = validation;
 
-  const typeCounts = classifyDeckByType(decks[currentDeck]);
-  let warning = "";
-  if (typeCounts.oshi > 1) warning += `💥 推しホロメンは1枚必要です\n`;
-  if (typeCounts.cheer > 20) warning += `💥 エールカードは最大20枚までです\n`;
-  if (typeCounts.other > 50) warning += `💥 その他カードは最大50枚までです\n`;
-  if (warning) alert(warning);
-
-  // ✅ デッキ構成を表示（任意の位置に #deckBreakdown がある前提）
   const breakdown = document.getElementById("deckBreakdown");
   if (breakdown) {
+    const extra = counts.excluded > 0 ? `　⛔ 説明用(除外)：${counts.excluded}枚` : "";
     breakdown.textContent =
-      `💖 推しホロメン：${typeCounts.oshi}枚　📣 エール：${typeCounts.cheer}枚　🎴 その他：${typeCounts.other}枚`;
+      `💖 推しホロメン：${counts.oshi}/${validation.rules.sizes.oshi}枚　🎴 メイン：${counts.main}/${validation.rules.sizes.main}枚　📣 エール：${counts.cheer}/${validation.rules.sizes.cheer}枚${extra}`;
+  }
+
+  const validationEl = document.getElementById("deckValidation");
+  if (validationEl) {
+    validationEl.innerHTML = "";
+    if (validation.valid) {
+      validationEl.className = "deck-validation valid";
+      validationEl.textContent = "✅ 公式デッキ構築ルール適合（推し1 / メイン50 / エール20 / 同番号上限・制限カードOK）";
+    } else {
+      validationEl.className = "deck-validation invalid";
+      const title = document.createElement("div");
+      title.style.fontWeight = "bold";
+      title.textContent = `⚠️ 公式デッキ構築ルール違反（${validation.errors.length}件）`;
+      validationEl.appendChild(title);
+      const ul = document.createElement("ul");
+      validation.errors.forEach(msg => {
+        const li = document.createElement("li");
+        li.textContent = msg;
+        ul.appendChild(li);
+      });
+      validationEl.appendChild(ul);
+    }
   }
 
   const countMap = {};
@@ -248,7 +244,7 @@ function updateDeckUI() {
     const wrapper = document.createElement("div");
     wrapper.className = "card-thumb";
 
-    const card = cards.find(c => c.id === cardId);
+    const card = findCardById(cardId);
     const img = document.createElement("img");
     img.src = card?.image ?? `images/${cardId}.png`;
     img.alt = card?.name ?? cardId;
@@ -285,10 +281,12 @@ function renderDeckList() {
     return;
   }
 
-  const cardMap = Object.fromEntries(cards.map(c => [c.id, c]));
+  const cardMap = allCardMap;
+  const activeRules = deckRules || window.DeckRules.DEFAULT_DECK_RULES;
 
   deckNames.forEach(name => {
     const cardIds = decks[name];
+    const validation = window.DeckRules.validateDeck(cardIds, cardMap, activeRules);
 
     // ✅ 推しホロメンの画像を探す
     const oshiCardId = cardIds.find(id => {
@@ -306,10 +304,13 @@ function renderDeckList() {
       currentDeck = name;
       updateDeckUI();
     };
+    const statusBadge = validation.valid
+      ? `<span style="color:#2e7d32;">✅ 適合</span>`
+      : `<span style="color:#c62828;">⚠️ 要確認</span>`;
     box.innerHTML = `
       <img src="${imageUrl}" alt="${name}" onerror="this.src='images/placeholder.png'" />
       <div style="font-weight:bold;">${name}</div>
-      <div>枚数: ${cardIds.length}</div>
+      <div>枚数: ${cardIds.length} ${statusBadge}</div>
     `;
     container.appendChild(box);
   });
@@ -582,10 +583,21 @@ function renderCardSelectionGallery() {
 
     const info = document.createElement("div");
     info.className = "card-info";
+    const activeRules = deckRules || window.DeckRules.DEFAULT_DECK_RULES;
+    const cardNum = window.DeckRules.getCardNumber(card);
+    let ruleBadge = "";
+    if (cardNum && activeRules.banned && activeRules.banned[cardNum]) {
+      ruleBadge = `<div class="rule-badge banned">禁止カード</div>`;
+    } else if (cardNum && activeRules.limit1 && activeRules.limit1[cardNum]) {
+      ruleBadge = `<div class="rule-badge limit1">制限: 1枚まで</div>`;
+    } else if (window.DeckRules.isUnlimitedInDeck(card)) {
+      ruleBadge = `<div class="rule-badge unlimited">何枚でもOK</div>`;
+    }
     info.innerHTML = `
       <div style="font-weight:bold;">${card.name}</div>
       <div style="font-weight:bold;">📄${card.id}</div>
       <div style="font-weight:bold;">✨${card.rarity}　🃏所持：${ownedCount}枚</div>
+      ${ruleBadge}
     `;
     box.appendChild(info);
 
@@ -614,27 +626,8 @@ function renderCardSelectionGallery() {
   });
 }
 function classifyDeckByType(deckIds) {
-  const typeCounts = {
-    oshi: 0,
-    cheer: 0,
-    other: 0
-  };
-
-  deckIds.forEach(id => {
-    const card = cards.find(c => c.id === id);
-    if (!card) return;
-
-    const type = card.card_type;
-    if (type === "推しホロメン") {
-      typeCounts.oshi += 1;
-    } else if (type === "エール") {
-      typeCounts.cheer += 1;
-    } else {
-      typeCounts.other += 1;
-    }
-  });
-
-  return typeCounts;
+  const counts = window.DeckRules.classifyDeck(deckIds, allCardMap);
+  return { oshi: counts.oshi, cheer: counts.cheer, other: counts.main };
 }
 
 // DOMコンテンツが読み込まれた後に初期化処理を実行
@@ -663,6 +656,7 @@ currentDeck = Object.keys(decks)[0] ?? null;
       // Try to load from localStorage first (for offline use)
       const cachedCardData = localStorage.getItem('cardData');
       const cachedReleaseData = localStorage.getItem('releaseData');
+      const cachedDeckRules = localStorage.getItem('deckRulesData');
       const cacheTimestamp = localStorage.getItem('dataTimestamp');
       const now = Date.now();
       const cacheAge = now - (parseInt(cacheTimestamp) || 0);
@@ -674,42 +668,50 @@ currentDeck = Object.keys(decks)[0] ?? null;
       let rawData, releaseMapData;
 
       // バージョン一致 かつ 24時間以内（またはオフライン）の時だけキャッシュを使う
-      if (cachedCardData && cachedReleaseData && versionMatches && (cacheAge < maxCacheAge || !navigator.onLine)) {
-rawData = JSON.parse(cachedCardData);
-releaseMapData = JSON.parse(cachedReleaseData);
+      if (cachedCardData && cachedReleaseData && cachedDeckRules && versionMatches && (cacheAge < maxCacheAge || !navigator.onLine)) {
+        rawData = JSON.parse(cachedCardData);
+        releaseMapData = JSON.parse(cachedReleaseData);
+        deckRules = JSON.parse(cachedDeckRules);
       } else {
-// Fetch fresh data
-const [cardRes, releaseRes] = await Promise.all([
-  fetch("json_file/card_data.json"),
-  fetch("json_file/release_dates.json")
-]);
-rawData = await cardRes.json();
-releaseMapData = await releaseRes.json();
+        // Fetch fresh data
+        const [cardRes, releaseRes, rulesRes] = await Promise.all([
+          fetch("json_file/card_data.json"),
+          fetch("json_file/release_dates.json"),
+          fetch("json_file/deck_rules.json").catch(() => null)
+        ]);
+        rawData = await cardRes.json();
+        releaseMapData = await releaseRes.json();
+        deckRules = (rulesRes && rulesRes.ok) ? await rulesRes.json() : window.DeckRules.DEFAULT_DECK_RULES;
 
-// Cache the data（バージョンも記録）
-localStorage.setItem('cardData', JSON.stringify(rawData));
-localStorage.setItem('releaseData', JSON.stringify(releaseMapData));
-localStorage.setItem('dataTimestamp', now.toString());
-localStorage.setItem('dataVersion', appVer);
+        // Cache the data（バージョンも記録）
+        localStorage.setItem('cardData', JSON.stringify(rawData));
+        localStorage.setItem('releaseData', JSON.stringify(releaseMapData));
+        localStorage.setItem('deckRulesData', JSON.stringify(deckRules));
+        localStorage.setItem('dataTimestamp', now.toString());
+        localStorage.setItem('dataVersion', appVer);
       }
 
       releaseMap = releaseMapData;
 
-      cards = Object.entries(rawData).map(([key, card]) => ({
-id: key,
-name: card.name,
-rarity: card.rarity ?? "-",
-color: card.color ?? "-",
-bloom: card.bloom_level ?? "-",
-hp: card.hp ?? null,
-life: card.life ?? null,
-product: card.product ?? "-",
-tags: card.tags ?? [],
-skills: card.skills ?? [],
-image: card.image_url || `images/${key}.png`,
-owned: parseInt(localStorage.getItem("count_" + key) ?? "0"),
-card_type: card.card_type ?? "-"
+      const mapped = Object.entries(rawData).map(([key, card]) => ({
+        id: key,
+        number: card.number ?? null,
+        name: card.name,
+        rarity: card.rarity ?? "-",
+        color: card.color ?? "-",
+        bloom: card.bloom_level ?? "-",
+        hp: card.hp ?? null,
+        life: card.life ?? null,
+        product: card.product ?? "-",
+        tags: card.tags ?? [],
+        skills: card.skills ?? [],
+        image: card.image_url || `images/${key}.png`,
+        owned: parseInt(localStorage.getItem("count_" + key) ?? "0"),
+        card_type: card.card_type ?? "-"
       }));
+      // バリデーション用に説明用カードも含めたマップを保持しつつ、ギャラリー表示からは除外する
+      allCardMap = Object.fromEntries(mapped.map(c => [c.id, c]));
+      cards = mapped.filter(c => !window.DeckRules.isTeachingCard(c));
 
       setupFilterChips();
       updateDeckUI();

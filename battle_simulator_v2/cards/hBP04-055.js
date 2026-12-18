@@ -1,36 +1,34 @@
-/**
- * ラプラス・ダークネス (hBP04-055) 紫・HP100
- * コラボエフェクト「そこに跪け！」:
- *   サイコロを1回振れる：3以上の時、相手のバックホロメン1人をお休みさせる。
- * アーツ「我ら、エデンの星を統べる者！」(30+ / 紫):
- *   相手のお休みしているホロメン1人につき、このアーツ+10。
- */
+/** ラプラス・ダークネス (hBP04-055) 紫・Debut */
 export default {
   number: 'hBP04-055',
+  ai: { roleTags: ['disrupt'] },
   collabEffect: {
     name: 'そこに跪け！',
     *run(ctx) {
-      const ok = yield ctx.confirm('サイコロを振りますか？', '振る', '振らない');
-      if (!ok) return;
-      const v = (yield* ctx.rollDice());
-      if (v >= 3) {
-        const target = yield ctx.chooseHolomem({
-          side: 'opp',
-          filter: (e) => e.pos.zone === 'back' && !e.holomem.rested,
-          title: 'お休みさせる相手のバックホロメンを選択',
-        });
-        if (target) {
-          target.holomem.rested = true;
-          ctx.log(`${target.top.name} をお休みさせた`);
-        }
-      }
+      yield* ctx.rollDiceFlow({
+        count: 1,
+        optional: true,
+        title: 'サイコロを振りますか？',
+        branches: [{
+          test: (v) => v >= 3,
+          *run(c) {
+            const target = yield c.chooseHolomem({
+              side: 'opp',
+              filter: { zone: 'back', rested: false },
+              title: 'お休みさせる相手のバックホロメンを選択',
+            });
+            if (target) {
+              target.holomem.rested = true;
+              c.log(`${target.top.name} をお休みさせた`);
+            }
+          },
+        }],
+      });
     },
   },
   arts: {
     '我ら、エデンの星を統べる者！': {
-      dmgBonus(ctx) {
-        return ctx.holomems('opp', (e) => e.holomem.rested).length * 10;
-      },
+      dmgBonus: (ctx) => ctx.findHolomems('opp', { rested: true }).length * 10,
     },
   },
 };

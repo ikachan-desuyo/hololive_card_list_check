@@ -8,7 +8,8 @@
 export default {
   number: 'hBP02-017',
   arts: {
-    '３期生ぱわー': {
+    // card_data.json は半角 '3期生ぱわー'
+    '3期生ぱわー': {
       dmgBonus(ctx) {
         // コラボポジション限定
         if (ctx.engine._zoneOf(ctx.sourceHolomem) !== 'collab') return 0;

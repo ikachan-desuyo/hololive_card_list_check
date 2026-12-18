@@ -1,26 +1,15 @@
-/**
- * ワトソン・アメリア (hBP01-101) 無色・Spot・HP80（#EN #Myth）
- * コラボエフェクト「手がかり発見」:
- *   自分のアーカイブのアイテム1枚を手札に戻せる。（「戻せる」=任意）
- * アーツ「初歩的なことなんでしょう？」(20): テキスト効果なし。
- */
+/** ワトソン・アメリア (hBP01-101) 無色・Spot */
 export default {
   number: 'hBP01-101',
+  ai: { roleTags: ['recycle'] },
   collabEffect: {
     name: '手がかり発見',
     *run(ctx) {
-      const items = ctx.player.archive.filter(
-        (c) => c.kind === 'support' && c.supportType === 'アイテム');
-      if (items.length === 0) return;
-      const picked = yield ctx.chooseCard({
-        cards: items,
-        title: 'アーカイブのアイテム1枚を手札に戻す（任意）',
+      yield* ctx.recoverArchiveToHand({
+        match: { supportType: 'アイテム' },
         optional: true,
-        skipLabel: '戻さない',
+        title: 'アーカイブのアイテム1枚を手札に戻す（任意）',
       });
-      if (!picked) return;
-      ctx.removeFromArchive(picked);
-      ctx.addToHand(picked, { reveal: true });
     },
   },
 };

@@ -1,27 +1,20 @@
 /**
- * オーロ・クロニー (hBP07-053) 青・1st・HP150（#EN #Promise）
- * ブルームエフェクト「時を超えた約束」:
- *   自分のステージの#Promiseを持つホロメン1人を選ぶ。
- *   このターンの間、選んだホロメンのアーツ+20。
- * アーツ「Everlasting Flower」(50):
- *   自分のエールデッキの上から1枚を自分の#Promiseを持つホロメンに送る。
+ * オーロ・クロニー (hBP07-053) 青・1st・HP150
+ * ブルームエフェクト「時を超えた約束」: 自#Promise 1人アーツ+20
+ * アーツ「Everlasting Flower」(50): エールデッキ上1枚を自#Promiseへ送る
  */
 export default {
   number: 'hBP07-053',
+  ai: { bloomValue: 35, cheerGain: 1 },
   bloomEffect: {
     name: '時を超えた約束',
     *run(ctx) {
-      const target = yield ctx.chooseHolomem({
-        side: 'self',
-        filter: (e) => ctx.hasTag(e.top, 'Promise'),
+      yield* ctx.buffHolomems({
+        target: { tag: 'Promise' },
+        select: 'choose',
+        kind: 'artsPlus',
+        amount: 20,
         title: 'このターン アーツ+20する #Promise ホロメンを選択',
-      });
-      if (!target) return;
-      const chosen = target.holomem;
-      ctx.addTurnModifier({
-        kind: 'artsPlus', amount: 20, ownerIdx: ctx.playerIdx,
-        match: (h) => h === chosen,
-        description: `このターン、${chosen.stack[0].name} のアーツ+20`,
       });
     },
   },
@@ -34,8 +27,7 @@ export default {
           filter: (e) => ctx.hasTag(e.top, 'Promise'),
           title: 'エールデッキの上から1枚を送る #Promise ホロメンを選択',
         });
-        if (!target) return;
-        ctx.sendCheerFromCheerDeckTop(target.holomem);
+        if (target) ctx.sendCheerFromCheerDeckTop(target.holomem);
       },
     },
   },
