@@ -14,7 +14,7 @@ export default {
     cost: 1,
     sp: true,
     title: 'SP推しスキル「クイックガード」: 受けるダメージ-20しますか？',
-    canUse: (eng, _defIdx, target) => !!(target && eng._hasColor(target, '白')),
+    canUse: (eng, defIdx, target) => eng.state.turnPlayer !== defIdx && !!(target && eng._hasColor(target, '白')),
     reduce: () => 20,
   },
 };

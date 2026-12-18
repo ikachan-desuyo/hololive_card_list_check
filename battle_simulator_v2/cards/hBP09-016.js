@@ -9,6 +9,7 @@ export default {
 
   collabEffect: {
     name: 'はじめの負けん気',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       yield* ctx.searchDeckToHand({

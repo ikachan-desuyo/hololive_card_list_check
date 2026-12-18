@@ -10,6 +10,7 @@ export default {
   number: 'hSD21-003',
   collabEffect: {
     name: '炎を鎮める不思議な力',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       const pool = [];

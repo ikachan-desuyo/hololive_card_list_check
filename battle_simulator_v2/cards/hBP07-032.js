@@ -7,6 +7,7 @@ export default {
   ai: { collabValue: () => 75 },
   collabEffect: {
     name: 'ドライブ行こうよ',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       yield* ctx.searchDeckToHandEach({

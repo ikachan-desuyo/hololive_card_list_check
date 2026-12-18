@@ -4,6 +4,7 @@ export default {
   ai: { roleTags: ['search'] },
   collabEffect: {
     name: 'Canvas',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       yield* ctx.searchDeckToHand({

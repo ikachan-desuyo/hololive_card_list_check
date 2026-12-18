@@ -7,6 +7,7 @@ export default {
   ai: { collabValue: () => 75 },
   collabEffect: {
     name: '後の先を取る！',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       yield* ctx.searchDeckToHandEach({

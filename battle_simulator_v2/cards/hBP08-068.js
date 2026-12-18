@@ -8,6 +8,7 @@ export default {
   ai: { collabValue: () => 45 },
   collabEffect: {
     name: 'きタコれ！',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       yield* ctx.buffHolomems({

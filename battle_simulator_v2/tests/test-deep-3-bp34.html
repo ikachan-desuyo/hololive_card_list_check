@@ -60,34 +60,47 @@
 
     function makeEngine(lib) {
       const reg = new EffectRegistry();
-      const e = new Engine({ registry: reg, library: lib, rng: createRng(42) });
-      e.state = {
-        turn: 2,
+      const dummyDeck = (prefix) => ({
+        oshi: fakeCard({ id: `${prefix}O`, number: 'F-OSHI', name: '別推し', kind: CardKind.OSHI, life: 5 }),
+        deck: Array.from({ length: 20 }, (_, i) => fakeCard({ id: `${prefix}d_${i}`, number: `DM-${i}`, name: `ダミー${i}` })),
+        cheerDeck: Array.from({ length: 20 }, (_, i) => makeCheer('白', `${prefix}c_${i}`)),
+        errors: [],
+      });
+      const e = new Engine({
+        decks: [dummyDeck('a_'), dummyDeck('b_')],
+        seed: 42,
         firstPlayer: 0,
-        turnPlayer: 0,
-        step: 'main',
-        modifiers: [],
-        log: [],
-        winner: null,
-        players: [0, 1].map((i) => ({
-          name: `P${i}`,
-          oshi: fakeCard({ number: 'F-OSHI', name: '別推し', kind: CardKind.OSHI, life: 5 }),
-          center: null,
-          collab: null,
-          back: [],
-          hand: [],
-          deck: [],
-          archive: [],
-          cheerDeck: [],
-          holoPower: [],
-          life: [],
-          supportsPlayedThisTurn: [],
-          turnCount: 1,
-          usedOshiSkillThisTurn: 0,
-          usedSpOshiSkillThisGame: false,
-          oncePerTurnFlags: {},
-        })),
-      };
+        registry: reg,
+        stepPauses: false,
+        onChange: () => {},
+      });
+      const s = e.state;
+      s.phase = 'playing';
+      s.turn = 2;
+      s.firstPlayer = 0;
+      s.turnPlayer = 0;
+      s.step = 'main';
+      s.modifiers = [];
+      s.log = [];
+      s.winner = null;
+      s.players.forEach((p, i) => {
+        p.name = `P${i}`;
+        p.oshi = fakeCard({ number: 'F-OSHI', name: '別推し', kind: CardKind.OSHI, life: 5 });
+        p.center = null;
+        p.collab = null;
+        p.back = [];
+        p.hand = [];
+        p.deck = [];
+        p.archive = [];
+        p.cheerDeck = [];
+        p.holoPower = [];
+        p.life = [];
+        p.supportsPlayedThisTurn = [];
+        p.turnCount = 1;
+        p.usedOshiSkillThisTurn = 0;
+        p.usedSpOshiSkillThisGame = false;
+        p.oncePerTurnFlags = {};
+      });
       return e;
     }
 
@@ -96,9 +109,8 @@
     }
 
     async function main() {
-      const lib = new CardLibrary();
-      await lib.load('../../json_file/card_data.json');
-      const bp34 = [...IMPLEMENTED].filter((n) => n.startsWith('hBP03-') || n.startsWith('hBP04-')).sort();
+      const lib = await CardLibrary.load('../../json_file/card_data.json');
+      const bp34 = Object.keys(IMPLEMENTED).filter((n) => n.startsWith('hBP03-') || n.startsWith('hBP04-')).sort();
 
       await test('1. hBP03/hBP04 全164モジュールが EffectRegistry でロード可能', async () => {
         const reg = new EffectRegistry();

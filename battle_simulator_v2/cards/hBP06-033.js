@@ -8,8 +8,9 @@ export default {
       const KEY = 'hBP06-033:濡羽色のほころび';
       if (ctx.oncePerTurnUsed(KEY)) return;
       const used = ctx.countSupportThisTurn((c) => c.supportType === 'イベント' && ctx.hasTag(c, 'きのこ')) > 0;
+      if (!used) return;
       ctx.markOncePerTurn(KEY);
-      if (used) ctx.draw(2);
+      ctx.draw(2);
     },
   },
   arts: {

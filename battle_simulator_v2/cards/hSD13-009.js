@@ -3,6 +3,7 @@ export default {
   number: 'hSD13-009',
   collabEffect: {
     name: 'イタズラ増殖！',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       yield* ctx.searchDeckToStage({

@@ -9,6 +9,7 @@ export default {
 
   collabEffect: {
     name: '熱を帯びた瞳',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       ctx.draw(3);

@@ -7,6 +7,7 @@ export default {
   ai: { collabValue: () => 65 },
   collabEffect: {
     name: '占いパワー注入！',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       yield* ctx.lookTopDeckAndPick({

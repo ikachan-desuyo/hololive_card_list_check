@@ -7,6 +7,7 @@ export default {
   ai: { collabValue: () => 75 },
   collabEffect: {
     name: 'AKAI HAATO VS HAACHAMA',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       yield* ctx.searchDeckToStage({

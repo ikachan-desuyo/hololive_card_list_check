@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>DeepCheck-0 コア・後攻初回コラボ・自動63枚・特別弾96枚 テスト</title>
+  <style>
+    body { font-family: 'Segoe UI', sans-serif; max-width: 980px; margin: 2em auto; background: #1b1b2f; color: #eee; }
+    .pass { color: #6ee76e; }
+    .fail { color: #ff6b6b; font-weight: bold; }
+    #summary { font-size: 1.3em; margin: 1em 0; }
+    li { margin: 4px 0; }
+  </style>
+</head>
+<body>
+  <h1>DeepCheck-0: 後攻初回コラボ不具合・共通基盤・自動コンパイル63枚・特別弾96枚</h1>
+  <div id="summary">実行中...</div>
+  <ul id="results"></ul>
+  <script type="module">
+    import { CardLibrary, CardKind } from '../core/cards.js';
+    import { Engine } from '../core/engine.js';
+    import { EffectRegistry } from '../core/effects/registry.js';
+    import { EffectContext } from '../core/effects/context.js';
+    import { compileCard } from '../core/effects/text-compiler.js';
+    import { IMPLEMENTED } from '../cards/index.js';
+
+    const results = [];
+    const failed = [];
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg || 'Assertion failed');
+    }
+    function assertEq(actual, expected, msg) {
+      if (actual !== expected) {
+        throw new Error(`${msg ? msg + ': ' : ''}expected=${JSON.stringify(expected)} actual=${JSON.stringify(actual)}`);
+      }
+    }
+    async function test(name, fn) {
+      try {
+        await fn();
+        results.push({ name, ok: true });
+      } catch (e) {
+        results.push({ name, ok: false, error: e?.message || String(e) });
+        failed.push(name);
+      }
+    }
+
+    function drive(gen, responder = () => undefined) {
+      let step = gen.next();
+      let guard = 0;
+      while (!step.done) {
+        if (++guard > 80) throw new Error('generator did not terminate');
+        step = gen.next(responder(step.value, guard));
+      }
+      return step.value;
+    }
+
+    function fakeCard(overrides = {}) {
+      return {
+        id: overrides.id || 'FAKE_' + Math.random().toString(36).slice(2, 8),
+        number: overrides.number || 'FAKE-001',
+        name: overrides.name || 'ダミー',
+        kind: overrides.kind || CardKind.HOLOMEN,
+        supportType: overrides.supportType || null,
+        limited: !!overrides.limited,
+        buzz: !!overrides.buzz,
+        color: overrides.color ?? '白',
+        hp: overrides.hp ?? 100,
+        bloomLevel: overrides.bloomLevel ?? 'Debut',
+        batonTouch: overrides.batonTouch || ['無色'],
+        life: overrides.life ?? 5,
+        tags: overrides.tags || [],
+        arts: overrides.arts || [{ name: 'パンチ', dmg: 20, cost: ['無色'], tokkou: [], text: '' }],
+        keywords: overrides.keywords || [],
+        oshiSkills: overrides.oshiSkills || [],
+        ...overrides,
+      };
+    }
+    function makeCheer(color = '赤', id = null) {
+      return fakeCard({ id, kind: CardKind.CHEER, name: `${color}エール`, color, bloomLevel: null, hp: null, arts: [] });
+    }
+    function cloneCard(card, tag = '') {
+      return {
+        ...card,
+        id: `${card.id}_${tag}_${Math.random().toString(36).slice(2, 6)}`,
+        tags: [...(card.tags || [])],
+        arts: (card.arts || []).map((a) => ({ ...a })),
+        keywords: (card.keywords || []).map((k) => ({ ...k })),
+      };
+    }
+
+    function makeEngine(lib, reg, { firstPlayer = 0, turn = 1, turnPlayer = 0, turnCount = 1, seed = 42, oshi0 = null } = {}) {
+      const mkDeck = (prefix, oshi) => ({
+        oshi: oshi || fakeCard({ kind: CardKind.OSHI, name: 'テスト推し', life: 5, oshiSkills: [] }),
+        deck: Array.from({ length: 20 }, (_, i) => fakeCard({ id: `${prefix}d_${i}`, name: `山${i}` })),
+        cheerDeck: Array.from({ length: 12 }, (_, i) => makeCheer('白', `${prefix}c_${i}`)),
+      });
+      const e = new Engine({
+        decks: [mkDeck('p0_', oshi0), mkDeck('p1_', null)],
+        seed,
+        firstPlayer,
+        registry: reg,
+        stepPauses: false,
+        onChange: () => {},
+      });
+      const s = e.state;
+      s.phase = 'playing';
+      s.turn = turn;
+      s.turnPlayer = turnPlayer;
+      s.firstPlayer = firstPlayer;
+      s.step = 'main';
+      s.modifiers = [];
+      s.revealed = [];
+      s.pendingTriggers = [];
+      s.delayedTriggers = [];
+      for (let i = 0; i < 2; i++) {
+        const p = s.players[i];
+        p.name = `プレイヤー${i + 1}`;
+        p.turnCount = i === turnPlayer ? turnCount : Math.max(0, turnCount - 1);
+        p.life = [makeCheer('赤'), makeCheer('青'), makeCheer('黄')];
+        p.center = e._createHolomem(fakeCard({ name: `P${i}センター`, hp: 150 }), 0);
+        p.back = [];
+        p.collab = null;
+        p.usedCollabThisTurn = false;
+      }
+      return e;
+    }
+
+    function buildSearchDeck(lib, extraNums = []) {
+      const cards = [];
+      for (const n of extraNums) {
+        const c = lib.getByNumber(n);
+        if (c) cards.push(cloneCard(c, `extra_${cards.length}`));
+      }
+      while (cards.length < 15) {
+        cards.push(fakeCard({ id: `pad_${cards.length}`, name: `パッド${cards.length}` }));
+      }
+      return cards;
+    }
+
+    function runCollab(e, card) {
+      const p0 = e.state.players[0];
+      p0.back = [e._createHolomem(card, 0)];
+      e.state.pending = { type: 'main', player: 0, options: e._mainActions() };
+      const origDeckIds = p0.deck.map((c) => c.id);
+      const act = e.state.pending.options.find((o) => o.kind === 'collab');
+      assert(act, 'collab action must exist');
+      const logStart = e.state.logs.length;
+      e._executeMainAction(act);
+      const newLogs = e.state.logs.slice(logStart);
+      const deckOrderUnchanged = origDeckIds.slice(1).every((id, idx) => p0.deck[idx]?.id === id);
+      return { pending: e.state.pending, newLogs, deckOrderUnchanged };
+    }
+
+    const resData = await fetch('../../json_file/card_data.json');
+    const rawJson = await resData.json();
+    const lib = await CardLibrary.load('../../json_file/card_data.json');
+    const allNums = [...lib.byNumber.keys()].sort();
+    const reg = new EffectRegistry();
+    await reg.preload(allNums, lib);
+    let autoCompiledCount = 0;
+    for (const n of allNums) {
+      if (!IMPLEMENTED[n] && reg.get(n)?.autoCompiled) autoCompiledCount++;
+    }
+    const autoSummary = { autoCompiled: autoCompiledCount };
+
+    const byNum = new Map();
+    for (const [k, v] of Object.entries(rawJson)) {
+      const num = k.split('_')[0];
+      if (!byNum.has(num)) byNum.set(num, []);
+      byNum.get(num).push(v);
+    }
+
+    // 1. isFirstTurnGoingSecond() guards
+    await test('01. EffectContext.isFirstTurnGoingSecond() returns false when firstPlayer is null/undefined', () => {
+      const e = makeEngine(lib, reg, { firstPlayer: 0, turn: 1, turnPlayer: 0, turnCount: 1 });
+      e.state.firstPlayer = null;
+      assertEq(new EffectContext(e, 0).isFirstTurnGoingSecond(), false, 'firstPlayer=null P0');
+      assertEq(new EffectContext(e, 1).isFirstTurnGoingSecond(), false, 'firstPlayer=null P1');
+      e.state.firstPlayer = undefined;
+      assertEq(new EffectContext(e, 0).isFirstTurnGoingSecond(), false, 'firstPlayer=undefined P0');
+
+      e.state.firstPlayer = 0;
+      e.state.players[0].turnCount = 1;
+      e.state.players[1].turnCount = 1;
+      assertEq(new EffectContext(e, 0).isFirstTurnGoingSecond(), false, 'goingFirst T1');
+      assertEq(new EffectContext(e, 1).isFirstTurnGoingSecond(), true, 'goingSecond T1');
+      e.state.players[1].turnCount = 2;
+      assertEq(new EffectContext(e, 1).isFirstTurnGoingSecond(), false, 'goingSecond T2');
+    });
+
+    // 2. All 7 auto-compiled + 1 handwritten (hEB01-005) going-second collab effects
+    const AUTO_7 = [
+      ['hBP09-026', 'マッスル・グレイス', ['hSD07-010', 'hBP02-087']],
+      ['hBP09-039', 'Workaholic！', ['hSD02-013', 'hSD06-011']],
+      ['hBP10-034', 'にもパン', ['hBP01-037', 'hSD02-013']],
+      ['hBP10-060', 'しごできっぽいでしょ？', ['hBP04-034', 'hBP04-093']],
+      ['hEB01-012', '船長と海に行きたいって～？', ['hEB01-014']],
+      ['hEB01-019', 'え、今度のお休みの日に海に行こうって？', ['hSD01-004', 'hEB01-034']],
+      ['hSD20-003', '即集合！', ['hSD20-002', 'hSD20-005']],
+    ];
+    for (const [num, effName, extras] of AUTO_7) {
+      await test(`02. auto-compiled ${num} (${effName}): blocked on goingFirst T1, fires on goingSecond T1, blocked on T2`, () => {
+        // goingFirst T1
+        const eFirst = makeEngine(lib, reg, { firstPlayer: 0, turn: 1, turnPlayer: 0, turnCount: 1 });
+        eFirst.state.players[0].deck = buildSearchDeck(lib, extras);
+        const rFirst = runCollab(eFirst, cloneCard(lib.getByNumber(num), 'f1'));
+        assertEq(rFirst.pending.type, 'main', `${num} goingFirst T1 pending`);
+        assert(!rFirst.newLogs.some((l) => l.includes('《コラボエフェクト》')), `${num} goingFirst T1 must not log collabEffect: ${rFirst.newLogs.join(' | ')}`);
+        assert(rFirst.deckOrderUnchanged, `${num} goingFirst T1 must not shuffle deck`);
+
+        // goingSecond T1
+        const eSec = makeEngine(lib, reg, { firstPlayer: 1, turn: 2, turnPlayer: 0, turnCount: 1 });
+        eSec.state.players[0].deck = buildSearchDeck(lib, extras);
+        const rSec = runCollab(eSec, cloneCard(lib.getByNumber(num), 's1'));
+        assertEq(rSec.pending.type, 'effectChoice', `${num} goingSecond T1 pending`);
+        assert(rSec.newLogs.some((l) => l.includes(`《コラボエフェクト》${effName}`)), `${num} goingSecond T1 must log collabEffect`);
+
+        // goingSecond T2
+        const eT2 = makeEngine(lib, reg, { firstPlayer: 1, turn: 4, turnPlayer: 0, turnCount: 2 });
+        eT2.state.players[0].deck = buildSearchDeck(lib, extras);
+        const rT2 = runCollab(eT2, cloneCard(lib.getByNumber(num), 's2'));
+        assertEq(rT2.pending.type, 'main', `${num} goingSecond T2 pending`);
+        assert(!rT2.newLogs.some((l) => l.includes('《コラボエフェクト》')), `${num} goingSecond T2 must not log collabEffect`);
+        assert(rT2.deckOrderUnchanged, `${num} goingSecond T2 must not shuffle deck`);
+
+        // goingFirst T2
+        const eF2 = makeEngine(lib, reg, { firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount: 2 });
+        eF2.state.players[0].deck = buildSearchDeck(lib, extras);
+        const rF2 = runCollab(eF2, cloneCard(lib.getByNumber(num), 'f2'));
+        assertEq(rF2.pending.type, 'main', `${num} goingFirst T2 pending`);
+        assert(!rF2.newLogs.some((l) => l.includes('《コラボエフェクト》')), `${num} goingFirst T2 must not log collabEffect`);
+        assert(rF2.deckOrderUnchanged, `${num} goingFirst T2 must not shuffle deck`);
+      });
+    }
+
+    await test('03. handwritten hEB01-005 (うんうん、今度海に行かないって？): blocked goingFirst T1 / T2, fires goingSecond T1', () => {
+      const soraExtra = cloneCard(lib.getByNumber('hEB01-004'), 'sx');
+      const eFirst = makeEngine(lib, reg, { firstPlayer: 0, turn: 1, turnPlayer: 0, turnCount: 1 });
+      eFirst.state.players[0].deck = buildSearchDeck(lib, ['hEB01-004']);
+      const rFirst = runCollab(eFirst, cloneCard(lib.getByNumber('hEB01-005'), 'f1'));
+      assertEq(rFirst.pending.type, 'main', 'hEB01-005 goingFirst T1 pending');
+      assert(!rFirst.newLogs.some((l) => l.includes('《コラボエフェクト》')), 'hEB01-005 goingFirst T1 must not log');
+      assert(rFirst.deckOrderUnchanged, 'hEB01-005 goingFirst T1 must not shuffle');
+
+      const eSec = makeEngine(lib, reg, { firstPlayer: 1, turn: 2, turnPlayer: 0, turnCount: 1 });
+      eSec.state.players[0].deck = buildSearchDeck(lib, ['hEB01-004']);
+      const rSec = runCollab(eSec, cloneCard(lib.getByNumber('hEB01-005'), 's1'));
+      assertEq(rSec.pending.type, 'effectChoice', 'hEB01-005 goingSecond T1 pending');
+      assert(rSec.newLogs.some((l) => l.includes('《コラボエフェクト》うんうん、今度海に行かないって？')), 'hEB01-005 goingSecond T1 must log');
+
+      const eT2 = makeEngine(lib, reg, { firstPlayer: 1, turn: 4, turnPlayer: 0, turnCount: 2 });
+      eT2.state.players[0].deck = [soraExtra, ...buildSearchDeck(lib)];
+      const rT2 = runCollab(eT2, cloneCard(lib.getByNumber('hEB01-005'), 's2'));
+      assertEq(rT2.pending.type, 'main', 'hEB01-005 goingSecond T2 pending');
+      assert(!rT2.newLogs.some((l) => l.includes('《コラボエフェクト》')), 'hEB01-005 goingSecond T2 must not log');
+    });
+
+    // 3. bloomEffect.canUse enforcement across ALL core entry points
+    await test('04. bloomEffect.canUse enforced in executeMainAction / runBloomEffect / bloomFromArchiveFlow / reBloom / bloomFromZone', () => {
+      let runs = 0;
+      const customReg = new EffectRegistry();
+      customReg.register('TEST-B1', {
+        number: 'TEST-B1',
+        bloomEffect: {
+          name: 'ゲート付きブルーム',
+          canUse: (ctx) => ctx.player.hand.length >= 99, // false unless overridden
+          *run() { runs++; },
+        },
+      });
+      const bCard = () => fakeCard({ number: 'TEST-B1', name: 'テストキャラ', bloomLevel: '1st', hp: 150 });
+      const dCard = () => fakeCard({ number: 'TEST-D1', name: 'テストキャラ', bloomLevel: 'Debut', hp: 100 });
+
+      // A) executeMainAction bloom
+      const e1 = makeEngine(lib, customReg, { firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount: 2 });
+      const p1 = e1.state.players[0];
+      p1.center = e1._createHolomem(dCard(), 1);
+      p1.hand = [bCard()];
+      e1.state.pending = { type: 'main', player: 0, options: e1._mainActions() };
+      const bAct = e1.state.pending.options.find((o) => o.kind === 'bloom');
+      assert(bAct, 'bloom action exists');
+      e1._executeMainAction(bAct);
+      assertEq(runs, 0, 'main action bloom blocked by canUse');
+      assert(!e1.state.logs.some((l) => l.includes('ゲート付きブルーム')), 'main action bloom must not log');
+
+      // B) ctx.runBloomEffect
+      const e2 = makeEngine(lib, customReg, { firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount: 2 });
+      const ctx2 = new EffectContext(e2, 0);
+      drive(ctx2.runBloomEffect(customReg.get('TEST-B1').bloomEffect, bCard(), e2.state.players[0].center));
+      assertEq(runs, 0, 'runBloomEffect blocked by canUse');
+
+      // C) ctx.bloomFromArchiveFlow
+      const e3 = makeEngine(lib, customReg, { firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount: 2 });
+      e3.state.players[0].center = e3._createHolomem(dCard(), 1);
+      e3.state.players[0].archive = [bCard()];
+      const l3 = e3.state.logs.length;
+      drive(new EffectContext(e3, 0).bloomFromArchiveFlow({}));
+      assertEq(runs, 0, 'bloomFromArchiveFlow blocked by canUse');
+      assert(!e3.state.logs.slice(l3).some((l) => l.includes('ゲート付きブルーム')), 'bloomFromArchiveFlow must not log');
+
+      // D) ctx.reBloom
+      const e4 = makeEngine(lib, customReg, { firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount: 2 });
+      e4.state.players[0].center = e4._createHolomem(dCard(), 3);
+      e4.state.players[0].hand = [bCard()];
+      const l4 = e4.state.logs.length;
+      drive(new EffectContext(e4, 0).reBloom(e4.state.players[0].center));
+      assertEq(runs, 0, 'reBloom blocked by canUse');
+      assert(!e4.state.logs.slice(l4).some((l) => l.includes('ゲート付きブルーム')), 'reBloom must not log');
+
+      // E) ctx.bloomFromZone
+      const e5 = makeEngine(lib, customReg, { firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount: 2 });
+      e5.state.players[0].center = e5._createHolomem(dCard(), 1);
+      e5.state.players[0].deck = [bCard(), ...e5.state.players[0].deck];
+      const l5 = e5.state.logs.length;
+      drive(new EffectContext(e5, 0).bloomFromZone({ from: 'deck', target: { zone: 'center' }, match: { name: 'テストキャラ' } }));
+      assertEq(runs, 0, 'bloomFromZone blocked by canUse');
+      assert(!e5.state.logs.slice(l5).some((l) => l.includes('ゲート付きブルーム')), 'bloomFromZone must not log');
+
+      // F) canUse=true executes normally in bloomFromZone and reBloom
+      customReg.register('TEST-B2', {
+        number: 'TEST-B2',
+        bloomEffect: {
+          name: '許可ブルーム',
+          canUse: () => true,
+          *run() { runs++; },
+        },
+      });
+      const e6 = makeEngine(lib, customReg, { firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount: 2 });
+      e6.state.players[0].center = e6._createHolomem(dCard(), 1);
+      e6.state.players[0].deck = [fakeCard({ number: 'TEST-B2', name: 'テストキャラ', bloomLevel: '1st', hp: 150 })];
+      drive(new EffectContext(e6, 0).bloomFromZone({ from: 'deck', target: { zone: 'center' }, match: { name: 'テストキャラ' } }), (req) => req.buildOptions()[0]?.value);
+      assertEq(runs, 1, 'bloomFromZone executes when canUse=true');
+    });
+
+    // 4. text-compiler 63 cards & static condition gating
+    await test('05. text-compiler compiles 63 cards cleanly; hBP04-026 static oshi guard suppresses log & shuffle', () => {
+      assertEq(autoSummary.autoCompiled, 63, 'autoCompiled count');
+
+      // hBP04-026 (大神ミオ 2nd) requires oshi=白上フブキ
+      const mio1st = () => fakeCard({ name: '大神ミオ', bloomLevel: '1st', hp: 130 });
+      const eWrong = makeEngine(lib, reg, { firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount: 2, oshi0: fakeCard({ kind: CardKind.OSHI, name: '別キャラ', life: 5 }) });
+      const origCheer = eWrong.state.players[0].cheerDeck.map((c) => c.id);
+      eWrong.state.players[0].center = eWrong._createHolomem(mio1st(), 1);
+      eWrong.state.players[0].hand = [cloneCard(lib.getByNumber('hBP04-026'), 'b')];
+      eWrong.state.pending = { type: 'main', player: 0, options: eWrong._mainActions() };
+      const bAct = eWrong.state.pending.options.find((o) => o.kind === 'bloom');
+      assert(bAct, 'bloom action for hBP04-026');
+      const l0 = eWrong.state.logs.length;
+      eWrong._executeMainAction(bAct);
+      assert(!eWrong.state.logs.slice(l0).some((l) => l.includes('フブキは特別な存在')), 'hBP04-026 must not log when oshi != Fubuki');
+      assert(origCheer.every((id, i) => eWrong.state.players[0].cheerDeck[i]?.id === id), 'cheerDeck order unchanged when oshi != Fubuki');
+
+      // With oshi=白上フブキ, it fires!
+      const eOk = makeEngine(lib, reg, { firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount: 2, oshi0: fakeCard({ kind: CardKind.OSHI, name: '白上フブキ', life: 5 }) });
+      eOk.state.players[0].center = eOk._createHolomem(mio1st(), 1);
+      eOk.state.players[0].hand = [cloneCard(lib.getByNumber('hBP04-026'), 'b')];
+      eOk.state.pending = { type: 'main', player: 0, options: eOk._mainActions() };
+      const l1 = eOk.state.logs.length;
+      eOk._executeMainAction(eOk.state.pending.options.find((o) => o.kind === 'bloom'));
+      assert(eOk.state.logs.slice(l1).some((l) => l.includes('フブキは特別な存在')), 'hBP04-026 must log when oshi == Fubuki');
+    });
+
+    await test('06. hBP10-094 (儒烏風亭らでんの美術館巡り) auto-compiled oncePerTurn + oshi guard', () => {
+      const e = makeEngine(lib, reg, { firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount: 2, oshi0: fakeCard({ kind: CardKind.OSHI, name: '儒烏風亭らでん', life: 5 }) });
+      const def = reg.get('hBP10-094');
+      assert(def?.autoCompiled && def?.support?.oncePerTurn, 'hBP10-094 autoCompiled & oncePerTurn');
+      const ctx = new EffectContext(e, 0, { sourceCard: lib.getByNumber('hBP10-094') });
+      assertEq(def.support.canUse(ctx), true, 'canUse before play');
+      drive(def.support.run(ctx));
+      assertEq(e.state.players[0].holoPower.length, 1, 'holoPower +1');
+      assertEq(def.support.canUse(ctx), false, 'canUse after play (oncePerTurn)');
+    });
+
+    await test('07. hSD20-012 (アソビ★まわり隊！) auto-compiled hand<=6 precondition', () => {
+      const e = makeEngine(lib, reg, { firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount: 2 });
+      const def = reg.get('hSD20-012');
+      assert(def?.autoCompiled && def?.support, 'hSD20-012 autoCompiled');
+      const supCard = cloneCard(lib.getByNumber('hSD20-012'), 's');
+      e.state.players[0].hand = [supCard, ...Array.from({ length: 6 }, (_, i) => fakeCard({ name: `h${i}` }))];
+      assertEq(def.support.canUse(new EffectContext(e, 0, { sourceCard: supCard })), true, '6 other cards OK');
+      e.state.players[0].hand.push(fakeCard({ name: 'h6' }));
+      assertEq(def.support.canUse(new EffectContext(e, 0, { sourceCard: supCard })), false, '7 other cards blocked');
+    });
+
+    // 5. hYS01-001 クイックガード turnPlayer check
+    await test('08. hYS01-001 (クイックガード): blocked on own turn, usable on opponent turn for white holomem', () => {
+      const def = reg.get('hYS01-001');
+      const e = makeEngine(lib, reg, { firstPlayer: 0, turn: 2, turnPlayer: 0, turnCount: 1 });
+      const whiteH = e._createHolomem(fakeCard({ color: '白', name: '白ホロ' }), 0);
+      const redH = e._createHolomem(fakeCard({ color: '赤', name: '赤ホロ' }), 0);
+      assertEq(def.onDamageOshiSkill.canUse(e, 0, whiteH), false, 'blocked on own turn');
+      e.state.turnPlayer = 1;
+      assertEq(def.onDamageOshiSkill.canUse(e, 0, whiteH), true, 'usable on opp turn for white');
+      assertEq(def.onDamageOshiSkill.canUse(e, 0, redH), false, 'blocked on opp turn for red');
+    });
+
+    // 6. Special sets (96 handwritten files) name & metadata verification
+    await test('09. All 96 handwritten special-set cards (hEB01:23, hBD24:67, hPR:2, hYS01:4) loaded & skill-name verified', () => {
+      const owned = Object.keys(IMPLEMENTED).filter((n) => /^(hEB01|hBD24|hPR|hYS01)-/.test(n));
+      assertEq(owned.length, 96, 'owned handwritten count');
+      for (const num of owned) {
+        const def = reg.get(num);
+        assert(def, `${num} missing from registry`);
+        assertEq(def.number, num, `${num} number mismatch`);
+        const variants = byNum.get(num);
+        assert(variants && variants.length > 0, `${num} missing from card_data.json`);
+        const artNames = new Set();
+        const collabNames = new Set();
+        const bloomNames = new Set();
+        for (const v of variants) {
+          for (const s of (v.skills || [])) {
+            if (s.type === 'アーツ') artNames.add(s.name);
+            if (s.type === 'キーワード' && s.subtype === 'コラボエフェクト') collabNames.add(s.name);
+            if (s.type === 'キーワード' && s.subtype === 'ブルームエフェクト') bloomNames.add(s.name);
+          }
+        }
+        if (def.arts) {
+          for (const k of Object.keys(def.arts)) {
+            assert(artNames.has(k), `${num} art key mismatch: ${k}`);
+          }
+        }
+        if (def.collabEffect?.name) assert(collabNames.has(def.collabEffect.name), `${num} collabEffect name mismatch: ${def.collabEffect.name}`);
+        if (def.bloomEffect?.name) assert(bloomNames.has(def.bloomEffect.name), `${num} bloomEffect name mismatch: ${def.bloomEffect.name}`);
+      }
+    });
+
+    await test('10. hEB01-032 (STAR STAR☆T) allowFirstTurn only when oshi is ときのそら', () => {
+      const def = reg.get('hEB01-032');
+      const eSora = makeEngine(lib, reg, { firstPlayer: 0, turn: 1, turnPlayer: 0, turnCount: 1, oshi0: fakeCard({ kind: CardKind.OSHI, name: 'ときのそら', life: 5 }) });
+      assertEq(def.support.allowFirstTurn(new EffectContext(eSora, 0)), true, 'sora oshi allowed T1 goingFirst');
+      const eOther = makeEngine(lib, reg, { firstPlayer: 0, turn: 1, turnPlayer: 0, turnCount: 1, oshi0: fakeCard({ kind: CardKind.OSHI, name: 'AZKi', life: 5 }) });
+      assertEq(def.support.allowFirstTurn(new EffectContext(eOther, 0)), false, 'non-sora oshi blocked T1 goingFirst');
+    });
+
+    await test('11. hPR-001 (さくらみこ) cannotBloom parsed from card_data.json', () => {
+      const c = lib.getByNumber('hPR-001');
+      assertEq(!!c.cannotBloom, true, 'hPR-001 cannotBloom must be true');
+    });
+
+    await test('12. hEB01-029 (スプラッシュシュート) requires center & collab #サマー and enforces oncePerTurn', () => {
+      const def = reg.get('hEB01-029');
+      const e = makeEngine(lib, reg, { firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount: 2 });
+      const sCard = cloneCard(lib.getByNumber('hEB01-029'), 'sp');
+      const ctx = new EffectContext(e, 0, { sourceCard: sCard });
+      assertEq(def.support.canUse(ctx), false, 'blocked without collab #サマー');
+      e.state.players[0].center = e._createHolomem(cloneCard(lib.getByNumber('hEB01-005'), 'c'), 1);
+      e.state.players[0].collab = e._createHolomem(cloneCard(lib.getByNumber('hEB01-018'), 'l'), 1);
+      assertEq(def.support.canUse(ctx), true, 'usable with center & collab #サマー');
+      drive(def.support.run(ctx), (req) => req.buildOptions()[0]?.value);
+      assertEq(e.state.players[1].center.damage, 30, 'dealt 30 special damage');
+      assertEq(def.support.canUse(ctx), false, 'blocked second time in same turn');
+    });
+
+    const ul = document.getElementById('results');
+    for (const r of results) {
+      const li = document.createElement('li');
+      li.className = r.ok ? 'pass' : 'fail';
+      li.textContent = `${r.ok ? 'PASS' : 'FAIL'}: ${r.name}${r.error ? ' — ' + r.error : ''}`;
+      ul.appendChild(li);
+    }
+    const passCount = results.filter((r) => r.ok).length;
+    document.getElementById('summary').textContent = `合計 ${results.length} 件 / PASS ${passCount} 件 / FAIL ${failed.length} 件`;
+    document.title = failed.length === 0 ? `ALL PASS (${passCount}/${results.length})` : `FAIL (${failed.length})`;
+  </script>
+</body>
+</html>

@@ -7,6 +7,7 @@ export default {
   ai: { collabValue: () => 60 },
   collabEffect: {
     name: 'Adopt Me？',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       yield* ctx.searchDeckToHand({

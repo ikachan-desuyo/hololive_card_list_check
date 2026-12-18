@@ -320,8 +320,8 @@
         assertEq(reg.get('hSD04-013').support.canUse(makeCtx(e, 0)), true, 'Q285 allowed when damaged');
         assertEq(reg.get('hSD19-010').support.canUse(makeCtx(e, 0)), true, 'Q638 allowed when damaged');
         driveGen(reg.get('hSD04-013').support.run(makeCtx(e, 0)), (req) => {
-          assertEq(req.buildOptions().length, 1, 'Q285 only damaged selectable');
-          return req.buildOptions()[0].value;
+          assertEq(req.buildOptions().length, 2, 'Q279 #料理がいれば未ダメージも選択可能');
+          return req.buildOptions().find((o) => o.value.holomem === noCook).value;
         });
         assertEq(noCook.damage, 10, 'healed 20');
         assert(e.state.modifiers.some((m) => m.kind === 'artsPlus' && m.amount === 20 && m.targetUids.includes(noCook.uid)), 'Q279 +20 if stage has #料理');

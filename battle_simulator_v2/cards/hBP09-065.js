@@ -9,6 +9,7 @@ export default {
 
   collabEffect: {
     name: 'キラキラなプレゼント',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       yield* ctx.searchDeckToHand({

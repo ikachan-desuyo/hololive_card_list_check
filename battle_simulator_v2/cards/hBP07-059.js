@@ -8,6 +8,7 @@ export default {
   ai: { collabValue: () => 65 },
   collabEffect: {
     name: "It's Time to Play Dress-up!",
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       yield* ctx.recoverArchiveToHand({

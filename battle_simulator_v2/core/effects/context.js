@@ -1342,7 +1342,16 @@ export class EffectContext {
     holomem.bloomedTurn = this.state.turn;
     this.log(`${holomem.stack[1].name} → ${card.name}〔${card.bloomLevel}〕にもう1回Bloom`);
     const def = this.engine.registry.get(card.number)?.bloomEffect;
-    if (def) { this.log(`《ブルームエフェクト》${def.name}`); yield* this.runBloomEffect(def, card, holomem); }
+    if (def) {
+      const effCtx = new EffectContext(this.engine, this.playerIdx, {
+        sourceCard: card,
+        sourceHolomem: holomem,
+      });
+      if (!def.canUse || def.canUse(effCtx)) {
+        this.log(`《ブルームエフェクト》${def.name}`);
+        yield* def.run(effCtx);
+      }
+    }
     return true;
   }
 

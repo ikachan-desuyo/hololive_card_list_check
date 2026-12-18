@@ -4,6 +4,7 @@ export default {
   ai: { roleTags: ['search'], synergyWith: { names: ['夏色まつり'] } },
   collabEffect: {
     name: 'いっしょに居てくれる…？',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond() && !!ctx.player.oshi && ctx.nameIs(ctx.player.oshi, '夏色まつり'),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond() || !ctx.nameIs(ctx.player.oshi, '夏色まつり')) return;
       yield* ctx.searchDeckToHand({

@@ -22,6 +22,7 @@ export default {
 
   collabEffect: {
     name: '配信終わりのひととき',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       if (ctx.player.cheerDeck.length === 0) return;

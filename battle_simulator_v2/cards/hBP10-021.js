@@ -3,6 +3,7 @@ export default {
   number: 'hBP10-021',
   collabEffect: {
     name: 'かわいいもの大好き！',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       yield* ctx.lookTopCheerDeckAndSend({

@@ -7,6 +7,7 @@ export default {
   ai: { collabValue: () => 70 },
   collabEffect: {
     name: 'はい、天才！',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       const extra = ctx.opponent.center ? ctx.batonCostCount(ctx.opponent.center, '無色') : 0;

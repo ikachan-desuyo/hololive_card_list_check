@@ -27,8 +27,11 @@ export default {
       ctx.log(`${entry.holomem.stack[1].name} → ${self.name}〔${self.bloomLevel}〕にBloom（アーカイブから）`);
       const bdef = ctx.engine.registry.get(self.number)?.bloomEffect;
       if (bdef) {
-        ctx.log(`《ブルームエフェクト》${bdef.name}`);
-        yield* ctx.runBloomEffect(bdef, self, entry.holomem);
+        const bctx = ctx.engine._effectContext(ctx.playerIdx, { sourceCard: self, sourceHolomem: entry.holomem });
+        if (!bdef.canUse || bdef.canUse(bctx)) {
+          ctx.log(`《ブルームエフェクト》${bdef.name}`);
+          yield* bdef.run(bctx);
+        }
       }
     },
   }],

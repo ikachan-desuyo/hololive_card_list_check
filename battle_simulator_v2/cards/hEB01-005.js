@@ -8,6 +8,7 @@ export default {
   number: 'hEB01-005',
   collabEffect: {
     name: 'うんうん、今度海に行かないって？',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       const placed = yield* ctx.searchDeckToStage({

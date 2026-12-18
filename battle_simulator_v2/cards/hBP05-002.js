@@ -5,12 +5,8 @@ export default {
   onDamageOshiSkill: {
     cost: 1,
     title: '推しスキル「IOFORIA~!」: エール1枚を他の#ID1期生に付け替えますか？',
-    canUse: (engine, defIdx, target) => {
-      if (engine.state.turnPlayer === defIdx || !(target.stack[0].tags || []).includes('ID1期生')) return false;
-      if ((target.cheers || []).length === 0) return false;
-      const p = engine.state.players[defIdx];
-      return engine._stageHolomems(p).some((h) => h !== target && (h.stack[0].tags || []).includes('ID1期生'));
-    },
+    canUse: (engine, defIdx, target) => engine.state.turnPlayer !== defIdx
+      && (target.stack[0].tags || []).includes('ID1期生'),
     *run(ctx, { target }) {
       yield* ctx.moveCheers({
         from: { only: target },
@@ -25,14 +21,6 @@ export default {
   },
   spOshiSkill: {
     name: 'Kekuatan Iofi',
-    canUse(engine, ownerIdx) {
-      const p = engine.state.players[ownerIdx];
-      const cheerWeight = engine._stageHolomems(p).reduce((s, h) => s + (h.cheers || []).reduce(
-        (cs, ch) => cs + (engine.effects?.cheerCountMultiplier ? (engine.effects.cheerCountMultiplier(h, ownerIdx, ch) || 1) : 1),
-        0,
-      ), 0);
-      return cheerWeight >= 2;
-    },
     aiSkip(engine, ownerIdx) {
       const p = engine.state.players[ownerIdx];
       const cheerCount = engine._stageHolomems(p).reduce((s, h) => s + h.cheers.length, 0);

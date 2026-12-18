@@ -497,11 +497,12 @@
       });
 
       // 11. hBP01-001 ぎゅっぎゅっ × Q19/Q20/Q327/Q382/Q536/hBP08-024
-      await test('11. hBP01-001 ぎゅっぎゅっ: Q327(hBP03-065)/Q382(hBP04-024)/Q536(hBP06-097)でHP変動不可・hBP08-024は減少のみ防御', () => {
+      await test('11. hBP01-001 ぎゅっぎゅっ: Q327(hBP03-065)/Q382(hBP04-024)/Q536(hBP06-097)/hBP08-024でHP変動不可', () => {
         const cases = [
           { label: 'Q327 hBP03-065', setup: (e, p1) => { p1.center = e._createHolomem(fakeCard({ name: '戌神ころね', hp: 180 }), 1); p1.collab = e._createHolomem(cardOf('hBP03-065'), 1); } },
           { label: 'Q382 hBP04-024', setup: (e, p1) => { p1.center = e._createHolomem(cardOf('hBP04-024'), 1); } },
           { label: 'Q536 hBP06-097', setup: (e, p1) => { const bz = e._createHolomem(fakeCard({ name: 'Buzz', hp: 200, buzz: true }), 1); bz.attachments = [cardOf('hBP06-097')]; p1.center = bz; } },
+          { label: 'hBP08-024', setup: (e, p1) => { const cec = e._createHolomem(cardOf('hBP08-024'), 1); cec.rested = true; cec.attachments = [cardOf('hBP01-114')]; p1.center = cec; } },
         ];
         for (const tc of cases) {
           // 減少方向 (damage=0 -> hp-50)
@@ -517,17 +518,6 @@
           driveGen(reg.get('hBP01-001').oshiSkill.run(e._effectContext(0)));
           assertEq(e.state.players[1].center.damage, hp - 40, `${tc.label}: 40→50変動もブロック`);
         }
-        // hBP08-024: 減少防御・40→50増加は許可（Q20: onHealed不発も確認）
-        let e8 = makeEngine(reg, { oshi0: cardOf('hBP01-001'), turnPlayer: 0, step: 'main' });
-        let cec = e8._createHolomem(cardOf('hBP08-024'), 1); cec.rested = true;
-        cec.attachments = [cardOf('hBP01-114')]; // 石の斧: onHealed
-        e8.state.players[1].center = cec;
-        driveGen(reg.get('hBP01-001').oshiSkill.run(e8._effectContext(0)));
-        assertEq(cec.damage, 0, 'hBP08-024: 減少方向ブロック');
-        cec.damage = 130; // 170-130=40
-        driveGen(reg.get('hBP01-001').oshiSkill.run(e8._effectContext(0)));
-        assertEq(cec.damage, 120, 'hBP08-024: 40→50設定は「減らない」に抵触せず許可');
-        assertEq(e8.state.players[1].center.damage, 120, 'Q20: 石の斧の回復誘発なし');
       });
 
       // 12. hBP09-009: duration='duringOppTurn' (自ターン無効・次相手ターン有効・終了後消滅)

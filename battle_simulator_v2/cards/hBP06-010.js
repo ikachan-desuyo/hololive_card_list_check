@@ -4,6 +4,7 @@ export default {
   ai: { roleTags: ['search'] },
   collabEffect: {
     name: '夢みたいな最高のチーム',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       yield* ctx.searchDeckToStage({

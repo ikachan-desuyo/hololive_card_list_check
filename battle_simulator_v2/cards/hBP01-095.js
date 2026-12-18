@@ -54,13 +54,16 @@ export default {
         // Q94 / Q364: ブルームエフェクト等はアーツ処理後のチェックタイミングで解決するため待機キューに積む
         const def = ctx.engine.registry.get(card.number)?.bloomEffect;
         if (def) {
-          ctx.log(`《ブルームエフェクト》${def.name}（アーツ解決後に待機）`);
-          ctx.engine._enqueueTrigger({
-            ownerIdx: ctx.playerIdx,
-            run: def.run,
-            label: `${card.name}: ブルームエフェクト「${def.name}」`,
-            opts: { playerIdx: ctx.playerIdx, sourceCard: card, sourceHolomem: h },
-          });
+          const bctx = ctx.engine._effectContext(ctx.playerIdx, { sourceCard: card, sourceHolomem: h });
+          if (!def.canUse || def.canUse(bctx)) {
+            ctx.log(`《ブルームエフェクト》${def.name}（アーツ解決後に待機）`);
+            ctx.engine._enqueueTrigger({
+              ownerIdx: ctx.playerIdx,
+              run: def.run,
+              label: `${card.name}: ブルームエフェクト「${def.name}」`,
+              opts: { playerIdx: ctx.playerIdx, sourceCard: card, sourceHolomem: h },
+            });
+          }
         }
         for (const att of [...h.attachments]) {
           const atrig = ctx.engine.registry.get(att.number)?.triggers?.onBloom;

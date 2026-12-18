@@ -23,7 +23,8 @@ export default {
           ownerIdx,
           match: (h) => (h.stack[0].tags || []).includes('ID1期生'),
           onDown(engine, downedList) {
-            if (!(downedList || []).some((d) => engine._zoneOf(d) === 'center')) return;
+            const opp = engine.state.players[1 - ownerIdx];
+            if (!(downedList || []).some((d) => opp && opp.center === d)) return;
             new EffectContext(engine, ownerIdx, {}).reduceOpponentLife(1);
             engine.log('IDENTIFY -AREA 15-: #ID1期生が相手センターをダウンさせた → 相手のライフ-1');
           },

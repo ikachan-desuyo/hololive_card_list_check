@@ -11,8 +11,9 @@ export default {
       const fromBotan = info.source
         ? ctx.nameIs(info.source.stack[0], '獅白ぼたん')
         : (info.sourceOshiCard ? ctx.nameIs(info.sourceOshiCard, '獅白ぼたん') : false);
-      if (!fromBotan || ctx.oncePerTurnUsed('hBP05-028:draw')) return;
-      ctx.markOncePerTurn('hBP05-028:draw');
+      const key = `hBP05-028:draw:${self.uid ?? 'default'}`;
+      if (!fromBotan || ctx.oncePerTurnUsed(key)) return;
+      ctx.markOncePerTurn(key);
       ctx.draw(1);
     },
   },

@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>DeepCheck-1 hSD01〜hSD21 全204枚 精査テスト</title>
+  <style>
+    body { font-family: 'Segoe UI', sans-serif; max-width: 980px; margin: 2em auto; background: #1b1b2f; color: #eee; }
+    .pass { color: #6ee76e; }
+    .fail { color: #ff6b6b; font-weight: bold; }
+    #summary { font-size: 1.3em; margin: 1em 0; }
+    li { margin: 4px 0; }
+  </style>
+</head>
+<body>
+  <h1>DeepCheck-1: hSD01〜hSD21 全204枚 精査＆修正回帰テスト</h1>
+  <div id="summary">実行中...</div>
+  <ul id="results"></ul>
+  <script type="module">
+    import { CardLibrary, CardKind } from '../core/cards.js';
+    import { Engine } from '../core/engine.js';
+    import { EffectRegistry } from '../core/effects/registry.js';
+    import { EffectContext } from '../core/effects/context.js';
+    import { IMPLEMENTED } from '../cards/index.js';
+
+    const results = [];
+    const failed = [];
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg || 'Assertion failed');
+    }
+    function assertEq(actual, expected, msg) {
+      if (actual !== expected) {
+        throw new Error(`${msg ? msg + ': ' : ''}expected=${JSON.stringify(expected)} actual=${JSON.stringify(actual)}`);
+      }
+    }
+    async function test(name, fn) {
+      try {
+        await fn();
+        results.push({ name, ok: true });
+      } catch (e) {
+        results.push({ name, ok: false, error: e?.message || String(e) });
+        failed.push(name);
+      }
+    }
+
+    function drive(gen, responder = () => undefined) {
+      let step = gen.next();
+      let guard = 0;
+      while (!step.done) {
+        if (++guard > 80) throw new Error('generator did not terminate');
+        step = gen.next(responder(step.value, guard));
+      }
+      return step.value;
+    }
+
+    function fakeCard(overrides = {}) {
+      return {
+        id: overrides.id || 'FAKE_' + Math.random().toString(36).slice(2, 8),
+        number: overrides.number || 'FAKE-001',
+        name: overrides.name || 'ダミー',
+        kind: overrides.kind || CardKind.HOLOMEN,
+        supportType: overrides.supportType || null,
+        limited: !!overrides.limited,
+        buzz: !!overrides.buzz,
+        color: overrides.color ?? '白',
+        hp: overrides.hp ?? 100,
+        bloomLevel: overrides.bloomLevel ?? 'Debut',
+        batonTouch: overrides.batonTouch || ['無色'],
+        life: overrides.life ?? 5,
+        tags: overrides.tags || [],
+        arts: overrides.arts || [{ name: 'パンチ', dmg: 20, cost: ['無色'], tokkou: [], text: '' }],
+        keywords: overrides.keywords || [],
+        oshiSkills: overrides.oshiSkills || [],
+        ...overrides,
+      };
+    }
+    function makeCheer(color = '赤', id = null) {
+      return fakeCard({ id, kind: CardKind.CHEER, name: `${color}エール`, color, bloomLevel: null, hp: null, arts: [] });
+    }
+    function cloneCard(card, tag = '') {
+      return {
+        ...card,
+        id: `${card.id}_${tag}_${Math.random().toString(36).slice(2, 6)}`,
+        tags: [...(card.tags || [])],
+        arts: (card.arts || []).map((a) => ({ ...a })),
+        keywords: (card.keywords || []).map((k) => ({ ...k })),
+      };
+    }
+
+    function makeEngine(lib, reg, { firstPlayer = 0, turn = 1, turnPlayer = 0, turnCount = 1, seed = 42, oshi0 = null } = {}) {
+      const mkDeck = (prefix, oshi) => ({
+        oshi: oshi || fakeCard({ kind: CardKind.OSHI, name: 'テスト推し', life: 5, oshiSkills: [] }),
+        deck: Array.from({ length: 20 }, (_, i) => fakeCard({ id: `${prefix}d_${i}`, name: `山${i}` })),
+        cheerDeck: Array.from({ length: 12 }, (_, i) => makeCheer('白', `${prefix}c_${i}`)),
+      });
+      const e = new Engine({
+        decks: [mkDeck('p0_', oshi0), mkDeck('p1_', null)],
+        seed,
+        firstPlayer,
+        registry: reg,
+        stepPauses: false,
+        onChange: () => {},
+      });
+      const s = e.state;
+      s.phase = 'playing';
+      s.turn = turn;
+      s.turnPlayer = turnPlayer;
+      s.firstPlayer = firstPlayer;
+      s.step = 'main';
+      s.modifiers = [];
+      s.revealed = [];
+      s.pendingTriggers = [];
+      s.delayedTriggers = [];
+      for (let i = 0; i < 2; i++) {
+        const p = s.players[i];
+        p.name = `プレイヤー${i + 1}`;
+        p.turnCount = i === turnPlayer ? turnCount : Math.max(0, turnCount - 1);
+        p.life = [makeCheer('赤'), makeCheer('青'), makeCheer('黄')];
+        p.center = e._createHolomem(fakeCard({ name: `P${i}センター`, hp: 150 }), 0);
+        p.back = [];
+        p.collab = null;
+        p.usedCollabThisTurn = false;
+      }
+      return e;
+    }
+
+    const resData = await fetch('../../json_file/card_data.json');
+    const rawJson = await resData.json();
+    const lib = await CardLibrary.load('../../json_file/card_data.json');
+    const allNums = [...lib.byNumber.keys()].sort();
+    const reg = new EffectRegistry();
+    await reg.preload(allNums, lib);
+
+    const byNum = new Map();
+    for (const [k, v] of Object.entries(rawJson)) {
+      const num = k.split('_')[0];
+      if (!byNum.has(num)) byNum.set(num, []);
+      byNum.get(num).push(v);
+    }
+
+    // 1. All 10 handwritten pure going-second hSD collabEffects
+    const HSD_GS = [
+      ['hSD09-006', 'あんたたち働くぺこー！'],
+      ['hSD12-008', '花売りの少女'],
+      ['hSD13-009', 'イタズラ増殖！'],
+      ['hSD14-004', '白上のとこにおいでー'],
+      ['hSD15-004', '一服朝っぱらでん'],
+      ['hSD16-004', '後攻なんですｹｰﾄﾞ'],
+      ['hSD17-004', 'ファーストスター'],
+      ['hSD18-004', 'みーなさんっ'],
+      ['hSD19-004', '大空スマイル'],
+      ['hSD21-003', '炎を鎮める不思議な力'],
+    ];
+    for (const [num, effName] of HSD_GS) {
+      await test(`01. ${num} (${effName}): canUse gates goingFirst T1 & goingSecond T2, allows goingSecond T1`, () => {
+        const def = reg.get(num);
+        assert(typeof def?.collabEffect?.canUse === 'function', `${num} must define collabEffect.canUse`);
+
+        // goingFirst T1
+        const e1 = makeEngine(lib, reg, { firstPlayer: 0, turn: 1, turnPlayer: 0, turnCount: 1 });
+        e1.state.players[0].back = [e1._createHolomem(cloneCard(lib.getByNumber(num), 'f1'), 0)];
+        e1.state.pending = { type: 'main', player: 0, options: e1._mainActions() };
+        const l1 = e1.state.logs.length;
+        e1._executeMainAction(e1.state.pending.options.find((o) => o.kind === 'collab'));
+        assertEq(e1.state.pending.type, 'main', `${num} goingFirst T1 pending`);
+        assert(!e1.state.logs.slice(l1).some((l) => l.includes('《コラボエフェクト》')), `${num} goingFirst T1 must not log`);
+
+        // goingSecond T1
+        const e2 = makeEngine(lib, reg, { firstPlayer: 1, turn: 2, turnPlayer: 0, turnCount: 1 });
+        e2.state.players[0].back = [e2._createHolomem(cloneCard(lib.getByNumber(num), 's1'), 0)];
+        e2.state.pending = { type: 'main', player: 0, options: e2._mainActions() };
+        const l2 = e2.state.logs.length;
+        e2._executeMainAction(e2.state.pending.options.find((o) => o.kind === 'collab'));
+        assert(e2.state.logs.slice(l2).some((l) => l.includes(`《コラボエフェクト》${effName}`)), `${num} goingSecond T1 must log`);
+
+        // goingSecond T2
+        const e3 = makeEngine(lib, reg, { firstPlayer: 1, turn: 4, turnPlayer: 0, turnCount: 2 });
+        e3.state.players[0].back = [e3._createHolomem(cloneCard(lib.getByNumber(num), 's2'), 0)];
+        e3.state.pending = { type: 'main', player: 0, options: e3._mainActions() };
+        const l3 = e3.state.logs.length;
+        e3._executeMainAction(e3.state.pending.options.find((o) => o.kind === 'collab'));
+        assertEq(e3.state.pending.type, 'main', `${num} goingSecond T2 pending`);
+        assert(!e3.state.logs.slice(l3).some((l) => l.includes('《コラボエフェクト》')), `${num} goingSecond T2 must not log`);
+      });
+    }
+
+    // 2. hSD08-006 mixed base (10) / goingSecond T1 (20)
+    await test('02. hSD08-006 (花火見ていく？): 10 dmg goingFirst T1, 20 dmg goingSecond T1, 10 dmg goingSecond T2', () => {
+      const def = reg.get('hSD08-006');
+      for (const [label, opts, expDmg] of [
+        ['goingFirst T1', { firstPlayer: 0, turn: 1, turnPlayer: 0, turnCount: 1 }, 10],
+        ['goingSecond T1', { firstPlayer: 1, turn: 2, turnPlayer: 0, turnCount: 1 }, 20],
+        ['goingSecond T2', { firstPlayer: 1, turn: 4, turnPlayer: 0, turnCount: 2 }, 10],
+      ]) {
+        const e = makeEngine(lib, reg, opts);
+        drive(def.collabEffect.run(new EffectContext(e, 0, { sourceCard: lib.getByNumber('hSD08-006') })));
+        assertEq(e.state.players[1].center.damage, expDmg, label);
+      }
+    });
+
+    // 3. DC1 fix: hSD01-007 HOPE
+    await test('03. hSD01-007 (HOPE): swaps 1 card from holoPower with 1 hand card without shuffling', () => {
+      const e = makeEngine(lib, reg, { firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount: 2 });
+      const p0 = e.state.players[0];
+      const hp0 = fakeCard({ id: 'hp0', name: '底' });
+      const hp1 = fakeCard({ id: 'hp1', name: '上' });
+      const h0 = fakeCard({ id: 'h0', name: '手札A' });
+      p0.holoPower = [hp0, hp1];
+      p0.hand = [h0];
+      drive(reg.get('hSD01-007').collabEffect.run(new EffectContext(e, 0)), (req, stepNo) => {
+        const opts = req.buildOptions();
+        if (stepNo === 1) return opts.find((o) => o.value?.id === 'hp0')?.value;
+        return opts.find((o) => o.value?.id === 'h0')?.value;
+      });
+      assert(p0.hand.some((c) => c.id === 'hp0'), 'hp0 moved to hand');
+      assert(p0.holoPower.some((c) => c.id === 'h0'), 'h0 pushed to holoPower');
+      assertEq(p0.holoPower.length, 2, 'holoPower length conserved');
+    });
+
+    // 4. DC1 fix: hSD04-013 ちょこのオムライス
+    await test('04. hSD04-013 (ちょこのオムライス): usable without damage if #料理 on stage; blocked otherwise', () => {
+      const def = reg.get('hSD04-013');
+      const eNo = makeEngine(lib, reg, { firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount: 2 });
+      assertEq(def.support.canUse(new EffectContext(eNo, 0)), false, 'undamaged + no #料理 => false');
+
+      const eCook = makeEngine(lib, reg, { firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount: 2 });
+      eCook.state.players[0].center = eCook._createHolomem(fakeCard({ name: 'ちょこ', tags: ['料理'] }), 1);
+      assertEq(def.support.canUse(new EffectContext(eCook, 0)), true, 'undamaged + #料理 => true');
+      drive(def.support.run(new EffectContext(eCook, 0)), (req) => req.buildOptions()[0]?.value);
+      assert(eCook.state.modifiers.some((m) => m.kind === 'artsPlus' && m.amount === 20), 'arts+20 modifier added');
+    });
+
+    // 5. DC1 fix: hSD08-004 きみの背中に追いつけるように
+    await test('05. hSD08-004 (きみの背中に追いつけるように): deals 40 to another opp 2nd (not downed center) & oncePerTurn', () => {
+      const def = reg.get('hSD08-004');
+      const e = makeEngine(lib, reg, { firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount: 2 });
+      const oppCenter = e._createHolomem(fakeCard({ name: '相手C', bloomLevel: '2nd', hp: 100 }), 1);
+      oppCenter.damage = 120;
+      const oppBack2nd = e._createHolomem(fakeCard({ name: '相手B2', bloomLevel: '2nd', hp: 180 }), 1);
+      e.state.players[1].center = oppCenter;
+      e.state.players[1].back = [oppBack2nd];
+      const ctx = new EffectContext(e, 0, { downedInfo: { holomem: oppCenter, zone: 'center' } });
+      drive(def.arts['きみの背中に追いつけるように'].onDownDealt(ctx), (req) => req.buildOptions()[0]?.value);
+      assertEq(oppCenter.damage, 120, 'downed center not targeted');
+      assertEq(oppBack2nd.damage, 40, 'other opp 2nd took 40 special damage');
+      // second trigger in same turn blocked
+      drive(def.arts['きみの背中に追いつけるように'].onDownDealt(ctx), (req) => req.buildOptions()[0]?.value);
+      assertEq(oppBack2nd.damage, 40, 'oncePerTurn blocks second trigger');
+    });
+
+    // 6. DC1 fix: hSD10-006 アクセラビートブレイズ
+    await test('06. hSD10-006 (アクセラビートブレイズ): overkill 60 on opp center sends 2 cheers to back', () => {
+      const def = reg.get('hSD10-006');
+      const e = makeEngine(lib, reg, { firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount: 2 });
+      const oppCenter = e._createHolomem(fakeCard({ name: '相手C', hp: 100 }), 1);
+      oppCenter.damage = 160;
+      const backH = e._createHolomem(fakeCard({ name: '自B' }), 1);
+      e.state.players[1].center = oppCenter;
+      e.state.players[0].back = [backH];
+      const beforeCheerDeck = e.state.players[0].cheerDeck.length;
+      drive(def.arts['アクセラビートブレイズ'].onDownDealt(new EffectContext(e, 0, { downedInfo: { holomem: oppCenter, zone: 'center' } })));
+      assertEq(backH.cheers.length, 2, '2 cheers sent to back');
+      assertEq(e.state.players[0].cheerDeck.length, beforeCheerDeck - 2, 'cheerDeck decreased by 2');
+    });
+
+    // 7. DC1 fix: hSD12-005 『異世界への旅立ちと幸せ』
+    await test('07. hSD12-005 (『異世界への旅立ちと幸せ』): sends 1 cheer from archive to #Advent', () => {
+      const def = reg.get('hSD12-005');
+      const e = makeEngine(lib, reg, { firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount: 2 });
+      const adv = e._createHolomem(fakeCard({ name: 'シオリ', tags: ['Advent'] }), 1);
+      e.state.players[0].center = adv;
+      e.state.players[0].archive = [makeCheer('青', 'ch_arc')];
+      drive(def.collabEffect.run(new EffectContext(e, 0)), (req) => req.buildOptions()[0]?.value);
+      assertEq(adv.cheers.length, 1, 'cheer attached to #Advent');
+      assertEq(e.state.players[0].archive.length, 0, 'archive emptied');
+    });
+
+    // 8. DC1 fix: hSD20-002 笑顔にさせちゃっていいですか！？？
+    await test('08. hSD20-002: +20 dmgBonus only in center with >=2 cheers', () => {
+      const def = reg.get('hSD20-002');
+      const e = makeEngine(lib, reg, { firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount: 2 });
+      const hC = e._createHolomem(cloneCard(lib.getByNumber('hSD20-002'), 'c'), 1);
+      hC.cheers = [makeCheer('赤'), makeCheer('赤')];
+      const hCol = e._createHolomem(cloneCard(lib.getByNumber('hSD20-002'), 'l'), 1);
+      e.state.players[0].center = hC;
+      e.state.players[0].collab = hCol;
+      const fn = def.arts['笑顔にさせちゃっていいですか！？？'].dmgBonus;
+      assertEq(fn(new EffectContext(e, 0, { sourceHolomem: hC })), 20, 'center + 2 cheers => +20');
+      assertEq(fn(new EffectContext(e, 0, { sourceHolomem: hCol })), 0, 'collab + 2 stage cheers => 0');
+      hC.cheers = [makeCheer('赤')];
+      assertEq(fn(new EffectContext(e, 0, { sourceHolomem: hC })), 0, 'center + 1 cheer => 0');
+    });
+
+    // 9. Our fix: hSD05-001 & hSD08-001 クイックガード turnPlayer guard
+    await test('09. hSD05-001 & hSD08-001 (クイックガード): blocked on own turn, usable on opp turn', () => {
+      for (const num of ['hSD05-001', 'hSD08-001']) {
+        const def = reg.get(num);
+        const e = makeEngine(lib, reg, { firstPlayer: 0, turn: 2, turnPlayer: 0, turnCount: 1 });
+        const whiteH = e._createHolomem(fakeCard({ color: '白' }), 0);
+        assertEq(def.onDamageOshiSkill.canUse(e, 0, whiteH), false, `${num} own turn blocked`);
+        e.state.turnPlayer = 1;
+        assertEq(def.onDamageOshiSkill.canUse(e, 0, whiteH), true, `${num} opp turn allowed`);
+      }
+    });
+
+    // 10. Our fix: hSD06-011 ﾁｬｷ丸 turnPlayer guard
+    await test('10. hSD06-011 (ﾁｬｷ丸): blocked on own turn, deals 20 special dmg (noLifeOnDown) on opp turn', () => {
+      const def = reg.get('hSD06-011');
+      const e = makeEngine(lib, reg, { firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount: 2 });
+      const selfTool = cloneCard(lib.getByNumber('hSD06-011'), 'tool');
+      const iroha = e._createHolomem(fakeCard({ name: '風真いろは', bloomLevel: '1st', hp: 150 }), 1);
+      iroha.attachments = [selfTool];
+      e.state.players[0].center = iroha;
+      e.state.players[1].center = e._createHolomem(fakeCard({ name: '相手', hp: 20 }), 1);
+
+      // Own turn -> must not counter-damage
+      def.attached.onDamageReceivedForced(iroha, e, selfTool, 0);
+      assertEq(e.state.players[1].center.damage, 0, 'own turn must not counter');
+
+      // Opponent turn -> deals 20 and sets noLifeOnDown
+      e.state.turnPlayer = 1;
+      def.attached.onDamageReceivedForced(iroha, e, selfTool, 0);
+      assertEq(e.state.players[1].center.damage, 20, 'opp turn deals 20 special damage');
+      assertEq(e.state.players[1].center.noLifeOnDown, true, 'lethal sets noLifeOnDown');
+    });
+
+    // 11. Our fix: hSD04-003 null oshi guard
+    await test('11. hSD04-003 (グッイブニ～ング): handles null oshi safely, draws 1 with purple oshi', () => {
+      const def = reg.get('hSD04-003');
+      const e = makeEngine(lib, reg, { firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount: 2 });
+      e.state.players[0].oshi = null;
+      const before0 = e.state.players[0].hand.length;
+      drive(def.collabEffect.run(new EffectContext(e, 0)));
+      assertEq(e.state.players[0].hand.length, before0, 'null oshi does not throw or draw');
+
+      e.state.players[0].oshi = fakeCard({ kind: CardKind.OSHI, color: '紫', name: 'ちょこ' });
+      drive(def.collabEffect.run(new EffectContext(e, 0)));
+      assertEq(e.state.players[0].hand.length, before0 + 1, 'purple oshi draws 1');
+    });
+
+    // 12. All 204 hSD*.js loaded & name-verified against card_data.json
+    await test('12. All 204 hSD*.js cards loaded & skill/art names match card_data.json', () => {
+      const owned = Object.keys(IMPLEMENTED).filter((n) => /^hSD\d+-/.test(n));
+      assertEq(owned.length, 204, 'owned hSD count');
+      for (const num of owned) {
+        const def = reg.get(num);
+        assert(def, `${num} missing from registry`);
+        assertEq(def.number, num, `${num} number mismatch`);
+        const variants = byNum.get(num);
+        assert(variants && variants.length > 0, `${num} missing from card_data.json`);
+        const artNames = new Set();
+        const collabNames = new Set();
+        const bloomNames = new Set();
+        for (const v of variants) {
+          for (const s of (v.skills || [])) {
+            if (s.type === 'アーツ') artNames.add(s.name);
+            if (s.type === 'キーワード' && s.subtype === 'コラボエフェクト') collabNames.add(s.name);
+            if (s.type === 'キーワード' && s.subtype === 'ブルームエフェクト') bloomNames.add(s.name);
+          }
+        }
+        if (def.arts) {
+          for (const k of Object.keys(def.arts)) {
+            assert(artNames.has(k), `${num} art key mismatch: ${k}`);
+          }
+        }
+        if (def.collabEffect?.name) assert(collabNames.has(def.collabEffect.name), `${num} collabEffect name mismatch: ${def.collabEffect.name}`);
+        if (def.bloomEffect?.name) assert(bloomNames.has(def.bloomEffect.name), `${num} bloomEffect name mismatch: ${def.bloomEffect.name}`);
+      }
+    });
+
+    const ul = document.getElementById('results');
+    for (const r of results) {
+      const li = document.createElement('li');
+      li.className = r.ok ? 'pass' : 'fail';
+      li.textContent = `${r.ok ? 'PASS' : 'FAIL'}: ${r.name}${r.error ? ' — ' + r.error : ''}`;
+      ul.appendChild(li);
+    }
+    const passCount = results.filter((r) => r.ok).length;
+    document.getElementById('summary').textContent = `合計 ${results.length} 件 / PASS ${passCount} 件 / FAIL ${failed.length} 件`;
+    document.title = failed.length === 0 ? `ALL PASS (${passCount}/${results.length})` : `FAIL (${failed.length})`;
+  </script>
+</body>
+</html>

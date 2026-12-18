@@ -9,6 +9,7 @@ export default {
 
   collabEffect: {
     name: 'ガーリースバル',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       ctx.addTurnModifier({

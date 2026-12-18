@@ -7,6 +7,7 @@ export default {
   ai: { collabValue: () => 80 },
   collabEffect: {
     name: 'FUWAMOCOを信じて！',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       try {

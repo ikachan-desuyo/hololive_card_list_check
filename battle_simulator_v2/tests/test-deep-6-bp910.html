@@ -21,7 +21,8 @@
     import { EffectRegistry } from '../core/effects/registry.js';
     import { EffectContext } from '../core/effects/context.js';
     import { collectDamageReplacements } from '../core/effects/replacements.js';
-    import { batonCost } from '../core/rules/costs.js';
+    import { effectiveBatonCost } from '../core/rules/costs.js';
+    import { executeMainAction } from '../core/rules/actions.js';
 
     const results = [];
     const failed = [];
@@ -281,11 +282,11 @@
         const b1 = e._createHolomem(cardOf('hBP09-018'), 0);
         p0.back = [b1];
         p0.hand = [cardOf('hBP10-019')];
-        assertEq(batonCost(e, p0.center, 0).length, 3, 'before bloom: 3 colorless');
+        assertEq(effectiveBatonCost(e, p0.center, p0.center.stack[0].batonTouch, 0).length, 3, 'before bloom: 3 colorless');
         // メインステップで実際の bloom アクションを実行
         e.state.pending = { type: 'main', player: 0, options: [] };
-        e._handleMainAction({ kind: 'bloom', handIndex: 0, pos: { zone: 'back', index: 0 } });
-        assertEq(batonCost(e, p0.center, 0).length, 1, 'after bloom: 3 - 2 = 1 colorless');
+        executeMainAction(e, { kind: 'bloom', handIndex: 0, pos: { zone: 'back', index: 0 } });
+        assertEq(effectiveBatonCost(e, p0.center, p0.center.stack[0].batonTouch, 0).length, 1, 'after bloom: 3 - 2 = 1 colorless');
       });
 
       // 8. hBP10-086 (修正確認): アユンダモード support.oncePerTurn が同名ターン1回を強制

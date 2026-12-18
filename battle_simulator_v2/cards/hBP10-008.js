@@ -3,6 +3,7 @@ export default {
   number: 'hBP10-008',
   collabEffect: {
     name: 'ｽﾃﾝﾊﾞｰｲ',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       yield* ctx.searchDeckToHandEach({

@@ -7,6 +7,7 @@ export default {
   ai: { collabValue: () => 70 },
   collabEffect: {
     name: 'Automaton，Roll Out!',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       yield* ctx.searchDeckToHand({

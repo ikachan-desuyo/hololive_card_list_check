@@ -382,11 +382,13 @@ export async function runRefactorB2Tests() {
     assert(r110.yielded.some((q) => q.kind === 'confirm' && q.title.includes('能力変更')), 'hBP01-110 alias oshi prompt');
     assertEq(oppC.cheers.length, 0, 'hBP01-110 archived 2 opp cheers');
 
-    // hBP01-116: 別名 天音かなた で反撃20特殊ダメージ
+    // hBP01-116: 別名 天音かなた で反撃20特殊ダメージ（公式テキスト通り相手のターンのみ）
     const kanataAlias = e._createHolomem(makeHolomemCard({ name: 'かなた別名', nameAliases: ['天音かなた'] }), 0);
     const upao = makeSupportCard({ name: 'うぱお', number: 'hBP01-116', supportType: 'マスコット' });
     kanataAlias.attachments.push(upao);
+    e.state.turnPlayer = 1;
     e.registry.get('hBP01-116').attached.onDamageReceivedForced(kanataAlias, e, upao, 0);
+    e.state.turnPlayer = 0;
     assertEq(oppC.damage, 20, 'hBP01-116 triggered via alias');
 
     // hBP03-100: FUWAMOCO (alias モココ) -> artsCostAllColorless = true

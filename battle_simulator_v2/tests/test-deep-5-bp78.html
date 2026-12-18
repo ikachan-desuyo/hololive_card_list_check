@@ -20,7 +20,7 @@
     import { Engine } from '../core/engine.js';
     import { EffectRegistry } from '../core/effects/registry.js';
     import { EffectContext } from '../core/effects/context.js';
-    import { ALL_CARDS } from '../cards/index.js';
+    import { IMPLEMENTED } from '../cards/index.js';
 
     const results = [];
     const failed = [];
@@ -138,9 +138,13 @@
       return e;
     }
 
-    const lib = await CardLibrary.load();
+    async function main() {
+    const rawData = await (await fetch('../../json_file/card_data.json')).json();
+    const lib = new CardLibrary(rawData);
     const registry = new EffectRegistry();
-    for (const def of ALL_CARDS) registry.register(def);
+    const bp7Nums = Object.keys(IMPLEMENTED).filter((n) => n.startsWith('hBP07-'));
+    const bp8Nums = Object.keys(IMPLEMENTED).filter((n) => n.startsWith('hBP08-'));
+    await registry.preload([...bp7Nums, ...bp8Nums], lib);
 
     const GOING_SECOND_CARDS = [
       'hBP07-008', 'hBP07-015', 'hBP07-023', 'hBP07-032', 'hBP07-036',
@@ -150,10 +154,8 @@
     ];
 
     await test('All 214 hBP07/08 card modules registered + 6 autoFull present in library', () => {
-      const bp7 = ALL_CARDS.filter((c) => c.number?.startsWith('hBP07-'));
-      const bp8 = ALL_CARDS.filter((c) => c.number?.startsWith('hBP08-'));
-      assertEq(bp7.length, 110, 'hBP07 count');
-      assertEq(bp8.length, 104, 'hBP08 count');
+      assertEq(bp7Nums.length, 110, 'hBP07 count');
+      assertEq(bp8Nums.length, 104, 'hBP08 count');
       for (const n of ['hBP08-010', 'hBP08-017', 'hBP08-036', 'hBP08-063', 'hBP08-075', 'hBP08-089']) {
         assert(lib.getByNumber(n), `autoFull card missing from CardLibrary: ${n}`);
       }
@@ -211,7 +213,7 @@
       const def = registry.get('hBP07-050');
       const ctx = new EffectContext(e, 1, { sourceCard: p.collab.stack[0], sourceHolomem: p.collab });
       drive(def.collabEffect.run(ctx), (req) => {
-        if (req.type === 'chooseCard') return firstKronii;
+        if (req?.kind === 'chooseCard') return firstKronii;
         return undefined;
       });
       assertEq(p.center.stack[0].number, 'hBP07-052', 'center should have Bloomed to 1st オーロ・クロニー');
@@ -240,8 +242,11 @@
         p.oshi = mkCard(lib, goodOshi);
         const ctx2 = new EffectContext(e, 1, { sourceCard: p.collab.stack[0], sourceHolomem: p.collab });
         drive(registry.get(num).collabEffect.run(ctx2), (req) => {
-          if (req.type === 'chooseCard') return req.cards?.[0];
-          if (req.type === 'chooseHolomem') return req.candidates?.[0];
+          if (req?.kind === 'chooseCard' || req?.kind === 'chooseHolomem') {
+            const opts = req.buildOptions ? req.buildOptions() : [];
+            const nonSkip = opts.find((o) => o.id !== 'skip' && o.value != null);
+            return nonSkip?.value;
+          }
           return undefined;
         });
         if (num === 'hBP07-063') assertEq(opp.center.cheers.length, 0, 'hBP07-063 good oshi removes cheer');
@@ -283,19 +288,18 @@
       let sawOpts = null;
       const ctx1 = new EffectContext(e, 1, { sourceCard: p.center.stack[0], sourceHolomem: p.center });
       drive(registry.get('hBP08-066').arts['酔い、覚ましていこ？'].run(ctx1), (req) => {
-        if (req.type === 'chooseCards') { sawOpts = req; return []; }
+        if (req?.kind === 'chooseCards') { sawOpts = req; return []; }
         return false;
       });
       assertEq(ctx1.artBonus || 0, 0, 'skip gives +0');
       if (sawOpts) {
         assertEq(sawOpts.min, 1, 'min should be 1');
         assertEq(sawOpts.max, 2, 'max should be 2');
-        assertEq(sawOpts.optional, true, 'optional should be true');
       }
 
       const ctx2 = new EffectContext(e, 1, { sourceCard: p.center.stack[0], sourceHolomem: p.center });
       drive(registry.get('hBP08-066').arts['酔い、覚ましていこ？'].run(ctx2), (req) => {
-        if (req.type === 'chooseCards') return req.cards.slice(0, 2);
+        if (req?.kind === 'chooseCards') return req.buildOptions().slice(0, 2).map((o) => o.value);
         return true;
       });
       assertEq(ctx2.artBonus, 40, 'archiving 2 gives +40');
@@ -313,21 +317,19 @@
       let sawOpts = null;
       const ctx1 = new EffectContext(e, 1, { sourceCard: p.center.stack[0], sourceHolomem: p.center });
       drive(registry.get('hBP08-074').arts['ネクロ・エリミネーション!!'].run(ctx1), (req) => {
-        if (req.type === 'chooseCards') { sawOpts = req; return []; }
+        if (req?.kind === 'chooseCards') { sawOpts = req; return []; }
         return false;
       });
       assertEq(e.state.modifiers.filter((m) => m.kind === 'colorOverrideAll').length, 0, 'skip applies no color override');
       if (sawOpts) {
         assertEq(sawOpts.min, 1, 'min should be 1');
         assertEq(sawOpts.max, 3, 'max should be 3');
-        assertEq(sawOpts.optional, true, 'optional should be true');
       }
 
       const ctx2 = new EffectContext(e, 1, { sourceCard: p.center.stack[0], sourceHolomem: p.center });
       drive(registry.get('hBP08-074').arts['ネクロ・エリミネーション!!'].run(ctx2), (req) => {
-        if (req.type === 'chooseCards') return req.cards.slice(0, 2);
-        if (req.type === 'chooseHolomem') return req.candidates[0];
-        if (req.type === 'chooseHolomems') return req.candidates.slice(0, 2);
+        if (req?.kind === 'chooseCards') return req.buildOptions().slice(0, 2).map((o) => o.value);
+        if (req?.kind === 'chooseHolomem') return req.buildOptions().find((o) => o.id !== 'skip')?.value;
         return true;
       });
       assert(e.state.modifiers.some((m) => m.kind === 'colorOverrideAll'), 'archiving 2 applies colorOverrideAll');
@@ -340,15 +342,20 @@
       p.collab = mkHolomem(mkCard(lib, 'hBP08-087'));
       p.archive = [cheer('黄'), cheer('白'), cheer('赤')];
       const ctx = new EffectContext(e, 1, { sourceCard: p.collab.stack[0], sourceHolomem: p.collab });
+      let cardPrompts = 0;
       drive(registry.get('hBP08-087').collabEffect.run(ctx), (req) => {
-        if (req.type === 'chooseCards') {
-          assertEq(req.min, 1, 'min should be 1');
-          assertEq(req.max, 2, 'max should be 2');
-          assertEq(req.optional, true, 'optional should be true');
-          return req.cards.slice(0, 2);
+        if (req?.kind === 'chooseCard') {
+          cardPrompts++;
+          const opts = req.buildOptions();
+          assert(opts.some((o) => o.id === 'skip'), 'optional cheer selection should have skip');
+          return opts.find((o) => o.id !== 'skip')?.value;
+        }
+        if (req?.kind === 'chooseHolomem') {
+          return req.buildOptions().find((o) => o.id !== 'skip')?.value;
         }
         return true;
       });
+      assertEq(cardPrompts, 2, 'should prompt up to 2 cheers');
       assertEq(p.center.cheers.length, 2, 'center 不知火フレア receives 2 cheers');
     });
 
@@ -452,6 +459,29 @@
       assertEq(e.effects.artsBonus(irys, 1), 40, '2 purple cheers => +40 to stage including self');
     });
 
+    await test('hBP08-024 (セシリア・イマーグリーン) blocks hpSet, hpSetDecrease, and arts when rested in opp main', () => {
+      const e = mkEngine(lib, registry);
+      e.state.step = 'main';
+      e.state.turnPlayer = 1;
+      const p0 = e.state.players[0];
+      const cecilia = mkHolomem(mkCard(lib, 'hBP08-024'));
+      cecilia.rested = true;
+      p0.center = cecilia;
+      assert(e.effects.damageImmuneInfo(cecilia, 'center', 'hpSet', null).immune, 'hpSet blocked');
+      assert(e.effects.damageImmuneInfo(cecilia, 'center', 'hpSetDecrease', null).immune, 'hpSetDecrease blocked');
+      assert(e.effects.damageImmuneInfo(cecilia, 'center', 'special', null).immune, 'special blocked');
+      assert(!e.effects.damageImmuneInfo(cecilia, 'center', 'hpSet', null).ignoreByNoReduce, 'cannot be ignored by noReduce');
+      cecilia.rested = false;
+      assert(!e.effects.damageImmuneInfo(cecilia, 'center', 'hpSet', null).immune, 'not blocked when active');
+      cecilia.rested = true;
+      e.state.turnPlayer = 0;
+      assert(!e.effects.damageImmuneInfo(cecilia, 'center', 'hpSet', null).immune, 'not blocked on own turn');
+      e.state.turnPlayer = 1;
+      p0.center = null;
+      p0.back = [cecilia];
+      assert(!e.effects.damageImmuneInfo(cecilia, 'back', 'hpSet', null).immune, 'not blocked when src is in back');
+    });
+
     const ul = document.getElementById('results');
     for (const r of results) {
       const li = document.createElement('li');
@@ -463,6 +493,13 @@
     summary.textContent = `${results.length - failed.length} / ${results.length} PASS` + (failed.length ? ` (FAIL: ${failed.length})` : '');
     summary.className = failed.length ? 'fail' : 'pass';
     document.title = failed.length ? `FAIL (${failed.length})` : 'ALL PASS';
+    }
+    main().catch((err) => {
+      const s = document.getElementById('summary');
+      s.textContent = 'FATAL: ' + (err?.stack || err?.message || err);
+      s.className = 'fail';
+      document.title = 'FATAL';
+    });
   </script>
 </body>
 </html>

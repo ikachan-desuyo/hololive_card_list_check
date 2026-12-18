@@ -3,6 +3,7 @@ export default {
   number: 'hBP10-073',
   collabEffect: {
     name: '荷物のお届け',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       yield* ctx.searchDeckToHand({

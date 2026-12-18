@@ -4,6 +4,7 @@ export default {
   ai: { roleTags: ['search'], synergyWith: { names: ['百鬼あやめ'] } },
   collabEffect: {
     name: 'かわ余',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       yield* ctx.searchDeckToAttach({

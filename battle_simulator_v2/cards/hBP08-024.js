@@ -1,12 +1,12 @@
 /**
  * セシリア・イマーグリーン (hBP08-024) 緑・1st・HP170
- * ギフト「グーテ・ライゼ -良き旅を-」: [センター/コラボ限定]相手メイン間、自お休み〈セシリア〉全員は相手の能力でHPが減らない (Layer 2 damageImmune)
+ * ギフト「グーテ・ライゼ -良き旅を-」: [センター/コラボ限定]相手メイン間、自お休み〈セシリア〉全員は相手の能力でHPが減らず、変動しない (Layer 2 damageImmune)
  * アーツ「風の赴くままに」(60): 自身をお休みさせる
  */
 export default {
   number: 'hBP08-024',
-  auraDamageImmune(src, target, _zone, engine, kind) {
-    if (kind === 'hpSet') return false; // HPが増える設定は「HPが減らない」に抵触しない
+  auraDamageImmune(src, target, _zone, engine, _kind) {
+    // Q327/Q382/Q536: 「HPは相手の能力で減らず、変動しない」は hpSet / hpSetDecrease を含め全 kind を防ぐ
     const srcZone = engine._zoneOf(src);
     if (srcZone !== 'center' && srcZone !== 'collab') return false;
     const s = engine.state;

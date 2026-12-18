@@ -4,6 +4,7 @@ export default {
   ai: { roleTags: ['ramp'], synergyWith: { names: ['ネリッサ・レイヴンクロフト'] } },
   collabEffect: {
     name: 'SUGOIDEKAI',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond() && !!ctx.player.oshi && ctx.nameIs(ctx.player.oshi, 'ネリッサ・レイヴンクロフト'),
     *run(ctx) {
       if (ctx.isFirstTurnGoingSecond() && ctx.nameIs(ctx.player.oshi, 'ネリッサ・レイヴンクロフト')) {
         ctx.millToHoloPower(1);

@@ -34,7 +34,13 @@ export default {
       target.bloomedTurn = ctx.state.turn;
       ctx.log(`時界を統べし者: ${target.stack[1].name} → ${card.name}〔${card.bloomLevel}〕にBloom（重なりを使用）`);
       const def = ctx.engine.registry.get(card.number)?.bloomEffect;
-      if (def) { ctx.log(`《ブルームエフェクト》${def.name}`); yield* ctx.runBloomEffect(def, card, target); }
+      if (def) {
+        const bctx = ctx.engine._effectContext(ctx.playerIdx, { sourceCard: card, sourceHolomem: target });
+        if (!def.canUse || def.canUse(bctx)) {
+          ctx.log(`《ブルームエフェクト》${def.name}`);
+          yield* def.run(bctx);
+        }
+      }
     },
   },
   arts: {

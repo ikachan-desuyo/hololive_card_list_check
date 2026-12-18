@@ -7,7 +7,7 @@ export default {
     *onSpecialDamageDealt(ctx) {
       const host = ctx.sourceHolomem;
       if (!host || !ctx.nameIs(host.stack[0], 'ムーナ・ホシノヴァ')) return;
-      const KEY = 'hBP06-101:cheer';
+      const KEY = `hBP06-101:cheer:${ctx.sourceCard?.uid ?? ctx.sourceCard?.id ?? 'default'}`;
       if (ctx.oncePerTurnUsed(KEY)) return;
       const sent = yield* ctx.sendCheerFromArchive({
         match: { kind: 'cheer', color: '青' },

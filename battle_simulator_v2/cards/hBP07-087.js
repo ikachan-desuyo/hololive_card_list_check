@@ -7,6 +7,7 @@ export default {
   ai: { collabValue: () => 45 },
   collabEffect: {
     name: 'ニコたん出動！',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond() || ctx.player.cheerDeck.length < 2) return;
       if (ctx.findHolomems('self', { allTags: ['FLOW', 'GLOW'] }).length === 0) return;

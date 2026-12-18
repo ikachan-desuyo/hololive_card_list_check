@@ -20,6 +20,7 @@
     import { Engine } from '../core/engine.js';
     import { EffectRegistry } from '../core/effects/registry.js';
     import { EffectContext } from '../core/effects/context.js';
+    import { IMPLEMENTED } from '../cards/index.js';
 
     const results = [];
     const failed = [];
@@ -137,11 +138,13 @@
       return e;
     }
 
+    async function main() {
     const res = await fetch('../../json_file/card_data.json');
     const raw = await res.json();
-    const lib = CardLibrary.fromRawData(raw);
+    const lib = await CardLibrary.load('../../json_file/card_data.json');
     const registry = new EffectRegistry();
-    await registry.loadAll(lib);
+    const bp12Nums = Object.keys(IMPLEMENTED).filter((n) => n.startsWith('hBP01-') || n.startsWith('hBP02-'));
+    await registry.preload(bp12Nums, lib);
 
     await test('hBP01-027 ベスティア・ゼータ: アーツ名「アクセスコード:ID」が完全一致し#IDセンターで+50される', () => {
       const card = mkCard(lib, 'hBP01-027');
@@ -160,7 +163,7 @@
       assertEq(def.arts['アクセスコード:ID'].dmgBonus(ctx), 50, 'with #ID center');
 
       // #ID でないセンターなら +0
-      eng.state.players[0].center = mkHolomem(mkCard(lib, 'hBP01-024'));
+      eng.state.players[0].center = mkHolomem(mkCard(lib, 'hBP01-016')); // 非#ID (#Promise)
       assertEq(def.arts['アクセスコード:ID'].dmgBonus(ctx), 0, 'without #ID center');
     });
 
@@ -281,7 +284,7 @@
     await test('hBP01/hBP02 代表条件ゲート確認 (hBP01-083 / 095 / 070 / hBP02-017 / 057 / 087)', () => {
       // hBP01-083: センターが#IDでなければconfirmを出さない
       const eng = mkEngine(lib, registry);
-      eng.state.players[0].center = mkHolomem(mkCard(lib, 'hBP01-024')); // not #ID
+      eng.state.players[0].center = mkHolomem(mkCard(lib, 'hBP01-016')); // 非#ID (#Promise)
       const kobo = mkHolomem(mkCard(lib, 'hBP01-083'));
       eng.state.players[0].collab = kobo;
       let asked = false;
@@ -377,8 +380,18 @@
       ul.appendChild(li);
     }
     const passCount = results.filter((r) => r.ok).length;
-    document.getElementById('summary').textContent = `合計 ${results.length} 件 / PASS ${passCount} 件 / FAIL ${failed.length} 件`;
+    const summaryEl = document.getElementById('summary');
+    summaryEl.textContent = `合計 ${results.length} 件 / PASS ${passCount} 件 / FAIL ${failed.length} 件`;
+    summaryEl.id = failed.length === 0 ? 'all-passed' : 'has-failures';
     document.title = failed.length === 0 ? `ALL PASS (${passCount}/${results.length})` : `FAIL (${failed.length})`;
+    }
+    main().catch((e) => {
+      const summaryEl = document.getElementById('summary');
+      summaryEl.textContent = '❌ テスト実行自体が失敗: ' + (e?.stack || e?.message || e);
+      summaryEl.id = 'has-failures';
+      document.title = 'FAIL (CRASH)';
+      console.error(e);
+    });
   </script>
 </body>
 </html>

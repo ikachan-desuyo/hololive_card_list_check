@@ -4,6 +4,7 @@ export default {
   ai: { roleTags: ['draw'] },
   collabEffect: {
     name: 'GYM RAT',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       ctx.draw(3);

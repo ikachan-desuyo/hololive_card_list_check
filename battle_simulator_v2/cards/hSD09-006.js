@@ -3,6 +3,7 @@ export default {
   number: 'hSD09-006',
   collabEffect: {
     name: 'あんたたち働くぺこー！',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond() || ctx.player.cheerDeck.length === 0) return;
       const target = yield ctx.chooseHolomem({ side: 'self', filter: { tag: '3期生' }, title: 'エールデッキの上から1枚を送る #3期生 ホロメンを選択' });

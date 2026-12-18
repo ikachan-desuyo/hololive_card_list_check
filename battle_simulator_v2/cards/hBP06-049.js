@@ -4,6 +4,7 @@ export default {
   ai: { roleTags: ['ramp'], synergyWith: { names: ['ムーナ・ホシノヴァ'] } },
   collabEffect: {
     name: '青い琥珀',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       yield* ctx.searchCheerDeckAndSend({

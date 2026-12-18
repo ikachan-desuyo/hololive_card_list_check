@@ -2164,12 +2164,15 @@ export function* bloomFromZone(ctx, opts = {}) {
 
     const def = ctx.engine.registry.get(card.number)?.bloomEffect;
     if (def) {
-      ctx.log(`《ブルームエフェクト》${def.name}`);
-      yield* def.run(ctx.engine._effectContext(ctx.playerIdx, {
+      const effCtx = ctx.engine._effectContext(ctx.playerIdx, {
         sourceCard: card,
         sourceHolomem: entry.holomem,
         bloomSourceSkill,
-      }));
+      });
+      if (!def.canUse || def.canUse(effCtx)) {
+        ctx.log(`《ブルームエフェクト》${def.name}`);
+        yield* def.run(effCtx);
+      }
     }
   } finally {
     if (from === 'deck' && shuffle) shuffleSelfDeck(ctx);

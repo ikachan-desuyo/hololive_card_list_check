@@ -4,6 +4,7 @@ export default {
   attached: {
     artsPlus: () => 10,
     onDamageReceivedForced(holomem, engine, self, ownerIdx) {
+      if (engine.state.turnPlayer === ownerIdx) return;
       if (self._counterUsedTurn === engine.state.turn) return;
       const host = holomem.stack[0];
       if (!engine._nameIs(host, '風真いろは')) return;

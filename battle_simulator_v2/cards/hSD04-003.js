@@ -4,7 +4,7 @@ export default {
   collabEffect: {
     name: 'グッイブニ～ング',
     *run(ctx) {
-      if (ctx.engine._hasColorCard(ctx.player.oshi, '紫')) ctx.draw(1);
+      if (ctx.player.oshi && ctx.engine._hasColorCard(ctx.player.oshi, '紫')) ctx.draw(1);
     },
   },
 };

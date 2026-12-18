@@ -4,6 +4,7 @@ export default {
   ai: { roleTags: ['search'], synergyWith: { names: ['風真いろは'] } },
   collabEffect: {
     name: 'ホップすてっぷジャンプ！',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       yield* ctx.searchDeckToHand({

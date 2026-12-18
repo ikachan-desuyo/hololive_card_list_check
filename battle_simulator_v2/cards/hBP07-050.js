@@ -7,6 +7,7 @@ export default {
   ai: { collabValue: () => 70 },
   collabEffect: {
     name: 'この日が来た！',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       const centerEntry = ctx.findHolomems('self', { zone: 'center', name: 'オーロ・クロニー' })[0];
@@ -29,8 +30,11 @@ export default {
       ctx.log(`${center.stack[1].name} → ${card.name}〔${card.bloomLevel}〕にBloom（コラボエフェクト）`);
       const def = ctx.engine.registry.get(card.number)?.bloomEffect;
       if (def) {
-        ctx.log(`《ブルームエフェクト》${def.name}`);
-        yield* ctx.runBloomEffect(def, card, center);
+        const bctx = ctx.engine._effectContext(ctx.playerIdx, { sourceCard: card, sourceHolomem: center });
+        if (!def.canUse || def.canUse(bctx)) {
+          ctx.log(`《ブルームエフェクト》${def.name}`);
+          yield* def.run(bctx);
+        }
       }
     },
   },

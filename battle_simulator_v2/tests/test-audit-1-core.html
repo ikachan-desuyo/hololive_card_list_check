@@ -506,7 +506,8 @@
         assertEq(reg.get('hYS01-002').spOshiSkill.aiSkip(e, 0), true, 'hYS01-002 SP aiSkip=true');
         assertEq(reg.get('hYS01-003').spOshiSkill.canUse(e, 0), true, 'hYS01-003 SP アーカイブ空でも可');
         assertEq(reg.get('hYS01-003').spOshiSkill.aiSkip(e, 0), true, 'hYS01-003 SP aiSkip=true');
-        // hYS01-001 クイックガード: 白のみ軽減 (Q25 条件保持)
+        // hYS01-001 クイックガード: 相手のターン & 白のみ軽減 (Q25 条件保持)
+        e.state.turnPlayer = 1;
         assertEq(reg.get('hYS01-001').onDamageOshiSkill.canUse(e, 0, p0.center, 30), true, '白に適用');
         const redH = e._createHolomem(fakeCard({ color: '赤' }), 0);
         assertEq(reg.get('hYS01-001').onDamageOshiSkill.canUse(e, 0, redH, 30), false, '赤には非適用');

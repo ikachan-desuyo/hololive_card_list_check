@@ -7,6 +7,7 @@ export default {
   ai: { collabValue: () => 65 },
   collabEffect: {
     name: 'あぱぱ',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       yield* ctx.searchDeckToHand({

@@ -7,6 +7,7 @@ export default {
   ai: { collabValue: () => 75 },
   collabEffect: {
     name: '歌ってみた、聴いてください',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond(),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       yield* ctx.searchDeckToHandEach({

@@ -5,7 +5,7 @@
 //   - PAGE_VERSIONS は APP_VERSION から自動生成（手書きしない）
 //   ※ sw.js 本体のバージョンコメントも合わせて更新するとSW更新検知が最速（sw.js のバイト差分）
 
-const APP_VERSION = "4.27.1";
+const APP_VERSION = "4.27.2";
 const VERSION_DESCRIPTION = "バトルシミュレーターv2全1,529種対応・不完全情報AI・構造刷新（2026-12-19）";
 
 // ✅ 対象ページ一覧（バージョンは APP_VERSION に統一＝単一ソース。手書きの個別バージョンは持たない）

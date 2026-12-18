@@ -9,6 +9,7 @@ export default {
   ai: { collabValue: () => 50 },
   collabEffect: {
     name: '秘密結社のおもてなし',
+    canUse: (ctx) => ctx.isFirstTurnGoingSecond() && !!ctx.player.oshi && ctx.nameIs(ctx.player.oshi, '鷹嶺ルイ'),
     *run(ctx) {
       if (!ctx.isFirstTurnGoingSecond()) return;
       if (!ctx.player.oshi || !ctx.nameIs(ctx.player.oshi, '鷹嶺ルイ')) return;
