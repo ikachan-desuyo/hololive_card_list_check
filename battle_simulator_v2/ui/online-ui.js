@@ -30,10 +30,41 @@ export function createOnlineController({ resolveDeckMap, startGame, getEngine, r
   let onlineRealApply = null; // オンライン用エンジンの素のapply（手ログ適用用）
   let onlineDriveTimer = null; // ステップ自動送り（責任者）用タイマー
   let onlineRenderTimer = null; // 連続適用（途中入室の追いつき等）で描画を間引くためのタイマー
+  let lobbyBusy = false; // ロビー操作中の二重送信防止フラグ
+
+  function setStatusText(text) {
+    const el = document.getElementById('online-status');
+    if (el) el.textContent = text;
+  }
+
+  function setLobbyButtonsDisabled(disabled) {
+    for (const id of ['online-create', 'online-join', 'online-spectate']) {
+      const b = document.getElementById(id);
+      if (b) b.disabled = disabled;
+    }
+  }
+
+  async function runLobbyAction(busyLabel, fn) {
+    if (lobbyBusy) return false;
+    if (!ensureFirebaseReady()) return false;
+    lobbyBusy = true;
+    setLobbyButtonsDisabled(true);
+    if (busyLabel) setStatusText(busyLabel);
+    try {
+      await fn();
+      return true;
+    } catch (e) {
+      setStatusText(`⚠ ${e?.message || e}`);
+      return false;
+    } finally {
+      lobbyBusy = false;
+      setLobbyButtonsDisabled(!isFirebaseConfigured());
+    }
+  }
 
   function ensureFirebaseReady() {
     if (!isFirebaseConfigured()) {
-      document.getElementById('online-status').textContent = '⚠ オンライン対戦は未設定です（online/firebase-config.js に Firebase 設定を入れてください）';
+      setStatusText('⚠ オンライン対戦は未設定です（online/firebase-config.js に Firebase 設定を入れてください）');
       return false;
     }
     return true;
@@ -127,35 +158,41 @@ export function createOnlineController({ resolveDeckMap, startGame, getEngine, r
     scheduleOnlineAutoDrive();
   }
 
-  /** ロビー操作: ルーム作成 / 参加 / 観戦。 */
+  /** ロビー操作: ルーム作成 / 参加 / 観戦（二重押し防止・エラー表示付き）。 */
   async function onlineCreateRoom() {
-    if (!ensureFirebaseReady()) return;
-    const name = document.getElementById('online-name').value || 'プレイヤー';
-    const key = selectedOnlineDeck();
-    if (!key) { document.getElementById('online-status').textContent = '自分のデッキ（プレイヤー1）を選んでください'; return; }
-    const map = CardLibrary.normalizeDeckMap(await resolveDeckMap(key));
-    const sess = await makeOnlineSession();
-    const code = await sess.host({ name, deckKey: key, deckMap: map });
-    document.getElementById('online-code-display').textContent = `あなたのルームコード: ${code}（相手に伝えてください）`;
+    return runLobbyAction('ルームを作成しています…', async () => {
+      const name = document.getElementById('online-name')?.value.trim() || 'プレイヤー';
+      const key = selectedOnlineDeck();
+      if (!key) { setStatusText('⚠ 自分のデッキ（プレイヤー1）を選んでください'); return; }
+      const map = CardLibrary.normalizeDeckMap(await resolveDeckMap(key));
+      const sess = await makeOnlineSession();
+      const code = await sess.host({ name, deckKey: key, deckMap: map });
+      const codeEl = document.getElementById('online-code-display');
+      if (codeEl) codeEl.textContent = `あなたのルームコード: ${code}（相手に伝えてください）`;
+    });
   }
 
   async function onlineJoinRoom() {
-    if (!ensureFirebaseReady()) return;
-    const name = document.getElementById('online-name').value || 'プレイヤー';
-    const code = document.getElementById('online-join-code').value;
-    const key = selectedOnlineDeck();
-    if (!key) { document.getElementById('online-status').textContent = '自分のデッキ（プレイヤー1）を選んでください'; return; }
-    const map = CardLibrary.normalizeDeckMap(await resolveDeckMap(key));
-    const sess = await makeOnlineSession();
-    await sess.join(code, { name, deckKey: key, deckMap: map });
+    return runLobbyAction('ルームに参加しています…', async () => {
+      const name = document.getElementById('online-name')?.value.trim() || 'プレイヤー';
+      const code = (document.getElementById('online-join-code')?.value || '').trim().toUpperCase();
+      if (!code) { setStatusText('⚠ ルームコードを入力してください'); return; }
+      const key = selectedOnlineDeck();
+      if (!key) { setStatusText('⚠ 自分のデッキ（プレイヤー1）を選んでください'); return; }
+      const map = CardLibrary.normalizeDeckMap(await resolveDeckMap(key));
+      const sess = await makeOnlineSession();
+      await sess.join(code, { name, deckKey: key, deckMap: map });
+    });
   }
 
   async function onlineSpectate() {
-    if (!ensureFirebaseReady()) return;
-    const name = document.getElementById('online-name').value || '観戦者';
-    const code = document.getElementById('online-join-code').value;
-    const sess = await makeOnlineSession();
-    await sess.spectate(code, { name });
+    return runLobbyAction('観戦に接続しています…', async () => {
+      const name = document.getElementById('online-name')?.value.trim() || '観戦者';
+      const code = (document.getElementById('online-join-code')?.value || '').trim().toUpperCase();
+      if (!code) { setStatusText('⚠ ルームコードを入力してください'); return; }
+      const sess = await makeOnlineSession();
+      await sess.spectate(code, { name });
+    });
   }
 
   /** デッキ選択画面のオンライン対戦UI（ルーム作成/参加/観戦）を配線する。 */

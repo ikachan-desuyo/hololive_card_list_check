@@ -24,17 +24,20 @@ import { HeuristicAI } from '../core/ai/heuristic.js';
 import { AI_DIFFICULTIES, createAIForDifficulty } from '../core/ai/lookahead.js';
 import { scoreOptions, bestOptionId } from '../core/ai/score.js';
 import { STEP_NAMES } from '../core/constants.js';
+import { isFrontlineMoveBlocked } from '../core/zones.js';
 import { renderSide, renderHand, renderOppHand } from './board.js';
 import {
   loadCacheReplays, loadFileReplays, saveReplayToCache, deleteCacheReplay,
   exportCacheReplaysText, importReplaysText, replayLabel, buildReplayFromEngine,
 } from './replays.js';
-import { collectBuildStamps, buildChangedAndStore } from './build-watch.js';
-import { loadDeckSources, resolveDeckMap } from './deck-loader.js';
+import { checkBuildUpdatesAsync } from './build-watch.js';
+import { loadDeckSources, resolveDeckMap, loadAndRenderDeckPreview } from './deck-loader.js';
 import { createOnlineController } from './online-ui.js';
 import { optionDnD, createDnDController } from './pointer-dnd.js';
 import {
   escapeText, showInspector, showArchive, showChooser, setupModals, setupPreview,
+  cardPreviewSummary, buildCardMiniBadgesHtml, formatArtMetaHtml,
+  closeChooser, hidePreview, showConfirmModal, closeConfirmModal,
 } from './inspector.js';
 import { createFxController } from './fx-overlay.js';
 
@@ -48,6 +51,23 @@ let resumingStart = false; // リロード後の自動再開中はビルド更�
 let replayTimer = null; // 再生中のタイマー（中断用）
 let isReplaying = false; // 観戦再生中か（設定UIの出し分けに使う）
 let boardViewIdx = 0; // 盤面で「手前(下=side-player)」に描くプレイヤー番号。オンラインP2は1（自分の盤面を手前に）。
+let selectedClickSrc = null; // 左クリック行動メニューで選択中のカード src（移動先ハイライト用）
+let renderedLogCount = 0;
+let renderedFirstLog = '';
+
+const CATEGORY_BADGE_LABELS = {
+  bloom: 'ブルーム',
+  collab: 'コラボ',
+  gift: 'ギフト',
+  support: 'サポート',
+  oshi: '推しスキル',
+  spOshi: 'SP推しスキル',
+  oshiStage: '推しステージ',
+  art: 'アーツ',
+  activated: '起動能力',
+  attach: '装着時',
+  trigger: '自動誘発',
+};
 
 // ============ オンライン・演出・D&D コントローラ ============
 
@@ -65,12 +85,171 @@ const online = createOnlineController({
 const fx = createFxController({
   sideElFor,
   selfPlayerIdx,
+  getCardByNumber: (num) => (num && lib ? lib.getByNumber(num) : null),
+  getPlayerName: (i) => engine?.state.players[i]?.name || `プレイヤー${i + 1}`,
+  onSkipInterstitial: () => {
+    if (diceDelayTimer) {
+      clearTimeout(diceDelayTimer);
+      diceDelayTimer = null;
+    }
+    if (engine) render();
+  },
 });
 
 const dnd = createDnDController({
   getEngine: () => engine,
-  onChoose: (x, y, opts) => showChooser(x, y, opts, '', (id) => engine?.apply(id)),
+  onChoose: (x, y, opts) => showChooser(x, y, opts, '', (id) => engine?.apply(id), {
+    onHover: (opt) => highlightActionOption(opt),
+    onLeave: () => clearActionLinks(),
+    onClose: () => clearActionLinks(),
+  }),
 });
+
+/** 行動ボタンホバー時の盤面ホロメン連動ハイライトを全解除 */
+function clearActionLinks() {
+  for (const el of document.querySelectorAll('.action-link-src, .action-link-dst')) {
+    el.classList.remove('action-link-src', 'action-link-dst');
+  }
+}
+
+/** 選択肢に対応する盤面ホロメン／手札をホバー連動で光らせる */
+function highlightActionOption(opt) {
+  clearActionLinks();
+  const s = engine?.state;
+  const pending = s?.pending;
+  if (!pending || !opt) return;
+  const a = pending.player;
+  const o = 1 - a;
+  const mark = (sel, cls) => {
+    const el = sel ? document.querySelector(sel) : null;
+    if (el) el.classList.add(cls);
+  };
+  const dndInfo = optionDnD(pending, opt);
+  if (dndInfo) {
+    mark(`[data-src="${dndInfo.src}"]`, 'action-link-src');
+    for (const dst of dndInfo.dsts || []) {
+      // 「場に出す」(table)全体は光らせず、具体的なスロット/対象のみ光らせる
+      if (dst.endsWith(':zone:table')) continue;
+      mark(`[data-drop="${dst}"]`, 'action-link-dst');
+    }
+  } else if (opt.kind === 'activatedAbility' && opt.pos) {
+    mark(`[data-src="${a}:${opt.pos.zone}:${opt.pos.index}"]`, 'action-link-src');
+  } else if (opt.kind === 'oshiSkill') {
+    const sideEl = sideElFor(a);
+    sideEl?.querySelector('.zone.oshi .card')?.classList.add('action-link-src');
+  } else if ((pending.type === 'attachCheer' || pending.type === 'attachLifeCheer') && opt.pos) {
+    mark(`[data-drop="${a}:mem:${opt.pos.zone}:${opt.pos.index}"]`, 'action-link-dst');
+  } else if (pending.type === 'performance' && opt.kind === 'art' && opt.target) {
+    mark(`[data-src="${a}:${opt.zone}:0"]`, 'action-link-src');
+    mark(`[data-drop="${o}:mem:${opt.target.zone}:${opt.target.index || 0}"]`, 'action-link-dst');
+  }
+}
+
+/** 左クリック選択モード（移動先ハイライト）を解除 */
+function clearClickSelection() {
+  selectedClickSrc = null;
+  for (const el of document.querySelectorAll('.click-selected, .click-drop-ok')) {
+    el.classList.remove('click-selected', 'click-drop-ok');
+  }
+  clearActionLinks();
+}
+
+/** 指定 src で現在実行可能な選択肢を抽出（人間手番のみ） */
+function executableOptionsForSrc(src, extraMeta = null) {
+  const s = engine?.state;
+  const pending = s?.pending;
+  if (!pending || pending.player == null) return [];
+  if (aiEnabled(pending.player)) return [];
+  if (online.isOnline && (online.isSpectator || online.responsibleIdx(s) !== online.myIdx)) return [];
+  const list = [];
+  for (const opt of pending.options || []) {
+    const dndInfo = optionDnD(pending, opt);
+    if (dndInfo && dndInfo.src === src) {
+      list.push(opt);
+    } else if (
+      extraMeta?.kind === 'holomem' &&
+      opt.kind === 'activatedAbility' &&
+      pending.player === extraMeta.sideIdx &&
+      opt.pos?.zone === extraMeta.zone &&
+      opt.pos?.index === extraMeta.index
+    ) {
+      list.push(opt);
+    }
+  }
+  return list;
+}
+
+/** ホロメン詳細インスペクタ向け: 現在の継続効果・修正内訳配列 */
+function buildHolomemModifiers(holomem, sideIdx, zone) {
+  const s = engine?.state;
+  const fxSys = engine?.effects;
+  if (!s || !fxSys || !holomem) return [];
+  const items = [];
+  const baseHp = holomem.stack[0]?.hp ?? 0;
+  const effHp = engine.effectiveHp(holomem);
+  if (effHp !== baseHp) {
+    const diff = effHp - baseHp;
+    items.push({
+      tone: diff > 0 ? 'pos' : 'neg',
+      label: `最大HP ${diff > 0 ? '+' : ''}${diff}`,
+      detail: `基礎 ${baseHp} → 現在 ${effHp}`,
+    });
+  }
+  const artsMod = fxSys.artsBonus?.(holomem, sideIdx) || 0;
+  if (artsMod !== 0) {
+    items.push({
+      tone: artsMod > 0 ? 'pos' : 'neg',
+      label: `アーツ ${artsMod > 0 ? '+' : ''}${artsMod}`,
+      detail: '継続効果・装着サポート等によるアーツ修正',
+    });
+  }
+  const artRecv = fxSys.damageReceivedDelta?.(holomem, zone, 'arts', null) || 0;
+  if (artRecv !== 0) {
+    items.push({
+      tone: artRecv < 0 ? 'pos' : 'neg',
+      label: `被アーツダメ ${artRecv > 0 ? '+' : ''}${artRecv}`,
+      detail: artRecv < 0 ? 'アーツダメージ軽減中' : '受けるアーツダメージ増加中',
+    });
+  }
+  const spRecv = fxSys.damageReceivedDelta?.(holomem, zone, 'special', null) || 0;
+  if (spRecv !== 0) {
+    items.push({
+      tone: spRecv < 0 ? 'pos' : 'neg',
+      label: `被特殊ダメ ${spRecv > 0 ? '+' : ''}${spRecv}`,
+      detail: spRecv < 0 ? '特殊ダメージ軽減中' : '受ける特殊ダメージ増加中',
+    });
+  }
+  const imm = fxSys.damageImmuneInfo?.(holomem, zone, 'arts', null);
+  if (imm?.immune) {
+    items.push({ tone: 'gold', label: 'ダメージ免疫', detail: imm.reason || '効果によりダメージを受けない' });
+  }
+  if (zone === 'center') {
+    const baseBaton = holomem.stack[0]?.batonTouch || [];
+    const effBaton = engine._effectiveBatonCost(holomem, baseBaton, sideIdx) || [];
+    if (effBaton.length !== baseBaton.length) {
+      const diff = effBaton.length - baseBaton.length;
+      items.push({
+        tone: diff < 0 ? 'pos' : 'neg',
+        label: `バトン ${diff > 0 ? '+' : ''}${diff}`,
+        detail: `必要エール ${baseBaton.length}個 → ${effBaton.length}個`,
+      });
+    }
+  }
+  if (isFrontlineMoveBlocked(s, holomem, sideIdx)) {
+    items.push({ tone: 'neg', label: '移動不可', detail: '前衛からのバトンタッチ・交代が禁止' });
+  }
+  const oshiStage = engine._oshiStage?.(sideIdx);
+  if (holomem.skipNextReset || oshiStage?.blocksReset?.(holomem, engine, sideIdx)) {
+    items.push({ tone: 'neg', label: '起きない', detail: '次のリセットステップでアクティブにならない' });
+  }
+  if (fxSys.isAbilityNullified?.(holomem, sideIdx)) {
+    items.push({ tone: 'neg', label: '能力無効', detail: 'このホロメンの能力は無効化中' });
+  }
+  if (fxSys.isTreatedAllColors?.(holomem)) {
+    items.push({ tone: 'gold', label: '全色扱い', detail: 'すべての色を持つホロメンとして扱う' });
+  }
+  return items;
+}
 
 // ============ デッキ選択画面 ============
 
@@ -99,6 +278,11 @@ async function initSetupScreen() {
       if (hasLast && s.key === last) opt.selected = true;
       select.appendChild(opt);
     }
+    const previewId = id === 'deck-p1' ? 'deck-preview-p1' : 'deck-preview-p2';
+    const previewEl = document.getElementById(previewId);
+    const refreshPreview = () => loadAndRenderDeckPreview(previewEl, select.value, lib);
+    select.addEventListener('change', refreshPreview);
+    refreshPreview();
   }
   document.getElementById('start-button').addEventListener('click', startGame);
 
@@ -158,22 +342,21 @@ async function startGame(opts = {}) {
       errBox.textContent = errors.join('\n');
       return;
     }
-    // 最新コードの反映: 主要スクリプト＋このデッキで使うカード定義が更新されていたら、
-    // リロードして最新コードで自動再開する（autostart・リプレイ再生・リロード後の再開中はスキップ）。
+    // 最新コードの反映チェックは対戦開始をブロックしない非同期軽量実行にする
+    // （更新が見つかった場合のみ控えめなバナーで再読み込みを案内）
     const isAutostart = opts.isReplay || opts.online || new URLSearchParams(location.search).has('autostart')
       || new URLSearchParams(location.search).has('replay') || new URLSearchParams(location.search).has('applied');
+    const deckNumbers = [...Object.keys(map1), ...Object.keys(map2)]
+      .map((id) => lib.get(id)?.number)
+      .filter(Boolean);
     if (!isAutostart && !resumingStart) {
-      const deckNumbers = [...Object.keys(map1), ...Object.keys(map2)]
-        .map((id) => lib.get(id)?.number)
-        .filter(Boolean);
-      const stamps = await collectBuildStamps(deckNumbers);
-      if (buildChangedAndStore(stamps)) {
-        sessionStorage.setItem('bsv2_pendingStart', JSON.stringify({
-          p1: key1, p2: key2, seed: document.getElementById('seed-input').value,
-        }));
-        location.reload();
-        return;
-      }
+      checkBuildUpdatesAsync(deckNumbers, () => {
+        const banner = document.getElementById('update-banner');
+        if (banner) {
+          banner.hidden = false;
+          banner.classList.add('show');
+        }
+      });
     }
     // 正常に組めたデッキを「前回使用」として記憶（次回の初期選択に使う）。リプレイ再生では記憶しない（設定を汚さない）。
     if (!opts.isReplay && !opts.online && key1 && key2) saveSettings({ lastDeckP1: key1, lastDeckP2: key2 });
@@ -205,8 +388,13 @@ async function startGame(opts = {}) {
     online.setOnline(!!opts.online);
     aiAgents[0] = aiAgents[1] = null; // 新規対局ごとにAIインスタンスとBeliefキャッシュを初期化
     fx.resetForNewGame(); // 対戦開始の先攻/後攻アナウンスを新規対局ごとに出し直す
+    renderedLogCount = 0;
+    renderedFirstLog = '';
+    clearClickSelection();
+    closeChooser();
     updateModeUI(); // モード（ソロ/観戦再生/オンライン）に応じて設定UIを出し分ける
     engine.start();
+    updateBoardScale();
     // 詳細ログ用: 各プレイヤーが「人間 / CPU(難易度・探索方式)」のどれかを記録
     for (let i = 0; i < 2; i++) {
       engine.state.detailLogs.push(`[プレイヤー${i + 1}] = ${describePlayerMode(i)}`);
@@ -249,6 +437,7 @@ function updateModeUI() {
   setSec('difficulty-buttons', mode === 'solo');
   setSec('lookahead-turns-buttons', mode === 'solo');
   setSec('show-eval-buttons', mode === 'solo');
+  setSec('hotseat-view-buttons', mode === 'solo');
   setSec('confirm-optional-buttons', mode !== 'replay');       // ソロ・オンラインは表示、再生は隠す
   setSec('pause-speed-buttons', mode !== 'online');            // ソロ・再生は表示、オンラインは隠す
   // ボタン可視性
@@ -407,6 +596,10 @@ function undoOneMove() {
   fx.syncAfterUndo(fresh.state);
   lastChoicePending = null;
   selectedChoiceId = null;
+  renderedLogCount = 0;
+  renderedFirstLog = '';
+  clearClickSelection();
+  closeChooser();
   render();
   return true;
 }
@@ -522,6 +715,72 @@ function oshiSkillActions(sideIdx) {
 const hooks = {
   onInspect: (data) => showInspector(data),
   onArchive: (sideIdx) => showArchive(engine.state.players[sideIdx]),
+  previewSummary: (card) => cardPreviewSummary(card),
+  holomemModifiers: (holomem, sideIdx, zone) => buildHolomemModifiers(holomem, sideIdx, zone),
+  effectiveBaton: (holomem, sideIdx) => engine._effectiveBatonCost(holomem, holomem.stack[0].batonTouch || [], sideIdx) || [],
+  // 左クリック: 実行可能アクションがあればコンテキストメニュー＆移動先ハイライト、無ければ詳細インスペクタ
+  onCardClick: ({ kind, sideIdx, zone, index, src, event, el, detail }) => {
+    const chooser = document.getElementById('chooser');
+    if (selectedClickSrc === src && chooser?.style.display !== 'none') {
+      closeChooser();
+      clearClickSelection();
+      return;
+    }
+    const opts = executableOptionsForSrc(src, { kind, sideIdx, zone, index });
+    if (opts.length === 0) {
+      closeChooser();
+      clearClickSelection();
+      showInspector(detail);
+      return;
+    }
+    clearClickSelection();
+    selectedClickSrc = src;
+    el.classList.add('click-selected');
+    // 有効ドロップ先も光らせ、直接盤面クリックでも実行できるようにする
+    const pending = engine?.state.pending;
+    const dstSet = new Set();
+    for (const opt of opts) {
+      const info = optionDnD(pending, opt);
+      for (const d of info?.dsts || []) {
+        if (!d.endsWith(':zone:table')) dstSet.add(d);
+      }
+    }
+    for (const dst of dstSet) {
+      document.querySelector(`[data-drop="${dst}"]`)?.classList.add('click-drop-ok');
+    }
+    // コンテキスト行動メニューを構築（hpText / cheerCount 識別ミニタグ付き + 詳細ボタン）
+    const menuOpts = opts.map((opt) => {
+      if (opt.artMeta) return opt;
+      const meta = [];
+      if (opt.hpText) meta.push(`HP ${escapeText(opt.hpText)}`);
+      if (opt.cheerCount > 0) meta.push(`エール${opt.cheerCount}`);
+      return {
+        ...opt,
+        html: meta.length
+          ? `<div class="chooser-opt-label">${escapeText(opt.label)}</div><div class="chooser-opt-meta">${meta.join(' ・ ')}</div>`
+          : undefined,
+      };
+    });
+    menuOpts.push({ separator: true });
+    menuOpts.push({ label: 'ℹ カード詳細を見る（右クリックでも可）', className: 'chooser-inspect-item', run: () => showInspector(detail) });
+    const rect = el.getBoundingClientRect();
+    showChooser(
+      event?.clientX || rect.right + 6,
+      event?.clientY || rect.top,
+      menuOpts,
+      '',
+      (id) => {
+        clearClickSelection();
+        engine?.apply(id);
+      },
+      {
+        sourceKey: src,
+        onHover: (opt) => highlightActionOption(opt),
+        onLeave: () => clearActionLinks(),
+        onClose: () => clearClickSelection(),
+      },
+    );
+  },
   // HP表示は装着カード等の修正込みの実効値を使う（基礎HPだと「0なのに生きてる」表示になる）
   effectiveHp: (holomem) => engine.effectiveHp(holomem),
   // 継続効果・装着・アウラ等によるアーツ補正（±N）。盤面でアーツが盛られているか可視化する
@@ -531,6 +790,102 @@ const hooks = {
     const base = holomem.stack[0].batonTouch || [];
     const eff = engine._effectiveBatonCost(holomem, base, sideIdx) || [];
     return eff.length - base.length;
+  },
+  // 継続効果・状態バッジ（読み取り専用）
+  statusBadges: (holomem, sideIdx, zone, index) => {
+    const items = [];
+    const s = engine?.state;
+    const fxSys = engine?.effects;
+    if (!s || !fxSys) return items;
+
+    // ダメージ免疫
+    const imm = fxSys.damageImmuneInfo?.(holomem, zone, 'arts', null);
+    if (imm?.immune) {
+      items.push({
+        cls: 'status-pill st-immune',
+        text: '✨無敵',
+        title: `ダメージ免疫: ${imm.reason || '効果による免疫'}`,
+      });
+    }
+
+    // 被ダメージ軽減 / 増加（アーツ優先、なければ特殊ダメ確認）
+    let dmgDelta = fxSys.damageReceivedDelta?.(holomem, zone, 'arts', null) || 0;
+    let dmgScope = 'アーツ';
+    if (dmgDelta === 0) {
+      dmgDelta = fxSys.damageReceivedDelta?.(holomem, zone, 'special', null) || 0;
+      dmgScope = '特殊';
+    }
+    if (dmgDelta < 0) {
+      items.push({
+        cls: 'status-pill st-shield',
+        text: `🛡${dmgDelta}`,
+        title: `受ける${dmgScope}ダメージ ${dmgDelta}`,
+      });
+    } else if (dmgDelta > 0) {
+      items.push({
+        cls: 'status-pill st-vuln',
+        text: `💥+${dmgDelta}`,
+        title: `受ける${dmgScope}ダメージ +${dmgDelta}`,
+      });
+    }
+
+    // 前衛移動禁止
+    if (isFrontlineMoveBlocked(s, holomem, sideIdx)) {
+      items.push({
+        cls: 'status-pill st-lock',
+        text: '🔒移動不可',
+        title: '前衛からの移動（バトンタッチ・交代等）が禁止されています',
+      });
+    }
+
+    // 次リセットでアクティブにならない
+    const oshiStage = engine._oshiStage?.(sideIdx);
+    if (holomem.skipNextReset || oshiStage?.blocksReset?.(holomem, engine, sideIdx)) {
+      items.push({
+        cls: 'status-pill st-sleep',
+        text: '💤起きない',
+        title: '次のリセットステップでアクティブになりません',
+      });
+    }
+
+    // 能力無効
+    if (fxSys.isAbilityNullified?.(holomem, sideIdx)) {
+      items.push({
+        cls: 'status-pill st-nullify',
+        text: '🚫無効',
+        title: 'このホロメンの能力は無効化されています',
+      });
+    }
+
+    // 全色扱い
+    if (fxSys.isTreatedAllColors?.(holomem)) {
+      items.push({
+        cls: 'status-pill st-allcolor',
+        text: '🌈全色',
+        title: 'すべての色を持つホロメンとして扱われます',
+      });
+    }
+
+    // 起動型能力所持
+    const abilityNames = [];
+    for (const card of [holomem.stack[0], ...(holomem.attachments || [])]) {
+      const abs = engine.registry?.get?.(card?.number)?.activatedAbilities;
+      if (Array.isArray(abs)) {
+        for (const ab of abs) abilityNames.push(ab.name || card.name);
+      }
+    }
+    if (abilityNames.length > 0) {
+      const ready = s.pending?.type === 'main' && s.pending.player === sideIdx
+        && (s.pending.options || []).some((o) =>
+          o.kind === 'activatedAbility' && o.pos?.zone === zone && o.pos?.index === index);
+      items.push({
+        cls: `status-pill st-activated${ready ? ' is-ready' : ''}`,
+        text: '⚡起動',
+        title: `起動型能力: ${abilityNames.join(' / ')}${ready ? '（現在発動可）' : ''}`,
+      });
+    }
+
+    return items;
   },
   // 推しホロメンカード: スキル発動可能なら光らせ、クリックでその場から発動できる
   oshiCanAct: (sideIdx) => oshiSkillActions(sideIdx).length > 0,
@@ -550,8 +905,13 @@ const hooks = {
       : '';
     showChooser(ev.clientX, ev.clientY, [
       ...acts,
-      { label: '📄 カード詳細を見る', run: () => showInspector(detail) },
-    ], info, (id) => engine?.apply(id));
+      { separator: true },
+      { label: 'ℹ カード詳細を見る', className: 'chooser-inspect-item', run: () => showInspector(detail) },
+    ], info, (id) => engine?.apply(id), {
+      onHover: (opt) => highlightActionOption(opt),
+      onLeave: () => clearActionLinks(),
+      onClose: () => clearActionLinks(),
+    });
   },
 };
 
@@ -595,21 +955,192 @@ function handleStepPause(s) {
 
 // ============ 描画 ============
 
+/** ターン権ステータスHUD（LIMITED / コラボ / バトン / 推しスキル / SPスキル） */
+function renderTurnRightsHud(s) {
+  const hud = document.getElementById('turn-rights-hud');
+  if (!hud) return;
+  hud.innerHTML = '';
+  const order = [boardViewIdx, 1 - boardViewIdx];
+  for (let oi = 0; oi < order.length; oi++) {
+    const idx = order[oi];
+    const p = s.players[idx];
+    if (!p) continue;
+    if (oi > 0) {
+      const sep = document.createElement('span');
+      sep.className = 'rights-sep';
+      sep.textContent = '|';
+      hud.appendChild(sep);
+    }
+    const group = document.createElement('div');
+    group.className = `rights-group p${idx + 1}${s.turnPlayer === idx ? ' is-turn' : ''}`;
+    group.dataset.playerIdx = String(idx);
+
+    const tag = document.createElement('span');
+    tag.className = 'rights-player';
+    tag.textContent = `P${idx + 1}${oi === 0 ? '自' : '相'}`;
+    tag.title = `${p.name}${s.turnPlayer === idx ? '（現在のターン）' : ''}`;
+    group.appendChild(tag);
+
+    const limitedCapVal = engine._limitedCap ? engine._limitedCap(idx) : 1;
+    const limitedUsed = p.limitedPlayedThisTurn || 0;
+    const limitedFirstBlock = s.turn === 1 && idx === s.firstPlayer;
+    const hasNormalOshi = (p.oshi?.oshiSkills || []).some((sk) => !sk.sp);
+    const hasSpOshi = (p.oshi?.oshiSkills || []).some((sk) => sk.sp);
+    const oshiCapVal = engine._oshiSkillCap ? engine._oshiSkillCap(idx) : 1;
+    const oshiUsed = p.usedOshiSkillThisTurn || 0;
+
+    const pills = [
+      {
+        key: 'limited',
+        label: 'LIMITED',
+        state: limitedUsed >= limitedCapVal ? 'used' : (limitedFirstBlock ? 'na' : 'ready'),
+        title: limitedFirstBlock
+          ? '先攻1ターン目は原則LIMITED使用不可'
+          : `LIMITEDサポート: 残り ${Math.max(0, limitedCapVal - limitedUsed)}/${limitedCapVal}`,
+      },
+      {
+        key: 'collab',
+        label: 'コラボ',
+        state: p.usedCollabThisTurn ? 'used' : 'ready',
+        title: p.usedCollabThisTurn ? 'このターン使用済み' : 'このターン未使用',
+      },
+      {
+        key: 'baton',
+        label: 'バトン',
+        state: p.usedBatonTouchThisTurn ? 'used' : 'ready',
+        title: p.usedBatonTouchThisTurn ? 'このターン使用済み' : 'このターン未使用',
+      },
+      {
+        key: 'oshi',
+        label: '推し',
+        state: !hasNormalOshi ? 'na' : (oshiUsed >= oshiCapVal ? 'used' : 'ready'),
+        title: !hasNormalOshi ? '通常の推しスキルなし' : `推しスキル: 残り ${Math.max(0, oshiCapVal - oshiUsed)}/${oshiCapVal}`,
+      },
+      {
+        key: 'sp',
+        label: 'SP',
+        state: !hasSpOshi ? 'na' : (p.usedSpOshiSkillThisGame ? 'used' : 'ready'),
+        isSp: true,
+        title: !hasSpOshi ? 'SP推しスキルなし' : (p.usedSpOshiSkillThisGame ? 'ゲーム中使用済み' : 'ゲーム中1回 未使用'),
+      },
+    ];
+
+    for (const info of pills) {
+      const pill = document.createElement('span');
+      pill.className = `rights-pill ${info.state}${info.isSp ? ' is-sp' : ''}`;
+      pill.dataset.right = info.key;
+      pill.title = `${p.name} - ${info.title}`;
+      const dot = document.createElement('span');
+      dot.className = 'rights-dot';
+      pill.appendChild(dot);
+      pill.appendChild(document.createTextNode(info.label));
+      if (info.state === 'used') {
+        const mark = document.createElement('span');
+        mark.className = 'rights-used-mark';
+        mark.textContent = '済';
+        pill.appendChild(mark);
+      }
+      group.appendChild(pill);
+    }
+    hud.appendChild(group);
+  }
+}
+
+/** 操作可能カード（.can-drag）に「場出し / Bloom / サポート / コラボ / バトン / アーツ可」の枠色・角バッジを付ける */
+function renderActionHighlights(s) {
+  for (const tag of document.querySelectorAll('.act-tag')) tag.remove();
+  for (const el of document.querySelectorAll('.act-place, .act-bloom, .act-support, .act-move, .act-art, .act-cheer, .act-penalty')) {
+    el.classList.remove('act-place', 'act-bloom', 'act-support', 'act-move', 'act-art', 'act-cheer', 'act-penalty');
+  }
+  const pending = s?.pending;
+  if (!pending || (pending.player != null && aiEnabled(pending.player))) return;
+  if (online.isOnline && (online.isSpectator || online.responsibleIdx(s) !== online.myIdx)) return;
+
+  const bySrc = new Map();
+  const addKind = (src, cls, label, priority) => {
+    const prev = bySrc.get(src);
+    if (!prev || priority > prev.priority) {
+      bySrc.set(src, { cls, label, priority, labels: new Set([label]) });
+    } else if (prev) {
+      prev.labels.add(label);
+    }
+  };
+
+  for (const opt of pending.options || []) {
+    const dndInfo = optionDnD(pending, opt);
+    if (!dndInfo) continue;
+    const src = dndInfo.src;
+    if (pending.type === 'placementCenter' || pending.type === 'placementBack') {
+      addKind(src, 'act-place', '場出', 30);
+    } else if (pending.type === 'placementPenalty') {
+      addKind(src, 'act-penalty', '戻す', 20);
+    } else if (pending.type === 'chooseCenter') {
+      addKind(src, 'act-move', '移動', 40);
+    } else if (pending.type === 'attachCheer' || pending.type === 'attachLifeCheer') {
+      addKind(src, 'act-cheer', 'エール', 40);
+    } else if (pending.type === 'main') {
+      if (opt.kind === 'place') addKind(src, 'act-place', '場出', 30);
+      else if (opt.kind === 'bloom') addKind(src, 'act-bloom', 'Bloom', 50);
+      else if (opt.kind === 'support' || opt.kind === 'supportAttach') addKind(src, 'act-support', 'サポ', 35);
+      else if (opt.kind === 'collab') addKind(src, 'act-move', 'コラボ', 40);
+      else if (opt.kind === 'baton') addKind(src, 'act-move', 'バトン', 38);
+    } else if (pending.type === 'performance' && opt.kind === 'art') {
+      addKind(src, 'act-art', 'アーツ', 60);
+    }
+  }
+
+  for (const [src, info] of bySrc.entries()) {
+    const el = document.querySelector(`[data-src="${src}"]`);
+    if (!el || !el.classList.contains('can-drag')) continue;
+    el.classList.add(info.cls);
+    const tag = document.createElement('span');
+    tag.className = `act-tag ${info.cls}`;
+    tag.textContent = info.labels.has('コラボ') && info.labels.has('バトン') ? 'コラボ/バトン' : info.label;
+    el.appendChild(tag);
+  }
+}
+
+/** PC手札のアコーディオン配置（枚数に応じてカード間隔を自動調整し横スクロール無しで一覧化） */
+function updateHandLayout() {
+  const handEl = document.getElementById('hand');
+  if (!handEl) return;
+  if (isMobileLayout()) {
+    handEl.style.removeProperty('--hand-overlap');
+    handEl.classList.remove('is-accordion', 'is-overflow');
+    return;
+  }
+  const cards = handEl.querySelectorAll('.card');
+  const n = cards.length;
+  if (n <= 1) {
+    handEl.style.setProperty('--hand-overlap', '0px');
+    handEl.classList.remove('is-accordion', 'is-overflow');
+    return;
+  }
+  const cardW = cards[0].offsetWidth || (window.innerHeight <= 860 ? 84 : 104);
+  const availW = Math.max(260, Math.min(window.innerWidth - 320 - 36, window.innerWidth * 0.78));
+  const naturalW = n * cardW + (n - 1) * 8;
+  if (naturalW <= availW) {
+    handEl.style.setProperty('--hand-overlap', '0px');
+    handEl.classList.remove('is-accordion', 'is-overflow');
+    return;
+  }
+  const rawStep = (availW - cardW) / (n - 1);
+  const minStep = 34;
+  if (rawStep >= minStep) {
+    handEl.style.setProperty('--hand-overlap', `${(rawStep - cardW).toFixed(1)}px`);
+    handEl.classList.add('is-accordion');
+    handEl.classList.remove('is-overflow');
+  } else {
+    handEl.style.setProperty('--hand-overlap', `${minStep - cardW}px`);
+    handEl.classList.add('is-accordion', 'is-overflow');
+  }
+}
+
 function render() {
   if (!engine) return;
   const s = engine.state;
 
-  // 視点: オンライン対戦者は自分の盤面を手前(下)にする。観戦/ソロはP1が手前。
-  boardViewIdx = (online.isOnline && !online.isSpectator && online.myIdx != null) ? online.myIdx : 0;
-  renderSide(document.getElementById('side-player'), s.players[boardViewIdx], boardViewIdx, hooks);
-  renderSide(document.getElementById('side-opponent'), s.players[1 - boardViewIdx], 1 - boardViewIdx, hooks);
-  fx.notifyTurnChange(s);
-  fx.renderStepBar(s);
-  fx.enqueueStepToasts(s);
-  fx.handleCardReveal(s);
-  fx.handleAttack(s);
-
-  // 手札表示。
+  // 手札表示対象を先に決める。
   //   オンライン対戦者: 常に自分の手札を下に、相手は裏向き。
   //   観戦者: 常にP1を下・P2を上に固定し、両方とも表向き（手番で入れ替わらず見やすい）。
   //   ソロ: 人間が1人ならその人、ホットシートは手番側。
@@ -619,8 +1150,31 @@ function render() {
     : (online.isOnline && !online.isSpectator && online.myIdx != null)
       ? online.myIdx
       : (humans.length === 1 ? humans[0] : (s.pending && s.pending.player != null ? s.pending.player : s.turnPlayer));
+
+  // 視点: オンライン対戦者は自分の盤面を手前(下)にする。
+  //       ホットシート（両者人間・非オンライン・非リプレイ）は「視点固定」OFFなら handPlayer に同期。
+  //       相手側盤面は常に実卓通り 180° 回転表示。
+  const isHotseat = !online.isOnline && !isReplaying && humans.length === 2;
+  boardViewIdx = (online.isOnline && !online.isSpectator && online.myIdx != null)
+    ? online.myIdx
+    : (isHotseat && !getSettings().hotseatFixView)
+      ? handPlayer
+      : 0;
+
+  renderSide(document.getElementById('side-player'), s.players[boardViewIdx], boardViewIdx, hooks);
+  renderSide(document.getElementById('side-opponent'), s.players[1 - boardViewIdx], 1 - boardViewIdx, hooks);
+  clearClickSelection();
+  fx.notifyTurnChange(s);
+  fx.renderStepBar(s);
+  renderTurnRightsHud(s);
+  fx.enqueueStepToasts(s);
+  fx.handleCardReveal(s);
+  fx.handleAttack(s);
+  fx.handleFxEvents(s);
+
   renderHand(document.getElementById('hand'), s.players[handPlayer].hand, handPlayer, hooks);
   renderOppHand(document.getElementById('opp-hand'), s.players[1 - handPlayer].hand, online.isSpectator);
+  updateHandLayout();
 
   // 下の手札が誰のものかを明示（ホットシートの切替に気づける）＋先攻/後攻を常時表示（対局中いつでも確認できる）。
   const ownerTag = document.getElementById('hand-owner');
@@ -629,6 +1183,7 @@ function render() {
   ownerTag.className = handPlayer === 0 ? 'p1' : 'p2';
 
   dnd.wire();
+  renderActionHighlights(s);
   renderStatus(s, handPlayer);
   renderMobileControls(s);
   renderPregameModal(s);
@@ -638,6 +1193,7 @@ function render() {
   renderLog(s);
   renderResult(s);
   updateUndoButton(s);
+  updateBoardScale();
   handleStepPause(s);
   handleAI(s);
 }
@@ -663,24 +1219,42 @@ function renderEffectChoiceModal(s) {
   // AIの選択は表示しない（デッキサーチ候補などの非公開情報が見えてしまうため）
   if (isEffect && aiEnabled(s.pending.player)) isEffect = false;
 
+  // --- スポットライト状態の初期化 ---
+  document.querySelector('.table')?.classList.remove('has-choice-spotlight');
+  document.body.classList.remove('choice-bar-open');
+  for (const pEl of document.querySelectorAll('.choice-pill')) pEl.remove();
+
   // --- エール送り（ライフめくり / エールステップ）も盤面クリックで送り先を選ぶ ---
   // 公開されたエールがどのホロメンに行くかを分かりやすくするため、送り先を金色に光らせる
   const isCheerSend = s.pending?.type === 'attachCheer' || s.pending?.type === 'attachLifeCheer';
   if (isCheerSend && !aiEnabled(s.pending.player)) {
     modal.classList.remove('active');
+    document.querySelector('.table')?.classList.add('has-choice-spotlight');
+    document.body.classList.add('choice-bar-open');
     for (const opt of s.pending.options) {
       if (!opt.pos) continue;
       const el = document.querySelector(`[data-drop="${s.pending.player}:mem:${opt.pos.zone}:${opt.pos.index}"]`);
       if (el) {
         el.classList.add('choice-target');
         el.dataset.choiceId = opt.id;
+        const pill = document.createElement('span');
+        pill.className = 'choice-pill';
+        pill.textContent = '▼ 選択';
+        el.appendChild(pill);
       }
     }
     bar.innerHTML = '';
+    if (s.pending.cheer?.imageUrl) {
+      const thumb = document.createElement('img');
+      thumb.className = 'choice-bar-thumb';
+      thumb.src = s.pending.cheer.imageUrl;
+      thumb.alt = s.pending.cheer.name || 'エール';
+      bar.appendChild(thumb);
+    }
     const label = document.createElement('span');
     const cheerName = s.pending.cheer?.name || 'エール';
     const src = s.pending.type === 'attachLifeCheer' ? 'ライフの ' : '';
-    label.textContent = `🩷 ${src}${cheerName} を送るホロメンを選択（光っているカードをクリック）`;
+    label.textContent = `${src}${cheerName} を送るホロメンを選択`;
     bar.appendChild(label);
     bar.classList.add('active');
     return;
@@ -704,6 +1278,8 @@ function renderEffectChoiceModal(s) {
   // --- 盤面クリック選択（chooseHolomem） ---
   if (kind === 'chooseHolomem') {
     modal.classList.remove('active');
+    document.querySelector('.table')?.classList.add('has-choice-spotlight');
+    document.body.classList.add('choice-bar-open');
     const skipOptions = [];
     for (const opt of s.pending.options) {
       if (!opt.pos) {
@@ -715,11 +1291,24 @@ function renderEffectChoiceModal(s) {
       if (el) {
         el.classList.add('choice-target');
         el.dataset.choiceId = opt.id;
+        const pill = document.createElement('span');
+        pill.className = 'choice-pill';
+        pill.textContent = '▼ 選択';
+        el.appendChild(pill);
       }
     }
     bar.innerHTML = '';
+    const srcMeta = s.pending.request?.sourceMeta;
+    const srcCard = srcMeta?.cardNumber ? lib?.getByNumber(srcMeta.cardNumber) : null;
+    if (srcCard?.imageUrl) {
+      const thumb = document.createElement('img');
+      thumb.className = 'choice-bar-thumb';
+      thumb.src = srcCard.imageUrl;
+      thumb.alt = srcMeta.cardName || srcCard.name || '';
+      bar.appendChild(thumb);
+    }
     const label = document.createElement('span');
-    label.textContent = `👆 ${s.pending.request.title || 'ホロメンを選択'}（光っているカードをクリック）`;
+    label.textContent = `${s.pending.request.title || 'ホロメンを選択'}`;
     bar.appendChild(label);
     for (const opt of skipOptions) {
       const btn = document.createElement('button');
@@ -732,7 +1321,7 @@ function renderEffectChoiceModal(s) {
   }
   bar.classList.remove('active');
 
-  // --- モーダル（chooseCard / confirm 等） ---
+  // --- モーダル（chooseCard / chooseCards / confirm / chooseMode 等） ---
   if (!isEffect) {
     modal.classList.remove('active');
     return;
@@ -745,6 +1334,60 @@ function renderEffectChoiceModal(s) {
     modal.classList.remove('peek');
     document.getElementById('choice-restore').classList.remove('show');
   }
+
+  // 発生源カードヘッダー（全効果モーダル共通）
+  const sourceBox = document.getElementById('choice-source');
+  const sourceMeta = s.pending.request?.sourceMeta;
+  if (sourceBox) {
+    if (sourceMeta && (sourceMeta.cardNumber || sourceMeta.cardName || sourceMeta.category)) {
+      const ownerIdx = sourceMeta.ownerIdx ?? s.pending.player;
+      const srcCard = sourceMeta.cardNumber ? lib?.getByNumber(sourceMeta.cardNumber) : null;
+      const catLabel = CATEGORY_BADGE_LABELS[sourceMeta.category] || sourceMeta.category || '効果';
+      const ownerName = s.players[ownerIdx]?.name || `プレイヤー${ownerIdx + 1}`;
+      sourceBox.className = `choice-source-bar p${ownerIdx + 1}`;
+      sourceBox.innerHTML = '';
+      if (srcCard?.imageUrl) {
+        const img = document.createElement('img');
+        img.src = srcCard.imageUrl;
+        img.alt = sourceMeta.cardName || srcCard.name || '';
+        img.dataset.preview = srcCard.imageUrl;
+        img.dataset.previewName = srcCard.name || sourceMeta.cardName || '';
+        img.dataset.previewSummary = cardPreviewSummary(srcCard);
+        img.addEventListener('contextmenu', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          showInspector({ title: srcCard.name, sections: [{ label: '発生源カード', cards: [srcCard] }] });
+        });
+        sourceBox.appendChild(img);
+      }
+      const metaCol = document.createElement('div');
+      metaCol.className = 'choice-source-info';
+      const topRow = document.createElement('div');
+      topRow.className = 'choice-source-badges';
+      const pBadge = document.createElement('span');
+      pBadge.className = 'source-owner-badge';
+      pBadge.textContent = `P${ownerIdx + 1} ${ownerName}`;
+      const cBadge = document.createElement('span');
+      cBadge.className = `source-cat-badge cat-${sourceMeta.category || 'trigger'}`;
+      cBadge.textContent = catLabel;
+      topRow.appendChild(pBadge);
+      topRow.appendChild(cBadge);
+      metaCol.appendChild(topRow);
+      const nameRow = document.createElement('div');
+      nameRow.className = 'choice-source-name';
+      const cname = sourceMeta.cardName || srcCard?.name || '';
+      nameRow.textContent = (sourceMeta.skillName && sourceMeta.skillName !== cname)
+        ? `${cname} ─ ${sourceMeta.skillName}`
+        : cname;
+      metaCol.appendChild(nameRow);
+      sourceBox.appendChild(metaCol);
+      sourceBox.hidden = false;
+    } else {
+      sourceBox.hidden = true;
+      sourceBox.innerHTML = '';
+    }
+  }
+
   // 複数選択（chooseCards）: トグルで複数選んで確定。選択状態はエンジン側 pending.multiSelect が保持。
   const ms = s.pending.multiSelect || null;
   const countHint = ms ? `（${ms.selected.length}/${ms.min === ms.max ? ms.max : `${ms.min}〜${ms.max}`}枚選択）` : '';
@@ -752,8 +1395,11 @@ function renderEffectChoiceModal(s) {
     `${s.players[s.pending.player].name}: ${s.pending.request.title || '選択してください'}${countHint}`;
   const grid = document.getElementById('choice-grid');
   grid.innerHTML = '';
+  grid.classList.remove('is-option-list');
   const footer = document.getElementById('choice-footer');
   footer.innerHTML = '';
+  footer.classList.remove('is-confirm');
+  const contentBox = document.getElementById('choice-content');
 
   // 確定ボタン。単一選択: カードを選んでから確定。複数選択: 枚数条件を満たしたら確定可。
   const confirmBtn = document.createElement('button');
@@ -774,31 +1420,102 @@ function renderEffectChoiceModal(s) {
   const hasCards = s.pending.options.some((o) => o.card);
   const displayCards = s.pending.request.displayCards || [];
   const isDeckSearch = !!s.pending.request.deckSearch;
+  const isRichOptionList = !hasCards && s.pending.options.some((o) => o.cardNumber || o.categoryLabel);
+  const isConfirmModal = !ms && !hasCards && !isRichOptionList && (
+    kind === 'confirm' || (
+      s.pending.options.length === 2 &&
+      s.pending.options.every((o) => o.id === 'yes' || o.id === 'no')
+    )
+  );
+  contentBox?.classList.toggle('is-confirm', isConfirmModal);
+  footer.classList.toggle('is-confirm', isConfirmModal);
 
-  // --- 上段: 選択可能なカード枠（カード以外の選択肢はフッターのボタンへ） ---
-  for (const opt of s.pending.options) {
-    if (opt.confirm) continue; // 複数選択の確定は専用ボタンで出す
-    if (opt.card) {
-      const selected = ms ? ms.selected.includes(opt.id) : (selectedChoiceId === opt.id);
-      const c = document.createElement('div');
-      c.className = 'archive-grid-card selectable' + (selected ? ' selected' : '');
-      c.innerHTML = `<img src="${opt.card.imageUrl || ''}" alt="${escapeText(opt.card.name)}" loading="lazy"><div>${escapeText(opt.card.name)}</div>`;
-      c.addEventListener('click', () => {
-        if (ms) {
-          engine.apply(opt.id); // トグル（エンジンが選択状態を保持→再描画）
-        } else {
-          selectedChoiceId = opt.id;
-          for (const el of grid.querySelectorAll('.selected')) el.classList.remove('selected');
-          c.classList.add('selected');
-          confirmBtn.disabled = false;
-        }
-      });
-      grid.appendChild(c);
-    } else {
+  const wireCardPreviewAndInspect = (el, card, sectionLabel) => {
+    el.dataset.preview = card.imageUrl || '';
+    el.dataset.previewName = card.name || '';
+    el.dataset.previewSummary = cardPreviewSummary(card);
+    el.addEventListener('contextmenu', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      showInspector({ title: card.name, sections: [{ label: sectionLabel, cards: [card] }] });
+    });
+  };
+
+  if (isRichOptionList) {
+    // 同時誘発の解決順選択など: サムネイル・種別バッジ付きボタンリスト
+    grid.classList.add('is-option-list');
+    s.pending.options.forEach((opt, idx) => {
+      const cardObj = opt.cardNumber ? lib?.getByNumber(opt.cardNumber) : null;
       const btn = document.createElement('button');
-      btn.textContent = opt.label;
+      btn.type = 'button';
+      btn.className = 'choice-order-option';
+      if (cardObj) wireCardPreviewAndInspect(btn, cardObj, '誘発能力の発生源');
+      const numEl = document.createElement('span');
+      numEl.className = 'order-idx';
+      numEl.textContent = String(idx + 1);
+      btn.appendChild(numEl);
+      if (cardObj?.imageUrl) {
+        const img = document.createElement('img');
+        img.src = cardObj.imageUrl;
+        img.alt = opt.cardName || cardObj.name || '';
+        btn.appendChild(img);
+      }
+      const txtWrap = document.createElement('div');
+      txtWrap.className = 'order-text';
+      if (opt.categoryLabel) {
+        const badge = document.createElement('span');
+        badge.className = 'order-cat';
+        badge.textContent = opt.categoryLabel;
+        txtWrap.appendChild(badge);
+      }
+      const lbl = document.createElement('div');
+      lbl.className = 'order-label';
+      lbl.textContent = opt.label;
+      txtWrap.appendChild(lbl);
+      btn.appendChild(txtWrap);
       btn.addEventListener('click', () => engine.apply(opt.id));
-      footer.appendChild(btn);
+      grid.appendChild(btn);
+    });
+  } else {
+    // --- 上段: 選択可能なカード枠（カード以外の選択肢はフッターのボタンへ） ---
+    for (const opt of s.pending.options) {
+      if (opt.confirm) continue; // 複数選択の確定は専用ボタンで出す
+      if (opt.card) {
+        const selected = ms ? ms.selected.includes(opt.id) : (selectedChoiceId === opt.id);
+        const c = document.createElement('div');
+        c.className = 'archive-grid-card selectable' + (selected ? ' selected' : '');
+        c.innerHTML = `<img src="${opt.card.imageUrl || ''}" alt="${escapeText(opt.card.name)}" loading="lazy">${buildCardMiniBadgesHtml(opt.card)}<div class="archive-card-name">${escapeText(opt.card.name)}</div>`;
+        wireCardPreviewAndInspect(c, opt.card, '選択候補');
+        c.addEventListener('click', () => {
+          if (ms) {
+            engine.apply(opt.id); // トグル（エンジンが選択状態を保持→再描画）
+          } else {
+            selectedChoiceId = opt.id;
+            for (const el of grid.querySelectorAll('.selected')) el.classList.remove('selected');
+            c.classList.add('selected');
+            confirmBtn.disabled = false;
+          }
+        });
+        if (!ms) {
+          c.addEventListener('dblclick', (ev) => {
+            ev.preventDefault();
+            hidePreview();
+            engine.apply(opt.id);
+          });
+        }
+        grid.appendChild(c);
+      } else {
+        const btn = document.createElement('button');
+        btn.textContent = opt.label;
+        if (isConfirmModal) {
+          const isYes = opt.id === 'yes' || /^(発動する|はい|使う|行う|する|OK)/.test(opt.label || '');
+          const isNo = opt.id === 'no' || /^(発動しない|いいえ|使わない|やめる|しない|スキップ)/.test(opt.label || '');
+          if (isYes) btn.classList.add('choice-btn-primary');
+          else if (isNo) btn.classList.add('choice-btn-secondary');
+        }
+        btn.addEventListener('click', () => engine.apply(opt.id));
+        footer.appendChild(btn);
+      }
     }
   }
   if (ms || hasCards) footer.appendChild(confirmBtn);
@@ -822,7 +1539,8 @@ function renderEffectChoiceModal(s) {
     for (const card of displayCards) {
       const c = document.createElement('div');
       c.className = 'archive-grid-card display-only';
-      c.innerHTML = `<img src="${card.imageUrl || ''}" alt="${escapeText(card.name)}" loading="lazy"><div>${escapeText(card.name)}</div>`;
+      c.innerHTML = `<img src="${card.imageUrl || ''}" alt="${escapeText(card.name)}" loading="lazy">${buildCardMiniBadgesHtml(card)}<div class="archive-card-name">${escapeText(card.name)}</div>`;
+      wireCardPreviewAndInspect(c, card, 'デッキ内確認');
       grid.appendChild(c);
     }
   }
@@ -913,6 +1631,9 @@ function renderPregameModal(s) {
   body.innerHTML = '';
   actions.innerHTML = '';
 
+  const content = document.getElementById('pregame-content');
+  content?.classList.toggle('is-mulligan', pending.type === 'redraw');
+
   if (pending.type === 'chooseFirstPlayer') {
     // 両者AI（人間の操作者がいない）の場合は自動でランダム決定
     if (aiEnabled(0) && aiEnabled(1)) { engine.apply('random'); return; }
@@ -927,16 +1648,23 @@ function renderPregameModal(s) {
     }
   } else { // redraw
     const p = s.players[pending.player];
-    title.textContent = `🃏 ${p.name}：最初の手札`;
-    body.innerHTML = '<div class="pregame-note">この手札で対戦を始めますか？「引き直す」を選ぶと、手札を全てデッキに戻してシャッフルし、引き直します（このターンに1回だけ）。</div>';
+    title.textContent = `🃏 ${p.name}：最初の手札（${p.hand.length}枚）`;
+    body.innerHTML = '<div class="pregame-note">この手札で対戦を始めますか？「引き直す」を選ぶと、手札を全てデッキに戻してシャッフルし、引き直します（このターンに1回だけ）。<br><span class="pregame-subnote">※ カードにカーソルを合わせると拡大プレビュー、右クリックで詳細確認</span></div>';
     const hand = document.createElement('div');
     hand.className = 'pregame-hand';
     for (const c of p.hand) {
-      const img = document.createElement('img');
-      img.src = c.imageUrl || '';
-      img.alt = c.name;
-      img.loading = 'lazy';
-      hand.appendChild(img);
+      const wrap = document.createElement('div');
+      wrap.className = 'pregame-card';
+      wrap.dataset.preview = c.imageUrl || '';
+      wrap.dataset.previewName = c.name || '';
+      wrap.dataset.previewSummary = cardPreviewSummary(c);
+      wrap.innerHTML = `<img src="${c.imageUrl || ''}" alt="${escapeText(c.name)}" loading="lazy">${buildCardMiniBadgesHtml(c)}`;
+      wrap.addEventListener('contextmenu', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        showInspector({ title: c.name, sections: [{ label: '最初の手札', cards: [c] }] });
+      });
+      hand.appendChild(wrap);
     }
     body.appendChild(hand);
     for (const opt of pending.options) {
@@ -1077,6 +1805,27 @@ function renderActions(s) {
     btn.appendChild(span);
   };
 
+  const wireHoverLink = (btn, opt) => {
+    btn.addEventListener('mouseenter', () => highlightActionOption(opt));
+    btn.addEventListener('focus', () => highlightActionOption(opt));
+    btn.addEventListener('mouseleave', () => clearActionLinks());
+    btn.addEventListener('blur', () => clearActionLinks());
+  };
+
+  // パフォーマンスステップのアーツは予測ダメージ・撃破予測リッチUIで常に表示
+  const artOptions = s.pending.type === 'performance'
+    ? s.pending.options.filter((opt) => opt.kind === 'art')
+    : [];
+  for (const opt of artOptions) {
+    const btn = document.createElement('button');
+    btn.className = 'art-option-btn' + (opt.artMeta?.predictedLethal ? ' is-lethal' : '');
+    btn.innerHTML = formatArtMetaHtml(opt);
+    appendEval(btn, opt);
+    wireHoverLink(btn, opt);
+    btn.addEventListener('click', () => { clearActionLinks(); engine.apply(opt.id); });
+    box.appendChild(btn);
+  }
+
   // D&D で操作できない選択肢（パス・引き直し・推しスキル等）はボタンで出す
   const buttonOptions = s.pending.options.filter((opt) => !optionDnD(s.pending, opt));
   for (const opt of buttonOptions) {
@@ -1084,12 +1833,14 @@ function renderActions(s) {
     btn.textContent = opt.label;
     if (opt.kind === 'pass' || opt.id === 'done' || opt.id === 'no') btn.classList.add('pass-btn');
     appendEval(btn, opt);
-    btn.addEventListener('click', () => engine.apply(opt.id));
+    wireHoverLink(btn, opt);
+    btn.addEventListener('click', () => { clearActionLinks(); engine.apply(opt.id); });
     box.appendChild(btn);
   }
 
   // フォールバック: 全選択肢をボタンで表示するトグル（D&Dが効かない環境用）
-  const dndCount = s.pending.options.length - buttonOptions.length;
+  const dndRest = s.pending.options.filter((opt) => optionDnD(s.pending, opt) && !artOptions.includes(opt));
+  const dndCount = dndRest.length;
   if (dndCount > 0) {
     const toggle = document.createElement('button');
     toggle.className = 'toggle-all';
@@ -1100,30 +1851,66 @@ function renderActions(s) {
     });
     box.appendChild(toggle);
     if (showAllActions) {
-      for (const opt of s.pending.options) {
-        if (!optionDnD(s.pending, opt)) continue;
+      for (const opt of dndRest) {
         const btn = document.createElement('button');
         btn.textContent = opt.label;
         appendEval(btn, opt);
-        btn.addEventListener('click', () => engine.apply(opt.id));
+        wireHoverLink(btn, opt);
+        btn.addEventListener('click', () => { clearActionLinks(); engine.apply(opt.id); });
         box.appendChild(btn);
       }
     }
   }
 }
 
+function buildLogRow(line) {
+  const div = document.createElement('div');
+  div.className = 'log-row';
+  if (line.startsWith('――')) div.classList.add('turn-line');
+  else if (line.startsWith('TODO')) div.classList.add('todo-line');
+  else if (line.startsWith('【')) div.classList.add('log-step');
+  else if (/ダウン！|ダウンさせた|ライフダメージ/.test(line)) div.classList.add('log-down');
+  else if (/ダメージ/.test(line)) div.classList.add('log-damage');
+  else if (/サポート|推しスキル|ブルームエフェクト|コラボエフェクト|起動/.test(line)) div.classList.add('log-skill');
+  else if (/にBloom/.test(line)) div.classList.add('log-bloom');
+  else if (/ドロー|サーチ|手札に/.test(line)) div.classList.add('log-draw');
+  else if (/エール/.test(line)) div.classList.add('log-cheer');
+
+  const pm = /^(プレイヤー[12]|P[12]):\s?(.*)$/.exec(line);
+  if (pm && !div.classList.contains('turn-line')) {
+    const tag = document.createElement('span');
+    tag.className = pm[1].includes('2') ? 'log-actor p2' : 'log-actor p1';
+    tag.textContent = pm[1].includes('2') ? 'P2' : 'P1';
+    div.appendChild(tag);
+    div.appendChild(document.createTextNode(pm[2]));
+  } else {
+    div.textContent = line;
+  }
+  return div;
+}
+
 function renderLog(s) {
   const box = document.getElementById('log');
-  const lines = s.logs.slice(-60);
-  box.innerHTML = '';
-  for (const line of lines) {
-    const div = document.createElement('div');
-    if (line.startsWith('――')) div.className = 'turn-line';
-    if (line.startsWith('TODO')) div.className = 'todo-line';
-    div.textContent = line;
-    box.appendChild(div);
+  if (!box) return;
+  const logs = s.logs || [];
+  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 48;
+  const firstLine = logs[0] || '';
+  const needFullRebuild = logs.length < renderedLogCount || firstLine !== renderedFirstLog || renderedLogCount === 0;
+  if (needFullRebuild) {
+    box.innerHTML = '';
+    const frag = document.createDocumentFragment();
+    for (const line of logs) frag.appendChild(buildLogRow(line));
+    box.appendChild(frag);
+    renderedLogCount = logs.length;
+    renderedFirstLog = firstLine;
+    box.scrollTop = box.scrollHeight;
+  } else if (logs.length > renderedLogCount) {
+    const frag = document.createDocumentFragment();
+    for (let i = renderedLogCount; i < logs.length; i++) frag.appendChild(buildLogRow(logs[i]));
+    box.appendChild(frag);
+    renderedLogCount = logs.length;
+    if (nearBottom) box.scrollTop = box.scrollHeight;
   }
-  box.scrollTop = box.scrollHeight;
 }
 
 function renderResult(s) {
@@ -1161,7 +1948,23 @@ let aiBusy = false; // AI処理中フラグ。apply中の再入render→handleAI
 // 「手動」はステップ境界だけ手動送りにするモードで、CPUの各決定（配置/ブルーム/攻撃など）はステップ境界ではないため
 // 自動で進む必要がある→0にはせず普通速度にする（CPUが止まらないように）。
 const AI_DELAYS = { fast: 150, normal: 600, slow: 1200, manual: 600 };
-function aiDelayMs() { return AI_DELAYS[getSettings().stepSpeed] ?? 600; }
+const AI_DELAY_MULTIPLIERS = {
+  routine: 0.72,
+  effect: 1.55,
+  attack: 1.85,
+  impact: 2.25,
+};
+function aiDelayMs(weight = 'routine') {
+  const speed = getSettings().stepSpeed;
+  const base = AI_DELAYS[speed] ?? 600;
+  if (speed === 'fast') {
+    // 高速モードでも最低限のテンポを維持しつつ微調整
+    const fastMap = { routine: 130, effect: 200, attack: 260, impact: 320 };
+    return fastMap[weight] ?? base;
+  }
+  const mult = AI_DELAY_MULTIPLIERS[weight] ?? 1;
+  return Math.round(base * mult);
+}
 
 function normalizeDifficulty(val) {
   if (!val) return null;
@@ -1263,6 +2066,7 @@ function handleAI(s) {
   const idx = s.pending.player;
   if (!aiEnabled(idx)) return;
   if (aiTimer || aiBusy) return; // 既に予約済み／処理中なら何もしない（再入で古いタイマーを増やさない）
+  const weight = fx.consumeEventWeight();
   const pendingRef = s.pending;
   aiTimer = setTimeout(() => {
     aiTimer = null;
@@ -1290,7 +2094,7 @@ function handleAI(s) {
     }
     // 最終局面でAIの手番が続くなら、ここで次の1手を予約する（再入renderには予約させない）
     if (engine && engine.state.pending && engine.state.phase !== 'ended') handleAI(engine.state);
-  }, aiDelayMs());
+  }, aiDelayMs(weight));
 }
 
 // ============ 設定パネル ============
@@ -1358,6 +2162,15 @@ function setupSettingsPanel() {
     if (engine) render(); // 即反映
   });
 
+  // ホットシート視点（人間 vs 人間: 手番同期 / 視点固定）
+  document.getElementById('hotseat-view-buttons')?.addEventListener('click', (e) => {
+    const v = e.target.dataset?.hotseatView;
+    if (!v) return;
+    saveSettings({ hotseatFixView: v === 'fixed' });
+    refreshSettingsUI();
+    if (engine) render(); // 即反映
+  });
+
   // AI適用（CPUが操作するプレイヤーの切り替え）
   document.getElementById('ai-buttons').addEventListener('click', (e) => {
     const idx = e.target.dataset?.ai;
@@ -1370,10 +2183,15 @@ function setupSettingsPanel() {
     if (engine) render(); // AIループを起動
   });
 
-  // 投了
-  const doConcede = (idx) => {
+  // 投了（アプリ内確認モーダル）
+  const doConcede = async (idx) => {
     if (!engine) return;
-    if (!confirm(`プレイヤー${idx + 1}が投了します。よろしいですか？`)) return;
+    const ok = await showConfirmModal(`プレイヤー${idx + 1}が投了します。よろしいですか？`, {
+      okText: '投了する',
+      cancelText: 'キャンセル',
+      danger: true,
+    });
+    if (!ok || !engine) return;
     if (online.isOnline) online.concede(); // オンラインは手ログ経由で全員に同期
     else engine.concede(idx);
     document.getElementById('settings-panel').classList.remove('open');
@@ -1382,11 +2200,14 @@ function setupSettingsPanel() {
   document.getElementById('concede-p2-button').addEventListener('click', () => doConcede(1));
   document.getElementById('online-leave-button')?.addEventListener('click', () => online.leave());
 
-  // ゲームリセット
-  document.getElementById('reset-game-button').addEventListener('click', () => {
-    if (confirm('ゲームをリセットしてデッキ選択に戻ります。よろしいですか？')) {
-      location.reload();
-    }
+  // ゲームリセット（アプリ内確認モーダル）
+  document.getElementById('reset-game-button').addEventListener('click', async () => {
+    const ok = await showConfirmModal('ゲームをリセットしてデッキ選択に戻ります。よろしいですか？', {
+      okText: 'リセットする',
+      cancelText: 'キャンセル',
+      danger: true,
+    });
+    if (ok) location.reload();
   });
 
   // TODO(CPU対戦): ここに「AI適用」（各プレイヤーをCPUに切り替える）項目を追加予定
@@ -1445,6 +2266,10 @@ function refreshSettingsUI() {
   for (const btn of document.querySelectorAll('#show-eval-buttons button')) {
     btn.classList.toggle('active', (btn.dataset.showEval === 'on') === showEval);
   }
+  const hotseatFixed = getSettings().hotseatFixView === true;
+  for (const btn of document.querySelectorAll('#hotseat-view-buttons button')) {
+    btn.classList.toggle('active', (btn.dataset.hotseatView === 'fixed') === hotseatFixed);
+  }
   const laTurns = effectiveDisplayTurns();
   for (const btn of document.querySelectorAll('#lookahead-turns-buttons button')) {
     btn.classList.toggle('active', laTurns != null && Number(btn.dataset.lookaheadTurns) === laTurns);
@@ -1461,22 +2286,114 @@ const MOBILE_MQ = window.matchMedia('(max-width: 768px)');
 function isMobileLayout() { return MOBILE_MQ.matches; }
 
 function updateBoardScale() {
-  let sceneW, sceneH, divW, divH;
+  const root = document.documentElement;
   if (isMobileLayout()) {
     // スマホ: 盤面は全幅。上の概要バー(約44px)と下の手札(約120px)ぶんを縦に確保する。
-    // テーブルはモバイル用に 664×720 へ詰めてあるので、その投影footprintで割る。
-    sceneW = window.innerWidth - 8;
-    sceneH = window.innerHeight - 44 - 116;
-    divW = 690;            // 664 + 余白
-    divH = 660;            // 720 * 投影0.83 + 余白
-  } else {
-    sceneW = window.innerWidth - 320 - 16; // サイドパネルと余白を除く
-    sceneH = window.innerHeight - 16;
-    divW = 1100;
-    divH = 760;            // rotateX(34deg) 投影後の高さは約 0.83 倍 + はみ出し分
+    const sceneW = window.innerWidth - 8;
+    const sceneH = window.innerHeight - 44 - 116;
+    const scale = Math.max(0.3, Math.min(1, sceneW / 690, sceneH / 660));
+    root.style.setProperty('--board-scale', String(scale));
+    root.style.setProperty('--board-lift', '0px');
+    root.style.removeProperty('--opp-hand-top');
+    return;
   }
-  const scale = Math.min(1, sceneW / divW, sceneH / divH);
-  document.documentElement.style.setProperty('--board-scale', String(scale));
+
+  const gameScreen = document.getElementById('game-screen');
+  const sceneEl = document.querySelector('.scene');
+  const tableEl = document.querySelector('.table');
+  const sidePanel = document.getElementById('side-panel');
+  const sideW = sidePanel ? (sidePanel.getBoundingClientRect().width || 320) : 320;
+  const winW = window.innerWidth;
+  const winH = window.innerHeight;
+  const availW = Math.max(360, winW - sideW - 24);
+
+  // 上部クローム（#step-bar + #turn-rights-hud）の実高さを計測し、HUDと #opp-hand の位置を動的算出
+  let chromeBottom = 10;
+  const isActive = !!gameScreen?.classList.contains('active');
+  if (isActive) {
+    const stepBarEl = document.getElementById('step-bar');
+    if (stepBarEl) {
+      const sr = stepBarEl.getBoundingClientRect();
+      if (sr.height > 0) {
+        const hudTop = Math.ceil(sr.bottom + 4);
+        root.style.setProperty('--rights-hud-top', `${hudTop}px`);
+        chromeBottom = Math.max(chromeBottom, sr.bottom);
+      }
+    }
+    const hudEl = document.getElementById('turn-rights-hud');
+    if (hudEl) {
+      const hr = hudEl.getBoundingClientRect();
+      if (hr.height > 0) chromeBottom = Math.max(chromeBottom, hr.bottom);
+    }
+    const oppTop = Math.ceil(chromeBottom + 6);
+    root.style.setProperty('--opp-hand-top', `${oppTop}px`);
+  } else {
+    chromeBottom = 68;
+    root.style.setProperty('--rights-hud-top', '38px');
+    root.style.setProperty('--opp-hand-top', '70px');
+  }
+
+  let topBound = chromeBottom + 6;
+  let bottomBound = winH - (winH <= 860 ? 156 : 186);
+
+  if (isActive) {
+    const oppHand = document.getElementById('opp-hand');
+    if (oppHand) {
+      const r = oppHand.getBoundingClientRect();
+      if (r.height > 0) topBound = Math.max(topBound, r.bottom);
+    }
+    for (const id of ['hand', 'hand-owner']) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (r.height > 0) bottomBound = Math.min(bottomBound, r.top);
+    }
+  } else {
+    topBound = 114;
+  }
+
+  const gapV = winH <= 820 ? 10 : 12;
+  const safeTop = topBound + gapV;
+  const safeBottom = bottomBound - gapV;
+  const availH = Math.max(200, safeBottom - safeTop);
+  const targetCenterY = (safeTop + safeBottom) / 2;
+
+  const sceneRect = sceneEl ? sceneEl.getBoundingClientRect() : { top: 0, height: winH };
+  const sceneCenterY = (sceneRect.height > 0 ? sceneRect.top + sceneRect.height / 2 : winH / 2);
+
+  let scale = Math.max(0.32, Math.min(1, availW / 1120, availH / 760));
+  let lift = Math.round(targetCenterY - sceneCenterY);
+  root.style.setProperty('--board-scale', String(Number(scale.toFixed(4))));
+  root.style.setProperty('--board-lift', `${lift}px`);
+
+  // 実レンダリング後の 3D 投影 BBox（getBoundingClientRect）で2パス精密フィット
+  if (isActive && tableEl) {
+    let tr = tableEl.getBoundingClientRect();
+    if (tr.width > 0 && tr.height > 0) {
+      const fitW = availW / tr.width;
+      const fitH = availH / tr.height;
+      const factor = Math.min(fitW, fitH);
+      if (factor < 0.995 || (factor > 1.02 && scale < 1)) {
+        scale = Math.max(0.32, Math.min(1, scale * factor * 0.985));
+        root.style.setProperty('--board-scale', String(Number(scale.toFixed(4))));
+        tr = tableEl.getBoundingClientRect();
+      }
+      const deltaY = targetCenterY - (tr.top + tr.height / 2);
+      if (Math.abs(deltaY) > 0.5) {
+        lift += deltaY;
+        root.style.setProperty('--board-lift', `${Math.round(lift)}px`);
+        tr = tableEl.getBoundingClientRect();
+      }
+      // 念のため上端/下端のはみ出しを最終クランプ
+      if (tr.top < safeTop) {
+        lift += (safeTop - tr.top);
+        root.style.setProperty('--board-lift', `${Math.round(lift)}px`);
+      } else if (tr.bottom > safeBottom) {
+        lift -= (tr.bottom - safeBottom);
+        root.style.setProperty('--board-lift', `${Math.round(lift)}px`);
+      }
+    }
+  }
 }
 
 // ============ 起動 ============
@@ -1493,6 +2410,92 @@ async function main() {
   setupPreview();
   setupModals();
   dnd.setupListeners();
+  // 左クリック行動メニューで光った移動先（.click-drop-ok）をクリックして実行する
+  document.getElementById('game-screen').addEventListener('click', (e) => {
+    if (!selectedClickSrc) return;
+    const dropEl = e.target.closest?.('.click-drop-ok');
+    if (!dropEl) return;
+    const dst = dropEl.dataset?.drop;
+    if (!dst) return;
+    const pending = engine?.state.pending;
+    const matches = executableOptionsForSrc(selectedClickSrc).filter((opt) => {
+      const info = optionDnD(pending, opt);
+      return info?.dsts?.includes(dst);
+    });
+    if (matches.length === 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    closeChooser();
+    clearClickSelection();
+    if (matches.length === 1) {
+      engine?.apply(matches[0].id);
+    } else {
+      showChooser(e.clientX, e.clientY, matches, '', (id) => engine?.apply(id), {
+        onHover: (opt) => highlightActionOption(opt),
+        onLeave: () => clearActionLinks(),
+        onClose: () => clearActionLinks(),
+      });
+    }
+  }, true);
+
+  // 背景右クリックでインスペクタ・行動メニュー・設定・選択状態をキャンセル
+  document.getElementById('game-screen').addEventListener('contextmenu', (e) => {
+    if (e.target.closest?.('[data-src], [data-preview], .archive-grid-card, .pregame-card, #chooser, #inspector-content, #choice-content, #settings-panel')) return;
+    e.preventDefault();
+    hidePreview();
+    dnd.cancelDrag();
+    closeChooser();
+    clearClickSelection();
+    document.getElementById('inspector-modal')?.classList.remove('active');
+    document.getElementById('settings-panel')?.classList.remove('open');
+  });
+
+  // キーボード操作: Esc で各種クローズ/キャンセル、Space で公開・サイコロスキップ / stepPause送り
+  document.addEventListener('keydown', (e) => {
+    const tag = e.target?.tagName;
+    const isForm = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable;
+    if (e.key === 'Escape') {
+      hidePreview();
+      if (document.getElementById('app-confirm-modal')?.classList.contains('active')) {
+        closeConfirmModal(false);
+        return;
+      }
+      if (dnd.cancelDrag()) return;
+      const insp = document.getElementById('inspector-modal');
+      if (insp?.classList.contains('active')) {
+        insp.classList.remove('active');
+        return;
+      }
+      const chooser = document.getElementById('chooser');
+      if (chooser && chooser.style.display !== 'none') {
+        closeChooser();
+        clearClickSelection();
+        return;
+      }
+      const panel = document.getElementById('settings-panel');
+      if (panel?.classList.contains('open')) {
+        panel.classList.remove('open');
+        return;
+      }
+      if (selectedClickSrc) {
+        clearClickSelection();
+      }
+    } else if (e.code === 'Space' && !isForm) {
+      if (fx.isInterstitialActive()) {
+        e.preventDefault();
+        fx.skipInterstitial();
+        return;
+      }
+      if (!isReplaying && !online.isOnline && engine?.state.pending?.type === 'stepPause') {
+        e.preventDefault();
+        if (pauseTimer) {
+          clearTimeout(pauseTimer);
+          pauseTimer = null;
+        }
+        engine.apply('ok');
+      }
+    }
+  });
   document.getElementById('undo-button').addEventListener('click', () => {
     if (!undoOneMove()) console.log('↩ これ以上は戻せません');
   });
@@ -1502,8 +2505,10 @@ async function main() {
   renderReplayList();
   online.setupUI();
   updateBoardScale();
-  window.addEventListener('resize', updateBoardScale);
-  MOBILE_MQ.addEventListener?.('change', updateBoardScale);
+  const onResize = () => { updateHandLayout(); updateBoardScale(); };
+  window.addEventListener('resize', onResize);
+  MOBILE_MQ.addEventListener?.('change', onResize);
+  document.getElementById('update-banner')?.addEventListener('click', () => location.reload());
   document.getElementById('restart-button').addEventListener('click', () => location.reload());
   // 勝敗画面で盤面を確認できるようにする（結果オーバーレイを一時的に隠す→フローティングボタンで戻す）
   document.getElementById('view-board-button').addEventListener('click', () => {
@@ -1623,7 +2628,10 @@ async function main() {
 
   // 開発用: ?inspecttest=1 で手札1枚目の詳細モーダルを自動で開く（表示確認用）
   if (params.get('inspecttest')) {
-    setTimeout(() => document.querySelector('#hand .card')?.click(), 300);
+    setTimeout(() => {
+      const btn = document.querySelector('#hand .card .inspect-btn') || document.querySelector('#hand .card');
+      btn?.click();
+    }, 300);
   }
 
   // 開発用: ?dicetest=N でサイコロ表示を静止表示（見た目確認用）

@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <base href="../../">
+  <title>UI改善 1B レイアウト・HUD・状態バッジ 検証テスト</title>
+  <style>
+    body { font-family: Consolas, monospace; background: #111428; color: #e2e8ff; margin: 12px; }
+    #out { white-space: pre-wrap; line-height: 1.5; }
+    #stage { position: fixed; left: -5000px; top: 0; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <pre id="out">RUNNING...</pre>
+  <div id="stage"></div>
+  <script type="module">
+    import { renderSide, renderHand } from './battle_simulator_v2/ui/board.js';
+    import { collectBuildStamps, checkBuildUpdatesAsync } from './battle_simulator_v2/ui/build-watch.js';
+    import { summarizeDeck, renderDeckPreview } from './battle_simulator_v2/ui/deck-loader.js';
+    import { createOnlineController } from './battle_simulator_v2/ui/online-ui.js';
+
+    const results = [];
+    let failed = 0;
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg);
+    }
+
+    async function test(name, fn) {
+      try {
+        await fn();
+        results.push(`PASS: ${name}`);
+      } catch (e) {
+        failed++;
+        results.push(`TEST FAIL: ${name} -> ${e.message}`);
+      }
+    }
+
+    function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+    async function waitFor(pred, timeoutMs = 20000, label = 'condition') {
+      const start = Date.now();
+      while (Date.now() - start < timeoutMs) {
+        if (pred()) return;
+        await sleep(60);
+      }
+      throw new Error(`timeout waiting for ${label} (${timeoutMs}ms)`);
+    }
+
+    function rectsOverlap(a, b, tol = 0.5) {
+      if (!a || !b || a.width <= 0 || a.height <= 0 || b.width <= 0 || b.height <= 0) return false;
+      return !(
+        a.right <= b.left + tol ||
+        a.left >= b.right - tol ||
+        a.bottom <= b.top + tol ||
+        a.top >= b.bottom - tol
+      );
+    }
+
+    function rectStr(r) {
+      return `(${Math.round(r.left)},${Math.round(r.top)}-${Math.round(r.right)},${Math.round(r.bottom)} ${Math.round(r.width)}x${Math.round(r.height)})`;
+    }
+
+    function createIframe(url, width, height) {
+      const stage = document.getElementById('stage');
+      const frame = document.createElement('iframe');
+      frame.style.cssText = `width:${width}px;height:${height}px;border:0;display:block;`;
+      const errors = [];
+      const logs = [];
+      let hooked = false;
+      const hookWin = () => {
+        if (hooked) return;
+        try {
+          const w = frame.contentWindow;
+          if (!w) return;
+          hooked = true;
+          const origErr = w.console.error.bind(w.console);
+          w.console.error = (...args) => {
+            errors.push(`console.error: ${args.map(String).join(' ')}`);
+            origErr(...args);
+          };
+          const origLog = w.console.log.bind(w.console);
+          w.console.log = (...args) => {
+            logs.push(args.map(String).join(' '));
+            origLog(...args);
+          };
+          w.addEventListener('error', (ev) => errors.push(`error: ${ev.message || ev.error}`));
+          w.addEventListener('unhandledrejection', (ev) => errors.push(`unhandledrejection: ${ev.reason?.message || ev.reason}`));
+        } catch { /* ignore */ }
+      };
+      frame.addEventListener('load', hookWin);
+      frame.src = url;
+      stage.appendChild(frame);
+      const hookTimer = setInterval(hookWin, 10);
+      return {
+        frame,
+        errors,
+        logs,
+        doc: () => frame.contentDocument,
+        win: () => frame.contentWindow,
+        cleanup: () => {
+          clearInterval(hookTimer);
+          frame.remove();
+        },
+      };
+    }
+
+    function has180Rotation(transformStr) {
+      if (!transformStr || transformStr === 'none') return false;
+      const m3 = transformStr.match(/matrix3d\(([^)]+)\)/);
+      if (m3) {
+        const v = m3[1].split(',').map(Number);
+        // 180deg Z rotation: a = v[0] ≈ -1, d = v[5] ≈ -1
+        return v[0] < -0.9 && v[5] < -0.9;
+      }
+      const m2 = transformStr.match(/matrix\(([^)]+)\)/);
+      if (m2) {
+        const v = m2[1].split(',').map(Number);
+        return v[0] < -0.9 && v[3] < -0.9;
+      }
+      return false;
+    }
+
+    function has90Rotation(transformStr) {
+      if (!transformStr || transformStr === 'none') return false;
+      const m2 = transformStr.match(/matrix\(([^)]+)\)/);
+      if (m2) {
+        const v = m2[1].split(',').map(Number);
+        return Math.abs(v[0]) < 0.25 && v[1] > 0.5 && v[2] < -0.5;
+      }
+      const m3 = transformStr.match(/matrix3d\(([^)]+)\)/);
+      if (m3) {
+        const v = m3[1].split(',').map(Number);
+        return Math.abs(v[0]) < 0.25 && v[1] > 0.5 && v[4] < -0.5;
+      }
+      return false;
+    }
+
+    async function runLayoutChecksForViewport(width, height) {
+      const h = createIframe(`battle_simulator_v2.html?autostart=1&seed=42&fillbacks=1&autoplay=12`, width, height);
+      try {
+        await waitFor(() => h.logs.some((l) => l.includes('autostart 完了')), 25000, `autostart ${width}x${height}`);
+        const doc = h.doc();
+        const win = h.win();
+        await waitFor(() => doc.querySelector('#game-screen.active .table'), 5000, 'table active');
+        // Force resize reflow pass
+        win.dispatchEvent(new win.Event('resize'));
+        await sleep(150);
+
+        const table = doc.querySelector('.table');
+        const tableRect = table.getBoundingClientRect();
+        const sidePanel = doc.getElementById('side-panel').getBoundingClientRect();
+        const hand = doc.getElementById('hand');
+        const handRect = hand.getBoundingClientRect();
+        const handOwner = doc.getElementById('hand-owner');
+        const handOwnerRect = handOwner.getBoundingClientRect();
+        const oppHand = doc.getElementById('opp-hand');
+        const oppHandRect = oppHand.getBoundingClientRect();
+        const stepBar = doc.getElementById('step-bar').getBoundingClientRect();
+        const rightsHud = doc.getElementById('turn-rights-hud').getBoundingClientRect();
+        const settingsBtn = doc.getElementById('settings-button').getBoundingClientRect();
+        const undoBtn = doc.getElementById('undo-button');
+        const undoRect = undoBtn && getComputedStyle(undoBtn).display !== 'none' ? undoBtn.getBoundingClientRect() : null;
+
+        assert(tableRect.left >= -1, `${width}x${height} table left clipped: ${rectStr(tableRect)}`);
+        assert(tableRect.right <= sidePanel.left + 1, `${width}x${height} table overlaps side-panel: table=${rectStr(tableRect)} panel=${rectStr(sidePanel)}`);
+        assert(tableRect.top >= 0 && tableRect.bottom <= height + 1, `${width}x${height} table outside viewport Y: ${rectStr(tableRect)}`);
+
+        assert(!rectsOverlap(tableRect, handRect), `${width}x${height} table overlaps #hand: table=${rectStr(tableRect)} hand=${rectStr(handRect)}`);
+        assert(!rectsOverlap(tableRect, handOwnerRect), `${width}x${height} table overlaps #hand-owner: table=${rectStr(tableRect)} owner=${rectStr(handOwnerRect)}`);
+        assert(!rectsOverlap(tableRect, oppHandRect), `${width}x${height} table overlaps #opp-hand: table=${rectStr(tableRect)} opp=${rectStr(oppHandRect)}`);
+        assert(!rectsOverlap(tableRect, stepBar), `${width}x${height} table overlaps #step-bar: table=${rectStr(tableRect)} step=${rectStr(stepBar)}`);
+        assert(!rectsOverlap(tableRect, rightsHud), `${width}x${height} table overlaps #turn-rights-hud: table=${rectStr(tableRect)} hud=${rectStr(rightsHud)}`);
+        assert(!rectsOverlap(tableRect, settingsBtn), `${width}x${height} table overlaps #settings-button: table=${rectStr(tableRect)} settings=${rectStr(settingsBtn)}`);
+        if (undoRect) {
+          assert(!rectsOverlap(tableRect, undoRect), `${width}x${height} table overlaps #undo-button: table=${rectStr(tableRect)} undo=${rectStr(undoRect)}`);
+          assert(!rectsOverlap(rightsHud, undoRect), `${width}x${height} #turn-rights-hud overlaps #undo-button: hud=${rectStr(rightsHud)} undo=${rectStr(undoRect)}`);
+        }
+        assert(!rectsOverlap(stepBar, rightsHud), `${width}x${height} #step-bar overlaps #turn-rights-hud`);
+        assert(!rectsOverlap(rightsHud, oppHandRect), `${width}x${height} #turn-rights-hud overlaps #opp-hand: hud=${rectStr(rightsHud)} opp=${rectStr(oppHandRect)}`);
+
+        // Back holomems & HP badges visible inside playfield between #opp-hand and #hand-owner
+        for (const sideSel of ['#side-player', '#side-opponent']) {
+          const backs = [...doc.querySelectorAll(`${sideSel} .zone.backs .holomem-group`)];
+          assert(backs.length === 5, `${width}x${height} expected 5 back holomems in ${sideSel}, got ${backs.length}`);
+          for (const b of backs) {
+            const br = b.getBoundingClientRect();
+            assert(br.bottom <= handOwnerRect.top + 2 && br.bottom <= handRect.top + 2, `${width}x${height} ${sideSel} back clipped by hand: back=${rectStr(br)} owner=${rectStr(handOwnerRect)}`);
+            assert(br.top >= oppHandRect.bottom - 2, `${width}x${height} ${sideSel} back clipped by opp-hand: back=${rectStr(br)} opp=${rectStr(oppHandRect)}`);
+          }
+        }
+
+        // Zone label vs pile count non-overlap
+        for (const zSel of ['.zone.deck', '.zone.cheerdeck', '.zone.holopower', '.zone.archive', '.zone.life']) {
+          for (const sideSel of ['#side-player', '#side-opponent']) {
+            const z = doc.querySelector(`${sideSel} ${zSel}`);
+            assert(!!z, `${width}x${height} missing zone ${sideSel} ${zSel}`);
+            const lbl = z.querySelector('.zone-label')?.getBoundingClientRect();
+            const cnt = z.querySelector('.pile-count')?.getBoundingClientRect();
+            assert(lbl && cnt, `${width}x${height} missing label/count in ${sideSel} ${zSel}`);
+            assert(!rectsOverlap(lbl, cnt, 1), `${width}x${height} ${sideSel} ${zSel} label overlaps count: lbl=${rectStr(lbl)} cnt=${rectStr(cnt)}`);
+          }
+        }
+
+        // Opponent side MUST stay 180deg rotated upside-down!
+        const oppTransform = win.getComputedStyle(doc.getElementById('side-opponent')).transform;
+        assert(has180Rotation(oppTransform), `${width}x${height} #side-opponent must maintain 180deg rotation, got: ${oppTransform}`);
+
+        // Life badges present on both sides
+        for (const sideSel of ['#side-player', '#side-opponent']) {
+          const lc = doc.querySelector(`${sideSel} .life-count`);
+          assert(lc && /^♥ \d+$/.test(lc.textContent.trim()), `${width}x${height} missing/invalid .life-count in ${sideSel}: ${lc?.textContent}`);
+        }
+
+        // Turn-rights HUD renders 5 pills x 2 players
+        const groups = doc.querySelectorAll('#turn-rights-hud .rights-group');
+        assert(groups.length === 2, `${width}x${height} expected 2 player groups in #turn-rights-hud, got ${groups.length}`);
+        for (const g of groups) {
+          const pills = [...g.querySelectorAll('.rights-pill')];
+          const keys = pills.map((p) => p.dataset.right).join(',');
+          assert(keys === 'limited,collab,baton,oshi,sp', `${width}x${height} unexpected rights pills: ${keys}`);
+        }
+
+        // Hand accordion & overflow check when 12 cards in hand (direct DOM test inside iframe)
+        const sampleCard = { name: 'テストカード', imageUrl: 'images/placeholder.png' };
+        const fakeHand = Array.from({ length: 12 }, (_, i) => ({ ...sampleCard, name: `カード${i}` }));
+        const origHtml = hand.innerHTML;
+        renderHand(hand, fakeHand, 0, { onInspect: () => {} });
+        win.dispatchEvent(new win.Event('resize'));
+        await sleep(80);
+        const hRect12 = hand.getBoundingClientRect();
+        assert(hRect12.width <= width - 320 + 2, `${width}x${height} 12-card accordion hand exceeded board width: ${hRect12.width}`);
+        if (width >= 1366) {
+          assert(hand.classList.contains('is-accordion') || hand.scrollWidth <= hand.clientWidth + 4, `${width}x${height} 12-card hand should accordion cleanly`);
+        }
+        hand.innerHTML = origHtml;
+
+        // Rested neighbor interference check with 5 rested back holomems
+        const p1BackZone = doc.querySelector('#side-player .zone.backs');
+        const backGroups = [...p1BackZone.querySelectorAll('.holomem-group')];
+        backGroups.forEach((g) => g.classList.add('rested'));
+        await sleep(50);
+        for (let i = 0; i < backGroups.length - 1; i++) {
+          const r1 = backGroups[i].getBoundingClientRect();
+          const r2 = backGroups[i + 1].getBoundingClientRect();
+          assert(r1.right <= r2.left + 2, `${width}x${height} rested back[${i}] overlaps back[${i + 1}]: ${rectStr(r1)} vs ${rectStr(r2)}`);
+        }
+        backGroups.forEach((g) => g.classList.remove('rested'));
+
+        assert(h.errors.length === 0, `${width}x${height} console/page errors: ${h.errors.join(' | ')}`);
+      } finally {
+        h.cleanup();
+      }
+    }
+
+    async function run() {
+      // 1. 1920x1080 & 1366x768 盤面レイアウト・非重複・相手180°維持・HUD・ゾーンラベル・手札アコーディオン
+      await test('1920x1080 gameplay layout non-overlap, 180° opponent, life badge, turn-rights HUD', () => runLayoutChecksForViewport(1920, 1080));
+      await test('1366x768 gameplay layout non-overlap, 180° opponent, life badge, turn-rights HUD', () => runLayoutChecksForViewport(1366, 768));
+
+      // 2. セットアップ画面 2カラム・縦スクロール・オンラインボタン非折り返し・デッキプレビュー
+      for (const [w, hgt] of [[1920, 1080], [1366, 768]]) {
+        await test(`${w}x${hgt} setup 2-column, scroll enabled, online buttons nowrap, deck preview`, async () => {
+          const h = createIframe('battle_simulator_v2.html', w, hgt);
+          try {
+            await waitFor(() => h.logs.some((l) => l.includes('初期化完了')), 20000, `setup init ${w}x${hgt}`);
+            const doc = h.doc();
+            const win = h.win();
+            const setup = doc.getElementById('setup-screen');
+            const setupStyle = win.getComputedStyle(setup);
+            assert(setupStyle.overflowY === 'auto' || setupStyle.overflowY === 'scroll', `setup overflowY must be auto/scroll, got ${setupStyle.overflowY}`);
+
+            const colMain = doc.querySelector('.setup-col-main').getBoundingClientRect();
+            const colSub = doc.querySelector('.setup-col-sub').getBoundingClientRect();
+            assert(colSub.left >= colMain.right - 2, `2-column expected: main=${rectStr(colMain)} sub=${rectStr(colSub)}`);
+            assert(Math.abs(colMain.top - colSub.top) < 20, `columns should align near top: main.top=${colMain.top} sub.top=${colSub.top}`);
+
+            const joinBtn = doc.getElementById('online-join');
+            const specBtn = doc.getElementById('online-spectate');
+            for (const btn of [joinBtn, specBtn]) {
+              const st = win.getComputedStyle(btn);
+              const r = btn.getBoundingClientRect();
+              assert(st.whiteSpace === 'nowrap', `${btn.id} white-space must be nowrap, got ${st.whiteSpace}`);
+              assert(r.width >= 60 && r.height <= 48, `${btn.id} collapsed or wrapped: ${rectStr(r)}`);
+            }
+
+            // Select a deck and check preview populates
+            const sel1 = doc.getElementById('deck-p1');
+            const firstOpt = [...sel1.options].find((o) => o.value);
+            assert(!!firstOpt, 'no selectable deck in #deck-p1');
+            sel1.value = firstOpt.value;
+            sel1.dispatchEvent(new win.Event('change'));
+            await waitFor(() => doc.querySelector('#deck-preview-p1 .deck-preview-oshi'), 8000, 'deck preview load');
+            const pvText = doc.getElementById('deck-preview-p1').textContent;
+            assert(pvText.includes('メイン') && pvText.includes('エール'), `deck preview missing counts: ${pvText}`);
+            assert(h.errors.length === 0, `setup errors: ${h.errors.join(' | ')}`);
+          } finally {
+            h.cleanup();
+          }
+        });
+      }
+
+      // 3. ホットシート視点同期（手番同期 & 設定で視点固定）
+      await test('hotseat perspective syncs boardViewIdx with handPlayer and supports fixed view toggle', async () => {
+        const origSettings = localStorage.getItem('bsv2_settings');
+        try {
+          localStorage.setItem('bsv2_settings', JSON.stringify({ aiPlayers: [false, false], stepSpeed: 'fast', hotseatFixView: false }));
+          const h = createIframe('battle_simulator_v2.html?autostart=1&seed=42&autoplay=10', 1366, 768);
+          try {
+            await waitFor(() => h.logs.some((l) => l.includes('autostart 完了')), 25000, 'hotseat init');
+            const doc = h.doc();
+            const win = h.win();
+            const sideP = doc.getElementById('side-player');
+            const sideO = doc.getElementById('side-opponent');
+            const ownerText = doc.getElementById('hand-owner').textContent;
+            const handIdx = ownerText.includes('プレイヤー2') ? '1' : '0';
+            assert(sideP.dataset.playerIdx === handIdx, `hotseat sync mismatch: hand=${handIdx} side-player=${sideP.dataset.playerIdx}`);
+            assert(sideO.dataset.playerIdx === String(1 - Number(handIdx)), `side-opponent mismatch: ${sideO.dataset.playerIdx}`);
+            assert(has180Rotation(win.getComputedStyle(sideO).transform), 'hotseat opponent must stay 180deg rotated');
+
+            // Toggle fixed view in settings panel
+            const fixBtn = doc.querySelector('#hotseat-view-buttons button[data-hotseat-view="fixed"]');
+            assert(!!fixBtn, 'missing hotseat fixed view button');
+            fixBtn.click();
+            await sleep(80);
+            assert(sideP.dataset.playerIdx === '0', `fixed view should pin P1 on near side, got ${sideP.dataset.playerIdx}`);
+            assert(sideO.dataset.playerIdx === '1', `fixed view should pin P2 on far side, got ${sideO.dataset.playerIdx}`);
+            assert(h.errors.length === 0, `hotseat errors: ${h.errors.join(' | ')}`);
+          } finally {
+            h.cleanup();
+          }
+        } finally {
+          if (origSettings == null) localStorage.removeItem('bsv2_settings');
+          else localStorage.setItem('bsv2_settings', origSettings);
+        }
+      });
+
+      // 4. board.js 状態バッジ・HPゲージ・色別エール集計・装着種別・+N・お休みfx-hitキーフレーム検証
+      await test('board.js renders HP gauge, status badges, cheer summary, attach icons, +N and preserves rested fx-hit rotation', async () => {
+        const host = document.createElement('div');
+        host.innerHTML = `<link rel="stylesheet" href="battle_simulator_v2/css/board.css"><div class="side player" id="t-side"></div>`;
+        host.style.cssText = 'position:fixed;left:-3000px;top:0;width:1060px;height:400px;';
+        document.body.appendChild(host);
+        try {
+          await sleep(120);
+          const mkCard = (name, extra = {}) => ({ name, imageUrl: 'images/placeholder.png', hp: 200, arts: [{ name: 'A', dmg: 50 }], ...extra });
+          const fakeHolomem = {
+            stack: [mkCard('テストホロメン')],
+            cheers: [
+              { name: '赤エール', color: '赤', imageUrl: '' },
+              { name: '赤エール', color: '赤', imageUrl: '' },
+              { name: '白エール', color: '白', imageUrl: '' },
+              { name: '青エール', color: '青', imageUrl: '' },
+              { name: '緑エール', color: '緑', imageUrl: '' },
+              { name: '紫エール', color: '紫', imageUrl: '' },
+            ],
+            attachments: [
+              { name: 'ツールA', supportType: 'ツール', imageUrl: '' },
+              { name: 'マスコットB', supportType: 'マスコット', imageUrl: '' },
+              { name: 'ファンC', supportType: 'ファン', imageUrl: '' },
+              { name: 'ツールD', supportType: 'ツール', imageUrl: '' },
+              { name: 'ファンE', supportType: 'ファン', imageUrl: '' },
+            ],
+            damage: 150,
+            rested: true,
+            faceDown: false,
+            skipNextReset: true,
+          };
+          const fakePlayer = {
+            name: 'P1',
+            life: [{}, {}, {}],
+            center: fakeHolomem,
+            collab: null,
+            back: [],
+            oshi: mkCard('推し'),
+            holoPower: [{}],
+            deck: [{}, {}],
+            cheerDeck: [{}],
+            revealed: [],
+            archive: [],
+          };
+          const fakeHooks = {
+            onInspect: () => {},
+            onArchive: () => {},
+            effectiveHp: () => 200,
+            artsBonus: () => 30,
+            batonDelta: () => -1,
+            statusBadges: () => [
+              { cls: 'status-pill st-shield', text: '🛡-20' },
+              { cls: 'status-pill st-immune', text: '✨無敵' },
+              { cls: 'status-pill st-lock', text: '🔒移動不可' },
+              { cls: 'status-pill st-sleep', text: '💤起きない' },
+              { cls: 'status-pill st-nullify', text: '🚫無効' },
+              { cls: 'status-pill st-allcolor', text: '🌈全色' },
+              { cls: 'status-pill st-activated is-ready', text: '⚡起動' },
+            ],
+          };
+          const sideEl = host.querySelector('#t-side');
+          renderSide(sideEl, fakePlayer, 0, fakeHooks);
+
+          assert(sideEl.querySelector('.life-count')?.textContent === '♥ 3', 'life badge text');
+          assert(sideEl.querySelector('.badge.damage .hp-text')?.textContent === '50/200', 'hp text');
+          assert(sideEl.querySelector('.badge.damage.hp-low .hp-gauge-fill')?.style.width === '25%', 'hp gauge width/color');
+          assert(sideEl.querySelector('.cheers-more')?.textContent === '+1', 'cheers >5 +N badge');
+          assert(sideEl.querySelector('.attach-more')?.textContent === '+1', 'attachments >4 +N badge');
+          assert(sideEl.querySelectorAll('.cheer-summary-item').length === 5, 'cheer summary color buckets');
+          const icons = [...sideEl.querySelectorAll('.attach-type-icon')].map((n) => n.textContent).join('');
+          assert(icons.includes('🔧') && icons.includes('🧸') && icons.includes('📣'), `attach icons missing: ${icons}`);
+
+          const badgesText = sideEl.querySelector('.status-badges')?.textContent || '';
+          for (const t of ['⚔+30', '🔁-1', '🛡-20', '✨無敵', '🔒移動不可', '💤起きない', '🚫無効', '🌈全色', '⚡起動']) {
+            assert(badgesText.includes(t), `missing status badge ${t} in "${badgesText}"`);
+          }
+
+          // Check rested .fx-hit CSS rule preserves rotate(90deg)
+          const g = sideEl.querySelector('.holomem-group');
+          assert(g.classList.contains('rested'), 'holomem should be rested');
+          g.classList.add('fx-hit');
+          const animName = getComputedStyle(g).animationName;
+          assert(animName === 'fx-shake-rested', `expected fx-shake-rested animation, got ${animName}`);
+          const tf = getComputedStyle(g).transform;
+          assert(has90Rotation(tf), `rested fx-hit transform must keep 90deg rotation, got ${tf}`);
+        } finally {
+          host.remove();
+        }
+      });
+
+      // 5. deck-loader summary / preview + build-watch non-blocking + online-ui guard
+      await test('deck-loader summarizeDeck/renderDeckPreview, build-watch async and online-ui guards', async () => {
+        const fakeLib = {
+          get(id) {
+            if (id === 'o1') return { kind: 'oshi', name: '推しテスト', color: '赤', life: 5, imageUrl: 'images/placeholder.png' };
+            if (id === 'h1') return { kind: 'holomen', name: 'ホロA', color: '赤' };
+            if (id === 's1') return { kind: 'support', name: 'サポA' };
+            if (id === 'c1') return { kind: 'cheer', name: 'エールA', color: '赤' };
+            return null;
+          },
+        };
+        const sum = summarizeDeck({ o1: 1, h1: 30, s1: 20, c1: 20 }, fakeLib);
+        assert(sum.oshi?.name === '推しテスト' && sum.mainCount === 50 && sum.cheerCount === 20, 'deck summary counts');
+        const box = document.createElement('div');
+        renderDeckPreview(box, sum, 'ok');
+        assert(box.textContent.includes('推しテスト') && box.textContent.includes('メイン 50') && box.textContent.includes('♥ 5'), 'deck preview DOM');
+
+        // build-watch timeout option works cleanly
+        const stamps = await collectBuildStamps([], { timeoutMs: 2000, concurrency: 6 });
+        assert(Object.keys(stamps).length > 0, 'collectBuildStamps returned stamps');
+        let asyncDone = false;
+        checkBuildUpdatesAsync([], () => { asyncDone = true; }, { delayMs: 5 });
+        assert(asyncDone === false, 'checkBuildUpdatesAsync must not block synchronously');
+
+        // online-ui double-click / missing room guard check
+        const online = createOnlineController({
+          resolveDeckMap: async () => ({}),
+          startGame: async () => {},
+          getEngine: () => null,
+          render: () => {},
+          onBeforeStart: () => {},
+        });
+        assert(typeof online.setupUI === 'function', 'online.setupUI exists');
+        const onlineSrc = await (await fetch('battle_simulator_v2/ui/online-ui.js')).text();
+        assert(onlineSrc.includes('lobbyBusy') && onlineSrc.includes('runLobbyAction'), 'online-ui has double-submit guard');
+      });
+
+      const out = document.getElementById('out');
+      if (failed === 0) {
+        results.push(`ALL UI 1B LAYOUT TESTS PASSED (${results.length}/${results.length})`);
+        out.textContent = results.join('\n');
+        console.log(results.join('\n'));
+      } else {
+        results.push(`UI 1B LAYOUT TESTS FAILED (${failed} failed)`);
+        out.textContent = results.join('\n');
+        console.error(results.join('\n'));
+      }
+    }
+
+    run();
+  </script>
+</body>
+</html>

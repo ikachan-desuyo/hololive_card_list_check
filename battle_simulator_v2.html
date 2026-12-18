@@ -14,63 +14,77 @@
 
     <!-- デッキ選択画面 -->
     <div id="setup-screen">
-      <h1>⚔️ バトルシミュレーター v2</h1>
-      <label for="deck-p1">プレイヤー1 のデッキ</label>
-      <select id="deck-p1"></select>
-      <label for="deck-p2">プレイヤー2 のデッキ</label>
-      <select id="deck-p2"></select>
-      <label for="seed-input">シード値（空欄でランダム / 同じ値で同じ展開を再現）</label>
-      <input id="seed-input" type="number" placeholder="例: 42">
-      <div class="settings-label">CPU（自動操作するプレイヤー）</div>
-      <div class="settings-row" id="setup-ai-buttons">
-        <button data-ai="0">プレイヤー1</button>
-        <button data-ai="1">プレイヤー2</button>
+      <div class="setup-header">
+        <h1>⚔️ バトルシミュレーター v2</h1>
       </div>
-      <div class="setup-difficulty-section" id="setup-difficulty-section">
-        <div class="settings-label">CPU 難易度</div>
-        <div class="settings-row difficulty-buttons" id="setup-difficulty-buttons">
-          <button type="button" data-difficulty="easy" title="シンプル思考・練習向け">初級<span class="diff-sub">Easy</span></button>
-          <button type="button" data-difficulty="normal" title="標準的な先読み">中級<span class="diff-sub">Normal</span></button>
-          <button type="button" data-difficulty="hard" title="相手デッキ予測＋2ターン勝率先読み（既定推奨）">上級<span class="diff-sub">Hard</span></button>
-          <button type="button" data-difficulty="master" title="相手デッキ予測＋深い勝率モンテカルロ探索">最強<span class="diff-sub">Master</span></button>
+      <div class="setup-grid">
+        <div class="setup-col setup-col-main">
+          <div class="setup-deck-block">
+            <label for="deck-p1">プレイヤー1 のデッキ</label>
+            <select id="deck-p1"></select>
+            <div id="deck-preview-p1" class="deck-preview" aria-live="polite"></div>
+          </div>
+          <div class="setup-deck-block">
+            <label for="deck-p2">プレイヤー2 のデッキ</label>
+            <select id="deck-p2"></select>
+            <div id="deck-preview-p2" class="deck-preview" aria-live="polite"></div>
+          </div>
+          <label for="seed-input">シード値（空欄でランダム / 同じ値で同じ展開を再現）</label>
+          <input id="seed-input" type="number" placeholder="例: 42">
+          <div class="settings-label setup-section-label">CPU（自動操作するプレイヤー）</div>
+          <div class="settings-row" id="setup-ai-buttons">
+            <button data-ai="0">プレイヤー1</button>
+            <button data-ai="1">プレイヤー2</button>
+          </div>
+          <div class="setup-difficulty-section" id="setup-difficulty-section">
+            <div class="settings-label">CPU 難易度</div>
+            <div class="settings-row difficulty-buttons" id="setup-difficulty-buttons">
+              <button type="button" data-difficulty="easy" title="シンプル思考・練習向け">初級<span class="diff-sub">Easy</span></button>
+              <button type="button" data-difficulty="normal" title="標準的な先読み">中級<span class="diff-sub">Normal</span></button>
+              <button type="button" data-difficulty="hard" title="相手デッキ予測＋2ターン勝率先読み（既定推奨）">上級<span class="diff-sub">Hard</span></button>
+              <button type="button" data-difficulty="master" title="相手デッキ予測＋深い勝率モンテカルロ探索">最強<span class="diff-sub">Master</span></button>
+            </div>
+            <div class="settings-note" id="setup-difficulty-note"></div>
+          </div>
+          <button id="start-button">ゲーム開始</button>
+          <div id="setup-error"></div>
         </div>
-        <div class="settings-note" id="setup-difficulty-note"></div>
-      </div>
-      <button id="start-button">ゲーム開始</button>
-      <div id="setup-error"></div>
 
-      <!-- リプレイ（観戦再生） -->
-      <div id="replay-panel">
-        <div class="settings-label">🎬 リプレイ観戦</div>
-        <div id="replay-list">読み込み中…</div>
-        <div class="settings-row">
-          <button id="replay-refresh">🔄 一覧更新</button>
-          <button id="replay-export">⬆ エクスポート</button>
-          <button id="replay-import">⬇ インポート</button>
-          <input id="replay-import-file" type="file" accept="application/json,.json" style="display:none">
-        </div>
-        <div id="replay-msg"></div>
-      </div>
+        <div class="setup-col setup-col-sub">
+          <!-- リプレイ（観戦再生） -->
+          <div id="replay-panel">
+            <div class="settings-label">🎬 リプレイ観戦</div>
+            <div id="replay-list">読み込み中…</div>
+            <div class="settings-row">
+              <button id="replay-refresh">🔄 一覧更新</button>
+              <button id="replay-export">⬆ エクスポート</button>
+              <button id="replay-import">⬇ インポート</button>
+              <input id="replay-import-file" type="file" accept="application/json,.json" style="display:none">
+            </div>
+            <div id="replay-msg"></div>
+          </div>
 
-      <!-- オンライン対戦（フレンド対戦） -->
-      <div id="online-panel">
-        <div class="settings-label">🌐 オンライン対戦（フレンド対戦）</div>
-        <input id="online-name" type="text" placeholder="あなたの名前">
-        <div class="settings-row">
-          <button id="online-create">🏠 ルームを作る</button>
+          <!-- オンライン対戦（フレンド対戦） -->
+          <div id="online-panel">
+            <div class="settings-label">🌐 オンライン対戦（フレンド対戦）</div>
+            <input id="online-name" type="text" placeholder="あなたの名前">
+            <div class="settings-row">
+              <button id="online-create">🏠 ルームを作る</button>
+            </div>
+            <div id="online-code-display"></div>
+            <div class="settings-row online-join-row">
+              <input id="online-join-code" type="text" placeholder="ルームコード（例: ABCDE）" maxlength="8" style="text-transform:uppercase">
+              <button id="online-join">⚔ 参加</button>
+              <button id="online-spectate">👀 観戦</button>
+            </div>
+            <div id="online-status" class="settings-note"></div>
+            <div class="settings-note">自分のデッキは左の「プレイヤー1 のデッキ」を使います。観戦は両者の手札が見えます。</div>
+          </div>
         </div>
-        <div id="online-code-display"></div>
-        <div class="settings-row">
-          <input id="online-join-code" type="text" placeholder="ルームコード（例: ABCDE）" maxlength="8" style="text-transform:uppercase">
-          <button id="online-join">⚔ 参加</button>
-          <button id="online-spectate">👀 観戦</button>
-        </div>
-        <div id="online-status" class="settings-note"></div>
-        <div class="settings-note">自分のデッキは上の「プレイヤー1 のデッキ」を使います。観戦は両者の手札が見えます。</div>
       </div>
 
       <!-- 更新確認用バージョン（コミット時に日時を更新）。ハードリロードで反映されたかの目印 -->
-      <div id="app-version">2026-07-18a AI強化: センター優先（FUWAMOCO=モココ/ルイ系=ルイ/セシジジ=セシリア）を追加</div>
+      <div id="app-version">v4.28.0 UI改善2: 効果カットイン・攻撃/ダウン演出・左クリック行動/右クリック詳細・予測ダメージ</div>
     </div>
 
     <!-- ゲーム画面 -->
@@ -147,6 +161,14 @@
           <div class="settings-note">各選択肢の「おすすめ度」を数値でカード上に表示します（高いほど有利）。CPUもこの数値で行動します。</div>
         </div>
         <div class="settings-section">
+          <div class="settings-label">ホットシート視点（人間 vs 人間）</div>
+          <div class="settings-row" id="hotseat-view-buttons">
+            <button data-hotseat-view="sync">手番に合わせる</button>
+            <button data-hotseat-view="fixed">視点固定（P1手前）</button>
+          </div>
+          <div class="settings-note">両者手動操作の時、操作中のプレイヤーの盤面を手前に切り替えます（相手陣は実卓通り180°逆さま）。</div>
+        </div>
+        <div class="settings-section">
           <button id="concede-p1-button" class="settings-action">🏳 プレイヤー1が投了</button>
           <button id="concede-p2-button" class="settings-action">🏳 プレイヤー2が投了</button>
           <button id="reset-game-button" class="settings-action danger">🔄 ゲームをリセット</button>
@@ -173,6 +195,7 @@
       <div id="card-preview">
         <img src="" alt="">
         <div class="preview-name"></div>
+        <div class="preview-summary"></div>
       </div>
 
       <!-- カード詳細 / アーカイブ一覧モーダル -->
@@ -195,6 +218,7 @@
       <!-- カード効果のカード選択モーダル（デッキサーチ等） -->
       <div id="choice-modal">
         <div id="choice-content">
+          <div id="choice-source" hidden></div>
           <div id="choice-header">
             <div id="choice-title"></div>
             <button id="choice-peek" title="モーダルを一時的に隠して盤面を確認">🔍 盤面を確認</button>
@@ -205,6 +229,20 @@
       </div>
       <!-- 盤面確認中に選択へ戻るボタン -->
       <button id="choice-restore">▲ カード選択に戻る</button>
+
+      <!-- カード効果発動のサイドレーン・カットイン -->
+      <div id="effect-cutin-lane" aria-live="polite"></div>
+
+      <!-- アプリ内カスタム確認モーダル（window.confirm 代替） -->
+      <div id="app-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="app-confirm-message">
+        <div id="app-confirm-box">
+          <div id="app-confirm-message"></div>
+          <div id="app-confirm-actions">
+            <button id="app-confirm-cancel" type="button">キャンセル</button>
+            <button id="app-confirm-ok" type="button">OK</button>
+          </div>
+        </div>
+      </div>
 
       <!-- 対戦開始前のモーダル（先攻後攻の決定・最初の手札の引き直し） -->
       <div id="pregame-modal">
@@ -219,20 +257,24 @@
       <div id="turn-toast"></div>
 
       <!-- サイコロ結果の大型表示 -->
-      <div id="dice-overlay">
+      <div id="dice-overlay" title="クリックまたは Space でスキップ">
         <div id="dice-face"></div>
         <div id="dice-label"></div>
+        <div class="overlay-skip-hint">クリック / Space でスキップ</div>
       </div>
 
       <!-- 効果で公開されたカードの大型表示 -->
-      <div id="reveal-overlay">
+      <div id="reveal-overlay" title="クリックまたは Space でスキップ">
         <img id="reveal-image" src="" alt="">
         <div id="reveal-label"></div>
+        <div class="overlay-skip-hint">クリック / Space でスキップ</div>
       </div>
 
-      <!-- ステップ切り替え通知 + 進行バー -->
+      <!-- ステップ切り替え通知 + 進行バー + ターン権ステータスHUD -->
       <div id="step-toast"></div>
       <div id="step-bar"></div>
+      <div id="turn-rights-hud" aria-label="ターン権ステータス"></div>
+      <button id="update-banner" type="button" hidden>🔄 新しい更新があります（クリックで再読み込み）</button>
 
       <div id="result-overlay">
         <div id="result-message"></div>

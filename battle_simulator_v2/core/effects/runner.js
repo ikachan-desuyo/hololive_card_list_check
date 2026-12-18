@@ -12,6 +12,120 @@
 import { EffectContext } from './context.js';
 import { KnowledgeTracker } from '../knowledge.js';
 
+const TRIGGER_KEY_LABELS = {
+  onArtsUse: 'アーツ使用時',
+  onAllyArtsUse: '味方のアーツ使用時',
+  onHostArtsUse: 'アーツ使用時',
+  onArtsNth: 'アーツ使用回数時',
+  onArtsDamageReceived: 'アーツダメージを受けた時',
+  onDamageDealt: 'ダメージを与えた時',
+  onCollab: 'コラボ時',
+  onHostCollab: 'コラボ時',
+  onMoveToCollab: 'コラボポジション移動時',
+  onEnter: '登場時',
+  onBloom: 'Bloom時',
+  onAttach: '装着時',
+  onAttached: '装着時',
+  onDown: 'ダウン時',
+  onHostDown: 'ダウン時',
+  onOpponentDown: '相手ダウン時',
+  onDownDealt: 'アーツでダウンさせた時',
+  onAnyDown: 'ダウン監視',
+  onBeforeDownProcess: 'ダウン前割り込み',
+  onSpecialDamageDealt: '特殊ダメージ時',
+  onReturnedToDeck: 'デッキに戻った時',
+  onBatonMove: 'バトンタッチ移動時',
+  onBatonTouch: 'バトンタッチ時',
+  onSupportPlayed: 'サポート使用時',
+  onSupportArchived: 'サポートアーカイブ時',
+  onArchivedFromHoloPower: 'ホロパワーからアーカイブ時',
+  onOshiSkillUsed: '推しスキル使用時',
+  onResetStepStart: 'リセットステップ開始時',
+  onResetStepEnd: 'リセットステップ終了時',
+  onDrawStepStart: 'ドローステップ開始時',
+  onDrawStepEnd: 'ドローステップ終了時',
+  onCheerStepStart: 'エールステップ開始時',
+  onCheerStepEnd: 'エールステップ終了時',
+  onMainStepStart: 'メインステップ開始時',
+  onMainStepEnd: 'メインステップ終了時',
+  onPerformanceStepStart: 'パフォーマンスステップ開始時',
+  onPerformanceStepEnd: 'パフォーマンスステップ終了時',
+  onOpponentPerformanceEnd: '相手パフォーマンス終了時',
+  onEndStepStart: 'エンドステップ開始時',
+  onTurnEnd: 'ターン終了時',
+  onGameStart: 'ゲーム開始前',
+};
+
+const CATEGORY_LABELS = {
+  bloom: 'Bloom時',
+  collab: 'コラボ時',
+  gift: 'ギフト',
+  support: 'サポート',
+  oshi: '推しスキル',
+  spOshi: 'SP推しスキル',
+  oshiStage: '推しステージスキル',
+  art: 'アーツ',
+  activated: '起動能力',
+  attach: '装着時',
+  trigger: '自動誘発',
+};
+
+/**
+ * 誘発能力ラベルの日本語整形＋メタデータ抽出（runner / check-timing 共通）。
+ * 例: "角巻わためのハンマー: onArtsUse" -> { label: "角巻わためのハンマー: アーツ使用時", cardNumber, cardName, categoryLabel: "アーツ使用時" }
+ */
+export function formatTriggerMeta(rawLabel, opts = {}) {
+  const srcCard = opts?.sourceCard || opts?.sourceHolomem?.stack?.[0] || null;
+  let cardNumber = srcCard?.number ?? null;
+  let cardName = srcCard?.name ?? null;
+  let categoryLabel = null;
+  let label = typeof rawLabel === 'string' ? rawLabel.trim() : '';
+
+  const colonMatch = /^(.+?):\s*(.+)$/.exec(label);
+  if (colonMatch) {
+    const prefix = colonMatch[1].trim();
+    const suffix = colonMatch[2].trim();
+    if (!cardName) cardName = prefix;
+    if (TRIGGER_KEY_LABELS[suffix]) {
+      categoryLabel = TRIGGER_KEY_LABELS[suffix];
+      label = `${prefix}: ${categoryLabel}`;
+    } else {
+      const parenMatch = /（([^）]+)）$/.exec(suffix);
+      if (parenMatch) categoryLabel = parenMatch[1];
+      else if (suffix.includes('コラボエフェクト')) categoryLabel = 'コラボエフェクト';
+      else if (suffix.includes('ブルームエフェクト')) categoryLabel = 'ブルームエフェクト';
+      else categoryLabel = suffix;
+    }
+  } else {
+    const parenOnlyMatch = /^(.+?)（([^）]+)）$/.exec(label);
+    if (parenOnlyMatch) {
+      if (!cardName) cardName = parenOnlyMatch[1].trim();
+      categoryLabel = parenOnlyMatch[2].trim();
+    } else if (TRIGGER_KEY_LABELS[label]) {
+      categoryLabel = TRIGGER_KEY_LABELS[label];
+      label = cardName ? `${cardName}: ${categoryLabel}` : categoryLabel;
+    } else if (label && opts?.effectTitle && opts.effectTitle !== label && (!cardName || label === cardName)) {
+      categoryLabel = opts.effectTitle;
+      label = `${label}: ${opts.effectTitle}`;
+    } else if (!label && cardName) {
+      const title = opts?.effectTitle || CATEGORY_LABELS[opts?.effectCategory] || '';
+      label = title ? `${cardName}: ${title}` : cardName;
+      categoryLabel = title || null;
+    }
+  }
+
+  if (!categoryLabel) {
+    categoryLabel = CATEGORY_LABELS[opts?.effectCategory] || opts?.effectTitle || '自動誘発';
+  }
+  if (!cardName && label) cardName = label;
+  return {
+    label: label || '自動能力',
+    cardNumber,
+    cardName: cardName || null,
+    categoryLabel,
+  };
+}
+
 /**
  * 効果（ジェネレータ）を実行する。yield された選択要求は決定ポイントに変換し、
  * 選択後に再開する。完了したら after() を呼ぶ。
@@ -116,6 +230,9 @@ export function stepEffect(engine, gen, input, after, meta = {}) {
     return;
   }
   const request = r.value;
+  if (request && !request.sourceMeta && meta.ctx && typeof meta.ctx._buildSourceMeta === 'function') {
+    request.sourceMeta = meta.ctx._buildSourceMeta();
+  }
   if (request.kind === 'confirm' && request.activation && engine.confirmOptionalEffects === false) {
     stepEffect(engine, gen, true, after, meta);
     return;
@@ -163,9 +280,23 @@ export function stepEffect(engine, gen, input, after, meta = {}) {
  * runners: [{ run, opts, label }]
  */
 export function runOrderedTriggers(engine, runners, ownerIdx, after) {
+  const emitAbilityIfNeeded = (r) => {
+    if (!r || r.skipFxAbility) return;
+    const cat = r.opts?.effectCategory;
+    if (cat === 'oshi' || cat === 'spOshi' || r.fxType === 'bloomEffect' || r.fxType === 'collabEffect') return;
+    const fmt = formatTriggerMeta(r.label, r.opts);
+    engine.pushFxEvent?.('ability', {
+      ownerIdx: r.opts?.playerIdx ?? ownerIdx,
+      cardNumber: fmt.cardNumber,
+      cardName: fmt.cardName || '',
+      skillName: r.opts?.effectTitle || fmt.categoryLabel || fmt.label || '自動誘発',
+      triggerKind: cat || 'trigger',
+    });
+  };
   if (!runners || runners.length <= 1) {
     const run = (i) => {
       if (i >= (runners ? runners.length : 0)) { after(); return; }
+      emitAbilityIfNeeded(runners[i]);
       runEffect(engine, { run: runners[i].run }, runners[i].opts, () => run(i + 1));
     };
     run(0);
@@ -176,6 +307,7 @@ export function runOrderedTriggers(engine, runners, ownerIdx, after) {
     if (remaining.length === 0) { after(); return; }
     if (remaining.length === 1) {
       const r = remaining.shift();
+      emitAbilityIfNeeded(r);
       runEffect(engine, { run: r.run }, r.opts, step);
       return;
     }
@@ -183,9 +315,20 @@ export function runOrderedTriggers(engine, runners, ownerIdx, after) {
       type: 'effectChoice',
       player: ownerIdx,
       request: { kind: 'chooseOption', title: '同時に誘発した能力の解決順を選択（先に解決するものを選ぶ）' },
-      options: remaining.map((r, i) => ({ id: `order_${i}`, label: r.label || `能力${i + 1}`, value: i })),
+      options: remaining.map((r, i) => {
+        const fmt = formatTriggerMeta(r.label, r.opts);
+        return {
+          id: `order_${i}`,
+          label: fmt.label || `能力${i + 1}`,
+          value: i,
+          cardNumber: fmt.cardNumber,
+          cardName: fmt.cardName,
+          categoryLabel: fmt.categoryLabel,
+        };
+      }),
       resume: (idx) => {
         const r = remaining.splice(idx, 1)[0];
+        emitAbilityIfNeeded(r);
         runEffect(engine, { run: r.run }, r.opts, step);
       },
     };
@@ -201,10 +344,12 @@ export function runOrderedTriggers(engine, runners, ownerIdx, after) {
 export function* chooseModeRunner(ctx, modes, { title = 'モードを選択', optional = false } = {}) {
   const usable = (modes || []).filter((m) => !m.canUse || m.canUse(ctx));
   if (usable.length === 0) return null;
+  const sourceMeta = typeof ctx?._buildSourceMeta === 'function' ? ctx._buildSourceMeta() : null;
   const chosen = yield {
     kind: 'chooseOption',
     player: ctx.playerIdx,
     title,
+    sourceMeta,
     buildOptions: () => [
       ...usable.map((m, i) => ({ id: `mode_${i}`, label: m.label || `モード${i + 1}`, value: m })),
       ...(optional ? [{ id: 'skip', label: '選ばない', value: null }] : []),

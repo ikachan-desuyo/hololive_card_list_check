@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>UI改善 1A コア側メタデータ・攻撃FX・fxEvents・同時誘発日本語化 テスト</title>
+  <style>
+    body { font-family: 'Segoe UI', sans-serif; max-width: 980px; margin: 2em auto; background: #1b1b2f; color: #eee; }
+    .pass { color: #6ee76e; }
+    .fail { color: #ff6b6b; font-weight: bold; }
+    #summary { font-size: 1.3em; margin: 1em 0; }
+    li { margin: 4px 0; }
+  </style>
+</head>
+<body>
+  <h1>UI改善 1A: コア側UIメタデータ拡張・攻撃FXタイミング修正・同時誘発日本語化</h1>
+  <div id="summary">実行中...</div>
+  <ul id="results"></ul>
+  <script type="module">
+    import { CardKind } from '../core/cards.js';
+    import { Engine } from '../core/engine.js';
+    import { EffectRegistry } from '../core/effects/registry.js';
+    import { EffectContext } from '../core/effects/context.js';
+    import { formatTriggerMeta, runOrderedTriggers, chooseModeRunner } from '../core/effects/runner.js';
+    import { mainActions } from '../core/rules/actions.js';
+    import { performanceActions } from '../core/rules/performance.js';
+    import { pushHoloPower } from '../core/zones.js';
+
+    const results = [];
+    const failed = [];
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg || 'Assertion failed');
+    }
+    function assertEq(actual, expected, msg) {
+      if (actual !== expected) {
+        throw new Error(`${msg ? msg + ': ' : ''}expected=${JSON.stringify(expected)} actual=${JSON.stringify(actual)}`);
+      }
+    }
+    function assertCloneSafe(val, msg) {
+      const cloned = structuredClone(val);
+      assert(cloned !== undefined, msg || 'structuredClone failed');
+      return cloned;
+    }
+    async function test(name, fn) {
+      try {
+        await fn();
+        results.push({ name, ok: true });
+      } catch (e) {
+        results.push({ name, ok: false, error: e?.stack || e?.message || String(e) });
+        failed.push(name);
+      }
+    }
+
+    function fakeCard(ov = {}) {
+      return {
+        id: ov.id || `F_${Math.random().toString(36).slice(2, 8)}`,
+        number: ov.number || 'TEST-001',
+        name: ov.name || 'テストホロメン',
+        kind: ov.kind || CardKind.HOLOMEN,
+        rawType: ov.rawType || 'ホロメン',
+        color: ov.color ?? '白',
+        hp: ov.hp ?? 150,
+        bloomLevel: ov.bloomLevel ?? 'Debut',
+        batonTouch: ov.batonTouch || ['無色'],
+        tags: ov.tags || [],
+        nameAliases: ov.nameAliases || [],
+        arts: ov.arts || [{ name: 'テストアーツ', dmg: 50, dmgPlus: false, cost: ['無色'], tokkou: [], text: '' }],
+        keywords: ov.keywords || [],
+        oshiSkills: ov.oshiSkills || [],
+        supportType: ov.supportType || null,
+        limited: !!ov.limited,
+        life: ov.life ?? null,
+        buzz: !!ov.buzz,
+        ...ov,
+      };
+    }
+    function makeCheer(color = '白', id = null) {
+      return {
+        id: id || `C_${Math.random().toString(36).slice(2, 8)}`,
+        number: `c_${color}`,
+        name: `${color}エール`,
+        kind: CardKind.CHEER,
+        color,
+      };
+    }
+    function fakeOshi(ov = {}) {
+      return fakeCard({
+        number: ov.number || 'OSHI-001',
+        name: ov.name || 'テスト推し',
+        kind: CardKind.OSHI,
+        rawType: '推しホロメン',
+        life: ov.life ?? 5,
+        oshiSkills: ov.oshiSkills || [],
+        ...ov,
+      });
+    }
+    function makeEngine(reg, opts = {}) {
+      const mkDeck = (prefix, oshi) => ({
+        oshi: oshi || fakeOshi({ number: `${prefix}OSHI` }),
+        deck: Array.from({ length: 15 }, (_, i) => fakeCard({ id: `${prefix}d_${i}`, number: `${prefix}D-${i}`, name: `山${i}` })),
+        cheerDeck: Array.from({ length: 10 }, (_, i) => makeCheer('白', `${prefix}c_${i}`)),
+        errors: [],
+      });
+      const e = new Engine({
+        decks: [mkDeck('P0_', opts.oshi0), mkDeck('P1_', opts.oshi1)],
+        seed: opts.seed ?? 7,
+        firstPlayer: opts.firstPlayer ?? 0,
+        names: ['P0', 'P1'],
+        registry: reg,
+        stepPauses: false,
+        confirmOptionalEffects: opts.confirmOptionalEffects ?? true,
+        onChange: () => {},
+      });
+      const s = e.state;
+      s.phase = 'playing';
+      s.turn = opts.turn ?? 3;
+      s.turnPlayer = opts.turnPlayer ?? 0;
+      s.step = opts.step || 'main';
+      s.modifiers = [];
+      s.pendingTriggers = [];
+      s.delayedTriggers = [];
+      for (let i = 0; i < 2; i++) {
+        const p = s.players[i];
+        p.turnCount = opts.turnCount ?? 2;
+        p.life = [makeCheer('赤', `L${i}_1`), makeCheer('青', `L${i}_2`), makeCheer('黄', `L${i}_3`)];
+        p.center = e._createHolomem(fakeCard({ number: `H${i}-C`, name: `P${i}センター`, hp: 200 }), 1);
+        p.back = [];
+        p.hand = [];
+        p.archive = [];
+        p.holoPower = [];
+        p.revealed = [];
+        p.usedOshiSkillThisTurn = 0;
+        p.usedSpOshiSkillThisGame = false;
+      }
+      return e;
+    }
+
+    // 1. 攻撃FXタイミング・内訳
+    await test('1A-1a: lastAttack はアーツ効果中の confirm 完了・ダメージ確定まで seq を進めない & 内訳/structuredClone 完全', () => {
+      const reg = new EffectRegistry();
+      reg.register('ATK-001', {
+        arts: {
+          'チャージ斬り': {
+            *run(ctx) {
+              const ok = yield ctx.confirm('追加パワーを使う？', '使う', '使わない');
+              if (ok) ctx.addArtBonus(20, 'テスト強化');
+            },
+          },
+        },
+      });
+      const e = makeEngine(reg, { step: 'performance' });
+      const p0 = e.state.players[0];
+      const p1 = e.state.players[1];
+      p0.center = e._createHolomem(fakeCard({
+        number: 'ATK-001',
+        name: '剣士テスト',
+        arts: [{ name: 'チャージ斬り', dmg: 50, cost: ['無色'], tokkou: [{ color: '赤', value: 50 }], text: '' }],
+      }), 1);
+      p0.center.cheers.push(makeCheer('白'));
+      p1.center = e._createHolomem(fakeCard({
+        number: 'DEF-001',
+        name: '赤ターゲット',
+        color: '赤',
+        hp: 100,
+      }), 1);
+      // 受け手軽減 -20
+      e.state.modifiers.push({
+        duration: 'turn',
+        kind: 'damageReceivedDelta',
+        ownerIdx: 1,
+        amount: -20,
+      });
+
+      e._queuePerformancePending();
+      const artOpt = e.actions().find((a) => a.kind === 'art');
+      assert(artOpt, 'art option exists');
+      e.apply(artOpt.id);
+
+      // confirm で停止中 -> lastAttack はまだ発火していないはず
+      assertEq(e.state.pending?.type, 'effectChoice', 'paused at confirm');
+      assertEq(e.state.lastAttack, undefined, 'lastAttack must not fire before art effect completes');
+      assertEq(e._attackSeq, 0, '_attackSeq must stay 0 while paused');
+      assertEq(e.state.pending.request.sourceMeta.category, 'art', 'art confirm sourceMeta.category');
+      assertEq(e.state.pending.request.sourceMeta.cardNumber, 'ATK-001', 'art confirm sourceMeta.cardNumber');
+      assertEq(e.state.pending.request.sourceMeta.skillName, 'チャージ斬り', 'art confirm sourceMeta.skillName');
+
+      // 使うを選択 -> 50(base) + 20(artBonus) + 50(tokkou) - 20(reduced) = 100 -> 撃破!
+      e.apply('yes');
+      const atk = e.state.lastAttack;
+      assert(atk, 'lastAttack fired after damage commit');
+      assertEq(atk.seq, 1, 'seq incremented to 1');
+      assertEq(atk.baseDmg, 50, 'baseDmg');
+      assertEq(atk.artBonus, 20, 'artBonus');
+      assertEq(atk.weaknessBonus, 50, 'weaknessBonus');
+      assertEq(atk.hasWeakness, true, 'hasWeakness');
+      assertEq(atk.reduced, 20, 'reduced');
+      assertEq(atk.dmg, 100, 'final dmg');
+      assertEq(atk.artName, 'チャージ斬り', 'artName');
+      assertEq(atk.attackerCardNumber, 'ATK-001', 'attackerCardNumber');
+      assertEq(atk.targetCardNumber, 'DEF-001', 'targetCardNumber');
+      assertEq(atk.downed, true, 'downed');
+      assertCloneSafe(atk, 'lastAttack structuredClone safe');
+    });
+
+    await test('1A-1b: アーツ効果中に対象消滅したら lastAttack は発火しない / ダイス割り込み時も早出ししない', () => {
+      const reg = new EffectRegistry();
+      reg.register('ATK-VANISH', {
+        arts: {
+          '消失弾': {
+            *run(ctx) {
+              const ok = yield ctx.confirm('続行？');
+              if (ok) ctx.opponent.center = null;
+            },
+          },
+        },
+      });
+      reg.register('ATK-DICE', {
+        arts: {
+          'ダイス撃': {
+            *run(ctx) {
+              const v = yield* ctx.rollDice();
+              ctx.addArtBonus(v >= 1 ? 10 : 0);
+            },
+          },
+        },
+      });
+      const e = makeEngine(reg, { step: 'performance' });
+      e.state.players[0].center = e._createHolomem(fakeCard({
+        number: 'ATK-VANISH',
+        name: '消失テスト',
+        arts: [{ name: '消失弾', dmg: 30, cost: [] }],
+      }), 1);
+      e._queuePerformancePending();
+      e.apply(e.actions().find((a) => a.kind === 'art').id);
+      assertEq(e._attackSeq, 0, 'no premature attackSeq');
+      e.apply('yes');
+      assertEq(e._attackSeq, 0, 'target disappeared -> no lastAttack');
+      assertEq(e.state.lastAttack, undefined, 'lastAttack still undefined');
+
+      // redirectTo ケース（防御側推しスキルでダメージをコラボへ転送）
+      const reg2 = new EffectRegistry();
+      reg2.register('OSHI-REDIR', {
+        onDamageOshiSkill: {
+          cost: 0,
+          title: 'コラボへ転送？',
+          *redirect(ctx) {
+            return ctx.player.collab;
+          },
+        },
+      });
+      const e2 = makeEngine(reg2, {
+        step: 'performance',
+        oshi1: fakeOshi({ number: 'OSHI-REDIR', name: '転送推し' }),
+      });
+      e2.state.players[0].center = e._createHolomem(fakeCard({
+        number: 'ATK-002',
+        name: '攻撃者',
+        arts: [{ name: 'ストレート', dmg: 40, cost: [] }],
+      }), 1);
+      e2.state.players[1].collab = e2._createHolomem(fakeCard({
+        number: 'DEF-COLLAB',
+        name: '身代わりコラボ',
+        hp: 120,
+      }), 1);
+      e2._queuePerformancePending();
+      e2.apply(e2.actions().find((a) => a.kind === 'art').id);
+      assertEq(e2.state.pending?.type, 'effectChoice', 'paused at defender redirect');
+      assertEq(e2._attackSeq, 0, 'lastAttack must wait for defender redirect choice');
+      e2.apply('yes');
+      assertEq(e2.state.lastAttack.seq, 1, 'redirected lastAttack seq');
+      assertEq(e2.state.lastAttack.targetZone, 'collab', 'redirected targetZone');
+      assertEq(e2.state.lastAttack.targetCardNumber, 'DEF-COLLAB', 'redirected targetCardNumber');
+      assertEq(e2.state.lastAttack.dmg, 40, 'redirected dmg');
+      assertEq(e2.state.lastAttack.downed, false, 'not lethal');
+    });
+
+    // 2. アーツ予測メタデータ artMeta
+    await test('1A-2: performanceActions の各アーツ option に予測ダメージ・撃破予測 artMeta が付き副作用なし', () => {
+      const reg = new EffectRegistry();
+      reg.register('PRED-ATK', {
+        arts: {
+          '特攻ブレード': {
+            dmgBonus: () => 10,
+          },
+        },
+      });
+      const e = makeEngine(reg, { step: 'performance' });
+      const p0 = e.state.players[0];
+      const p1 = e.state.players[1];
+      p0.center = e._createHolomem(fakeCard({
+        number: 'PRED-ATK',
+        name: '予測アタッカー',
+        arts: [{ name: '特攻ブレード', dmg: 40, cost: ['白', '無色'], tokkou: [{ color: '赤', value: 50 }], text: '' }],
+      }), 1);
+      p0.center.cheers.push(makeCheer('白'), makeCheer('白'));
+      p1.center = e._createHolomem(fakeCard({
+        number: 'PRED-DEF-C',
+        name: '赤センター',
+        color: '赤',
+        hp: 100,
+      }), 1);
+      p1.center.damage = 10; // 残HP 90
+      p1.collab = e._createHolomem(fakeCard({
+        number: 'PRED-DEF-L',
+        name: '青コラボ',
+        color: '青',
+        hp: 120,
+      }), 1);
+      // 攻撃側 artsPlus +20, 防御側 once 軽減 -20
+      e.state.modifiers.push({ duration: 'turn', kind: 'artsPlus', ownerIdx: 0, amount: 20 });
+      e.state.modifiers.push({ duration: 'turn', kind: 'damageReceivedDelta', ownerIdx: 1, amount: -20, once: true, used: false });
+
+      const logsBefore = e.state.logs.length;
+      const acts = performanceActions(e).filter((a) => a.kind === 'art');
+      assertEq(acts.length, 2, 'center and collab target options');
+      // 副作用なし検証
+      assertEq(e.state.logs.length, logsBefore, 'no log side effect');
+      assertEq(e.state.modifiers[1].used, false, 'once modifier not consumed');
+
+      const vsCenter = acts.find((a) => a.target.zone === 'center');
+      assert(vsCenter.id && vsCenter.label, 'id/label preserved');
+      const mc = assertCloneSafe(vsCenter.artMeta, 'artMeta clone-safe');
+      assertEq(mc.artName, '特攻ブレード', 'artName');
+      assertEq(JSON.stringify(mc.cost), JSON.stringify(['白', '無色']), 'cost');
+      assertEq(mc.baseDmg, 40, 'baseDmg');
+      assertEq(mc.artBonus, 30, 'artBonus = dmgBonus(10) + artsPlus(20)');
+      assertEq(mc.hasWeakness, true, 'hasWeakness');
+      assertEq(mc.weaknessBonus, 50, 'weaknessBonus');
+      // 40 + 30 + 50 - 20 = 100 >= 90 -> lethal
+      assertEq(mc.predictedDmg, 100, 'predictedDmg vs center');
+      assertEq(mc.targetRemainHp, 90, 'targetRemainHp');
+      assertEq(mc.targetMaxHp, 100, 'targetMaxHp');
+      assertEq(mc.predictedLethal, true, 'predictedLethal true');
+      assertEq(mc.attackerName, '予測アタッカー', 'attackerName');
+      assertEq(mc.targetName, '赤センター', 'targetName');
+      assertEq(mc.targetZone, 'center', 'targetZone');
+
+      const vsCollab = acts.find((a) => a.target.zone === 'collab');
+      const ml = vsCollab.artMeta;
+      assertEq(ml.hasWeakness, false, 'collab no weakness');
+      assertEq(ml.weaknessBonus, 0, 'collab weaknessBonus 0');
+      // 40 + 30 + 0 - 20 = 50 < 120 -> non-lethal
+      assertEq(ml.predictedDmg, 50, 'predictedDmg vs collab');
+      assertEq(ml.predictedLethal, false, 'predictedLethal false');
+    });
+
+    // 3. sourceMeta 共通付与 & 各呼び出し元 category / skillName 伝播
+    await test('1A-3a: ctx 全選択ヘルパー・chooseMode・chooseModeRunner が structuredClone 安全な sourceMeta を返す', () => {
+      const reg = new EffectRegistry();
+      const e = makeEngine(reg);
+      const srcCard = fakeCard({ number: 'SRC-099', name: 'メタ発生源' });
+      const ctx = new EffectContext(e, 0, {
+        sourceCard: srcCard,
+        sourceHolomem: e.state.players[0].center,
+        effectCategory: 'support',
+        effectTitle: 'ドロー計画',
+      });
+      const checkReq = (req, tag) => {
+        const meta = assertCloneSafe(req.sourceMeta, `${tag} sourceMeta clone-safe`);
+        assertEq(meta.cardNumber, 'SRC-099', `${tag} cardNumber`);
+        assertEq(meta.cardName, 'メタ発生源', `${tag} cardName`);
+        assertEq(meta.ownerIdx, 0, `${tag} ownerIdx`);
+        assertEq(meta.category, 'support', `${tag} category`);
+        assertEq(meta.skillName, 'ドロー計画', `${tag} skillName`);
+      };
+      const cards = [fakeCard({ name: '候補A' }), fakeCard({ name: '候補B' })];
+      checkReq(ctx.confirm('確認？'), 'confirm');
+      checkReq(ctx.chooseCard({ cards, title: '1枚' }), 'chooseCard');
+      checkReq(ctx.chooseCards({ cards, count: 1, title: '複数' }), 'chooseCards');
+      checkReq(ctx.chooseHolomem({ side: 'self', title: '味方' }), 'chooseHolomem');
+      checkReq(ctx.opponentChoosesHolomem({ title: '相手' }), 'opponentChoosesHolomem');
+      const g1 = ctx.chooseMode([{ label: 'A', run() {} }], { title: 'モード' });
+      checkReq(g1.next().value, 'actions.chooseMode');
+      const g2 = chooseModeRunner(ctx, [{ label: 'B', value: 1 }], { title: 'モード2' });
+      checkReq(g2.next().value, 'chooseModeRunner');
+    });
+
+    await test('1A-3b: bloom / collab / support / supportAttach / oshiSkill / spOshi / activatedAbility の category & fxEvents', () => {
+      const reg = new EffectRegistry();
+      reg.register('BLM-1ST', {
+        bloomEffect: {
+          name: '開花チェック',
+          *run(ctx) { yield ctx.confirm('Bloom確認？'); },
+        },
+      });
+      reg.register('CLB-001', {
+        collabEffect: {
+          name: '合流チェック',
+          *run(ctx) { yield ctx.confirm('Collab確認？'); },
+        },
+      });
+      reg.register('SUP-001', {
+        support: {
+          name: '支援チェック',
+          *run(ctx) { yield ctx.confirm('Support確認？'); },
+        },
+      });
+      reg.register('TOOL-001', {
+        triggers: {
+          *onAttach(ctx) { yield ctx.confirm('Attach確認？'); },
+        },
+      });
+      reg.register('OSHI-CAT', {
+        oshiSkill: {
+          name: '通常推し技',
+          *run(ctx) { yield ctx.confirm('Oshi確認？'); },
+        },
+        spOshiSkill: {
+          name: 'SP推し技',
+          *run(ctx) { yield ctx.confirm('SP確認？'); },
+        },
+      });
+      reg.register('ACT-001', {
+        activatedAbilities: [{
+          name: '起動チェック',
+          oncePerTurn: true,
+          *run(ctx) { yield ctx.confirm('Activated確認？'); },
+        }],
+      });
+
+      const e = makeEngine(reg, {
+        oshi0: fakeOshi({
+          number: 'OSHI-CAT',
+          name: '推しキャラ',
+          oshiSkills: [
+            { name: '通常推し技', cost: 1, sp: false, text: 'メイン中に使える。' },
+            { name: 'SP推し技', cost: 1, sp: true, text: 'メイン中に使える。' },
+          ],
+        }),
+      });
+      const p0 = e.state.players[0];
+      pushHoloPower(p0, fakeCard({ id: 'HP1' }));
+      pushHoloPower(p0, fakeCard({ id: 'HP2' }));
+      p0.center = e._createHolomem(fakeCard({ number: 'BASE-D', name: '基礎キャラ', bloomLevel: 'Debut', hp: 100 }), 1);
+      p0.back.push(e._createHolomem(fakeCard({ number: 'CLB-001', name: 'コラボ要員', bloomLevel: 'Debut', hp: 100 }), 1));
+      p0.back.push(e._createHolomem(fakeCard({ number: 'ACT-001', name: '起動要員', bloomLevel: 'Debut', hp: 100 }), 1));
+      p0.hand.push(fakeCard({ number: 'BLM-1ST', name: '基礎キャラ', bloomLevel: '1st', hp: 150 }));
+      p0.hand.push(fakeCard({ number: 'SUP-001', name: 'テストサポート', kind: CardKind.SUPPORT, supportType: 'イベント' }));
+      p0.hand.push(fakeCard({ number: 'TOOL-001', name: 'テストツール', kind: CardKind.SUPPORT, supportType: 'ツール' }));
+
+      e._queueMainPending();
+      // Bloom
+      e.apply(e.actions().find((a) => a.kind === 'bloom').id);
+      assertEq(e.state.pending.request.sourceMeta.category, 'bloom', 'bloom category');
+      assertEq(e.state.pending.request.sourceMeta.skillName, '開花チェック', 'bloom skillName');
+      assertCloneSafe(e.state.pending.request.sourceMeta, 'pending sourceMeta clone-safe');
+      e.apply('no');
+
+      // Collab
+      e.apply(e.actions().find((a) => a.kind === 'collab' && a.backIndex === 0).id);
+      assertEq(e.state.pending.request.sourceMeta.category, 'collab', 'collab category');
+      assertEq(e.state.pending.request.sourceMeta.skillName, '合流チェック', 'collab skillName');
+      e.apply('no');
+
+      // Support
+      e.apply(e.actions().find((a) => a.kind === 'support').id);
+      assertEq(e.state.pending.request.sourceMeta.category, 'support', 'support category');
+      e.apply('no');
+
+      // Support attach
+      e.apply(e.actions().find((a) => a.kind === 'supportAttach' && a.pos.zone === 'center').id);
+      assertEq(e.state.pending.request.sourceMeta.category, 'attach', 'attach category');
+      e.apply('no');
+
+      // Normal oshiSkill
+      e.apply(e.actions().find((a) => a.kind === 'oshiSkill' && a.skillIndex === 0).id);
+      assertEq(e.state.pending.request.sourceMeta.category, 'oshi', 'oshi category');
+      e.apply('no');
+
+      // SP oshiSkill
+      e.apply(e.actions().find((a) => a.kind === 'oshiSkill' && a.skillIndex === 1).id);
+      assertEq(e.state.pending.request.sourceMeta.category, 'spOshi', 'spOshi category');
+      e.apply('no');
+
+      // Activated ability
+      e.apply(e.actions().find((a) => a.kind === 'activatedAbility').id);
+      assertEq(e.state.pending.request.sourceMeta.category, 'activated', 'activated category');
+      assertEq(e.state.pending.request.sourceMeta.skillName, '起動チェック', 'activated skillName');
+      e.apply('no');
+
+      // fxEvents 検証
+      const types = e.state.fxEvents.map((ev) => ev.type);
+      assert(types.includes('bloomEffect'), 'fxEvents bloomEffect');
+      assert(types.includes('collabEffect'), 'fxEvents collabEffect');
+      assert(types.includes('support'), 'fxEvents support');
+      assert(types.includes('oshiSkill'), 'fxEvents oshiSkill');
+      assert(types.includes('spOshiSkill'), 'fxEvents spOshiSkill');
+      assert(types.includes('ability'), 'fxEvents ability');
+      assertCloneSafe(e.state.fxEvents, 'fxEvents clone-safe');
+    });
+
+    // 4. fxEvents リングバッファ & down / lifeLost / specialDamage
+    await test('1A-4: fxEvents (down / lifeLost / specialDamage / リングバッファ32件 / clone分離)', () => {
+      const reg = new EffectRegistry();
+      reg.register('SP-SRC', {
+        activatedAbilities: [{
+          name: '特殊砲',
+          *run(ctx) {
+            const target = ctx.holomems('opp')[0];
+            yield* ctx.dealSpecialDamage(target, 120);
+          },
+        }],
+      });
+      const e = makeEngine(reg);
+      e.state.players[0].center = e._createHolomem(fakeCard({ number: 'SP-SRC', name: '砲撃手', hp: 150 }), 1);
+      e.state.players[1].center = e._createHolomem(fakeCard({ number: 'DOWN-TGT', name: '標的', hp: 100 }), 1);
+      e.state.players[1].back.push(e._createHolomem(fakeCard({ number: 'P1-BACK', name: '後衛', hp: 100 }), 1));
+      e._queueMainPending();
+      e.apply(e.actions().find((a) => a.kind === 'activatedAbility').id);
+
+      const spEv = e.state.fxEvents.find((ev) => ev.type === 'specialDamage');
+      assert(spEv, 'specialDamage event emitted');
+      assertEq(spEv.targetOwnerIdx, 1, 'specialDamage targetOwnerIdx');
+      assertEq(spEv.targetZone, 'center', 'specialDamage targetZone');
+      assertEq(spEv.targetIndex, 0, 'specialDamage targetIndex');
+      assertEq(spEv.amount, 120, 'specialDamage amount');
+      assertEq(spEv.sourceCardNumber, 'SP-SRC', 'specialDamage sourceCardNumber');
+
+      const downEv = e.state.fxEvents.find((ev) => ev.type === 'down');
+      assert(downEv, 'down event emitted');
+      assertEq(downEv.ownerIdx, 1, 'down ownerIdx');
+      assertEq(downEv.zone, 'center', 'down zone');
+      assertEq(downEv.index, 0, 'down index');
+      assertEq(downEv.cardNumber, 'DOWN-TGT', 'down cardNumber');
+      assertEq(downEv.cardName, '標的', 'down cardName');
+
+      const lifeEv = e.state.fxEvents.find((ev) => ev.type === 'lifeLost');
+      assert(lifeEv, 'lifeLost event emitted');
+      assertEq(lifeEv.ownerIdx, 1, 'lifeLost ownerIdx');
+      assertEq(lifeEv.remainingLife, 2, 'lifeLost remainingLife');
+      assert(lifeEv.cheerColor != null, 'lifeLost cheerColor');
+      assert(lifeEv.cheerNumber != null, 'lifeLost cheerNumber');
+
+      // onBeforeDownProcess でステージから離れた場合は down が発火しないこと
+      const regRescue = new EffectRegistry();
+      regRescue.register('RESCUE-ME', {
+        triggers: {
+          *onBeforeDownProcess(ctx) {
+            ctx.sourceHolomem.damage = 0;
+            ctx.player.hand.push(...ctx.sourceHolomem.stack);
+            ctx.player.center = null;
+          },
+        },
+      });
+      const eRescue = makeEngine(regRescue);
+      eRescue.state.players[1].center = eRescue._createHolomem(fakeCard({ number: 'RESCUE-ME', name: '生還者', hp: 50 }), 1);
+      eRescue.state.players[1].center.damage = 50;
+      eRescue._checkTiming(() => {});
+      assert(!eRescue.state.fxEvents.some((ev) => ev.type === 'down'), 'rescued holomem must not emit down');
+
+      // リングバッファ上限32件 & 単調増加 seq & clone 分離
+      const eBuf = makeEngine(new EffectRegistry());
+      for (let i = 0; i < 45; i++) eBuf.pushFxEvent('ability', { ownerIdx: 0, cardNumber: `X-${i}`, cardName: 'テスト', skillName: `技${i}` });
+      assertEq(eBuf.state.fxEvents.length, 32, 'ring buffer capped at 32');
+      assertEq(eBuf.state.fxEvents[0].seq, 14, 'oldest kept seq is 14');
+      assertEq(eBuf.state.fxEvents[31].seq, 45, 'newest seq is 45');
+      for (let i = 1; i < eBuf.state.fxEvents.length; i++) {
+        assert(eBuf.state.fxEvents[i].seq > eBuf.state.fxEvents[i - 1].seq, 'monotonic seq');
+      }
+      const cloned = eBuf.clone();
+      cloned.pushFxEvent('ability', { ownerIdx: 1, cardNumber: 'CLONE-1', cardName: 'C', skillName: 'C' });
+      assertEq(eBuf.state.fxEvents[31].seq, 45, 'clone push must not mutate original');
+      assertEq(cloned.state.fxEvents[31].seq, 46, 'clone seq continues monotonically');
+    });
+
+    // 5. 同時誘発日本語化 & mainActions 個体識別強化
+    await test('1A-5a: formatTriggerMeta / runOrderedTriggers / checkTiming が内部識別子を露出せず日本語化＆メタデータ付与', () => {
+      const fmt = formatTriggerMeta('角巻わためのハンマー: onArtsUse', { sourceCard: { number: 'hBP04-099', name: '角巻わためのハンマー' } });
+      assertEq(fmt.label, '角巻わためのハンマー: アーツ使用時', 'formatted label');
+      assertEq(fmt.cardNumber, 'hBP04-099', 'cardNumber');
+      assertEq(fmt.cardName, '角巻わためのハンマー', 'cardName');
+      assertEq(fmt.categoryLabel, 'アーツ使用時', 'categoryLabel');
+      assert(!fmt.label.includes('onArtsUse'), 'no raw internal identifier');
+
+      const reg = new EffectRegistry();
+      const e = makeEngine(reg);
+      let done = false;
+      runOrderedTriggers(e, [
+        { run: function* () {}, opts: { playerIdx: 0, sourceCard: fakeCard({ number: 'T-1', name: '角巻わためのハンマー' }) }, label: '角巻わためのハンマー: onArtsUse' },
+        { run: function* () {}, opts: { playerIdx: 0, sourceCard: fakeCard({ number: 'T-2', name: '別カード' }) }, label: '別カード: onCollab' },
+      ], 0, () => { done = true; });
+      const opts = e.state.pending.options;
+      assertEq(opts.length, 2, '2 trigger choices');
+      assertEq(opts[0].label, '角巻わためのハンマー: アーツ使用時', 'runOrderedTriggers Japanese label 0');
+      assertEq(opts[0].cardNumber, 'T-1', 'runOrderedTriggers cardNumber 0');
+      assertEq(opts[0].categoryLabel, 'アーツ使用時', 'runOrderedTriggers categoryLabel 0');
+      assertEq(opts[1].label, '別カード: コラボ時', 'runOrderedTriggers Japanese label 1');
+      assertCloneSafe(opts, 'trigger options clone-safe');
+
+      // checkTiming 経路での同時誘発も日本語化 & auto ability fxEvent 発火
+      const e2 = makeEngine(reg);
+      e2._enqueueTrigger({ ownerIdx: 0, run: function* () {}, label: '装備A: onArtsUse', opts: { sourceCard: fakeCard({ number: 'EQ-A', name: '装備A' }), effectCategory: 'attach' } });
+      e2._enqueueTrigger({ ownerIdx: 0, run: function* () {}, label: '味方B: onPerformanceStepStart', opts: { sourceCard: fakeCard({ number: 'AL-B', name: '味方B' }), effectCategory: 'gift' } });
+      e2._checkTiming(() => {});
+      const ctOpts = e2.state.pending.options;
+      assertEq(ctOpts[0].label, '装備A: アーツ使用時', 'checkTiming Japanese 0');
+      assertEq(ctOpts[0].cardNumber, 'EQ-A', 'checkTiming cardNumber 0');
+      assertEq(ctOpts[0].categoryLabel, 'アーツ使用時', 'checkTiming categoryLabel 0');
+      assertEq(ctOpts[1].label, '味方B: パフォーマンスステップ開始時', 'checkTiming Japanese 1');
+      assert(!ctOpts[0].label.includes('onArtsUse') && !ctOpts[1].label.includes('onPerformanceStepStart'), 'no raw trigger names');
+      e2.apply(ctOpts[0].id);
+      // 残り1件は自動解決される
+      assertEq(e2.state.pending, null, 'last remaining trigger auto-resolved');
+      assert(e2.state.fxEvents.some((ev) => ev.type === 'ability' && ev.cardNumber === 'EQ-A'), 'ability fxEvent emitted on trigger EQ-A');
+      assert(e2.state.fxEvents.some((ev) => ev.type === 'ability' && ev.cardNumber === 'AL-B'), 'ability fxEvent emitted on trigger AL-B');
+      assert(done === false, 'still waiting on first test runner');
+    });
+
+    await test('1A-5b: mainActions が同名ホロメン複数時に日本語位置ラベルと { pos, targetPos, hpText, cheerCount } を付与', () => {
+      const reg = new EffectRegistry();
+      reg.register('DUP-D', {
+        activatedAbilities: [{ name: '応援', *run() {} }],
+      });
+      const e = makeEngine(reg);
+      const p0 = e.state.players[0];
+      p0.center = e._createHolomem(fakeCard({ number: 'DUP-D', name: '同名ちゃん', bloomLevel: 'Debut', hp: 100 }), 1);
+      p0.center.damage = 20;
+      p0.center.cheers.push(makeCheer('白'), makeCheer('赤'));
+      p0.collab = e._createHolomem(fakeCard({ number: 'DUP-D', name: '同名ちゃん', bloomLevel: 'Debut', hp: 100 }), 1);
+      p0.back.push(e._createHolomem(fakeCard({ number: 'DUP-D', name: '同名ちゃん', bloomLevel: 'Debut', hp: 100 }), 1));
+      p0.back.push(e._createHolomem(fakeCard({ number: 'DUP-D', name: '同名ちゃん', bloomLevel: 'Debut', hp: 100 }), 1));
+      p0.back[1].damage = 10;
+      p0.collab = null; // コラボ可能にする
+      p0.hand.push(fakeCard({ number: 'DUP-1', name: '同名ちゃん', bloomLevel: '1st', hp: 160 }));
+      p0.hand.push(fakeCard({ number: 'SUP-TOOL', name: 'ツールX', kind: CardKind.SUPPORT, supportType: 'ツール' }));
+
+      const acts = mainActions(e);
+      assertCloneSafe(acts, 'mainActions structuredClone safe');
+
+      const blooms = acts.filter((a) => a.kind === 'bloom');
+      assertEq(blooms.length, 3, '3 bloom targets (center, back1, back2)');
+      assert(blooms.some((a) => a.label.includes('（センター）') && a.hpText === '80/100' && a.cheerCount === 2), 'center bloom label & meta');
+      assert(blooms.some((a) => a.label.includes('（バック1）') && a.pos.zone === 'back' && a.pos.index === 0 && a.targetPos.index === 0), 'back1 bloom label & meta');
+      assert(blooms.some((a) => a.label.includes('（バック2）') && a.hpText === '90/100' && a.targetPos.index === 1), 'back2 bloom label & meta');
+      assert(!acts.some((a) => /（(?:center|collab|back)）|\((?:center|collab|back)\)/.test(a.label)), 'no raw English zone tokens in labels');
+
+      const collabs = acts.filter((a) => a.kind === 'collab');
+      assertEq(collabs.length, 2, '2 collab options');
+      assert(collabs[0].label.includes('（バック1）') && collabs[1].label.includes('（バック2）'), 'collab disambiguated');
+
+      const batons = acts.filter((a) => a.kind === 'baton');
+      assertEq(batons.length, 2, '2 baton options');
+      assert(batons[0].label.includes('（バック1）') && batons[1].label.includes('（バック2）'), 'baton disambiguated');
+
+      const attaches = acts.filter((a) => a.kind === 'supportAttach');
+      assert(attaches.some((a) => a.label.includes('（センター）') && a.cheerCount === 2), 'supportAttach center label & meta');
+
+      const abilities = acts.filter((a) => a.kind === 'activatedAbility');
+      assert(abilities.some((a) => a.label.includes('センター') && a.targetPos.zone === 'center'), 'activatedAbility center label & meta');
+    });
+
+    await test('1A-6: engine.clone() が lastAttack / _attackSeq / fxEvents / _fxSeq / artMeta / sourceMeta を独立保持', () => {
+      const reg = new EffectRegistry();
+      const mkRealDeck = (prefix) => ({
+        oshi: fakeOshi({ number: `${prefix}OSHI`, life: 5 }),
+        deck: Array.from({ length: 20 }, (_, i) => fakeCard({ id: `${prefix}d_${i}`, number: `${prefix}D-${i}`, name: `キャラ${i % 2}`, bloomLevel: 'Debut', hp: 100 })),
+        cheerDeck: Array.from({ length: 12 }, (_, i) => makeCheer('白', `${prefix}c_${i}`)),
+        errors: [],
+      });
+      const real = new Engine({ decks: [mkRealDeck('R0_'), mkRealDeck('R1_')], seed: 99, firstPlayer: 0, registry: reg, stepPauses: false, onChange: () => {} });
+      real.start();
+      const c0 = real.clone();
+      assert(Array.isArray(c0.state.fxEvents), 'clone has fxEvents array');
+      assertEq(c0._fxSeq, real._fxSeq, 'clone preserves _fxSeq');
+      real.pushFxEvent('support', { ownerIdx: 0, cardNumber: 'S-1', cardName: 'Orig' });
+      assertEq(c0.state.fxEvents.length, 0, 'real push does not affect clone');
+
+      const e = makeEngine(reg, { step: 'performance' });
+      e.state.players[0].center.cheers.push(makeCheer('白'));
+      e._queuePerformancePending();
+      e.apply(e.actions().find((a) => a.kind === 'art').id);
+      const prevSeq = e.state.lastAttack.seq;
+      const cloned = e.clone();
+      assertEq(cloned.state.lastAttack.seq, prevSeq, 'clone keeps lastAttack.seq');
+      assertEq(cloned._attackSeq, prevSeq, 'clone keeps _attackSeq');
+      cloned.apply(cloned.actions().find((a) => a.kind === 'pass').id);
+      assertEq(e.state.step, 'performance', 'original unaffected by clone apply');
+    });
+
+    const ul = document.getElementById('results');
+    for (const r of results) {
+      const li = document.createElement('li');
+      li.className = r.ok ? 'pass' : 'fail';
+      li.textContent = r.ok ? `PASS: ${r.name}` : `FAIL: ${r.name} — ${r.error}`;
+      ul.appendChild(li);
+    }
+    const summary = document.getElementById('summary');
+    summary.className = failed.length === 0 ? 'pass' : 'fail';
+    summary.textContent = `${results.length - failed.length}/${results.length} PASS, ${failed.length} FAIL`;
+    window.__TEST_DONE__ = { total: results.length, pass: results.length - failed.length, fail: failed.length, failed };
+  </script>
+</body>
+</html>

@@ -45,3 +45,197 @@ export async function resolveDeckMap(key) {
   if (!saved[name]) throw new Error(`デッキが見つかりません: ${name}`);
   return saved[name];
 }
+
+const COLOR_CLASS_MAP = {
+  '白': 'white',
+  '緑': 'green',
+  '赤': 'red',
+  '青': 'blue',
+  '紫': 'purple',
+  '黄': 'yellow',
+  '無色': 'colorless',
+};
+
+function colorTokens(colorStr) {
+  if (!colorStr) return [];
+  const found = [];
+  for (const c of Object.keys(COLOR_CLASS_MAP)) {
+    if (String(colorStr).includes(c)) found.push(c);
+  }
+  return found;
+}
+
+/** デッキ構成と CardLibrary からセットアップ画面用の概要情報を集計する */
+export function summarizeDeck(deckMap, lib) {
+  const summary = {
+    oshi: null,
+    colors: [],
+    mainCount: 0,
+    cheerCount: 0,
+    holomemCount: 0,
+    supportCount: 0,
+    unknownCount: 0,
+  };
+  if (!deckMap || !lib) return summary;
+  const colorCounts = new Map();
+  const addColor = (colorStr, n) => {
+    for (const c of colorTokens(colorStr)) {
+      colorCounts.set(c, (colorCounts.get(c) || 0) + n);
+    }
+  };
+  for (const [id, rawCount] of Object.entries(deckMap)) {
+    const count = Number(rawCount) || 0;
+    if (count <= 0) continue;
+    const card = lib.get ? lib.get(id) : null;
+    if (!card) {
+      summary.unknownCount += count;
+      continue;
+    }
+    if (card.kind === 'oshi') {
+      summary.oshi = {
+        name: card.name || id,
+        imageUrl: card.imageUrl || '',
+        color: card.color || '',
+        life: card.life,
+        number: card.number || '',
+      };
+    } else if (card.kind === 'cheer') {
+      summary.cheerCount += count;
+      addColor(card.color, count);
+    } else if (card.kind === 'holomen') {
+      summary.mainCount += count;
+      summary.holomemCount += count;
+      addColor(card.color, count);
+    } else if (card.kind === 'support') {
+      summary.mainCount += count;
+      summary.supportCount += count;
+    } else {
+      summary.mainCount += count;
+    }
+  }
+  summary.colors = [...colorCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([color, count]) => ({ color, count, cls: COLOR_CLASS_MAP[color] || 'colorless' }));
+  if (!summary.colors.length && summary.oshi?.color) {
+    for (const c of colorTokens(summary.oshi.color)) {
+      summary.colors.push({ color: c, count: 0, cls: COLOR_CLASS_MAP[c] || 'colorless' });
+    }
+  }
+  return summary;
+}
+
+/** 集計済みデッキ概要をプレビュー領域へ安全に描画する */
+export function renderDeckPreview(container, summary, state = 'ok', message = '') {
+  if (!container) return;
+  container.innerHTML = '';
+  container.classList.remove('is-empty', 'is-error', 'is-loading');
+
+  if (state === 'empty') {
+    container.classList.add('is-empty');
+    const note = document.createElement('div');
+    note.className = 'deck-preview-placeholder';
+    note.textContent = message || 'デッキを選択すると推しホロメン・色・枚数を表示します';
+    container.appendChild(note);
+    return;
+  }
+  if (state === 'loading') {
+    container.classList.add('is-loading');
+    const note = document.createElement('div');
+    note.className = 'deck-preview-placeholder';
+    note.textContent = message || 'デッキ情報を読み込み中…';
+    container.appendChild(note);
+    return;
+  }
+  if (state === 'error' || !summary) {
+    container.classList.add('is-error');
+    const note = document.createElement('div');
+    note.className = 'deck-preview-placeholder';
+    note.textContent = message || 'デッキ情報の読み込みに失敗しました';
+    container.appendChild(note);
+    return;
+  }
+
+  const thumb = document.createElement('div');
+  thumb.className = 'deck-preview-thumb';
+  if (summary.oshi?.imageUrl) {
+    const img = document.createElement('img');
+    img.src = summary.oshi.imageUrl;
+    img.alt = summary.oshi.name;
+    img.loading = 'lazy';
+    thumb.appendChild(img);
+  } else {
+    thumb.textContent = '★';
+  }
+  container.appendChild(thumb);
+
+  const info = document.createElement('div');
+  info.className = 'deck-preview-info';
+
+  const head = document.createElement('div');
+  head.className = 'deck-preview-head';
+  const nameEl = document.createElement('span');
+  nameEl.className = 'deck-preview-oshi';
+  nameEl.textContent = summary.oshi ? summary.oshi.name : '推しホロメン未設定';
+  head.appendChild(nameEl);
+  if (summary.oshi?.life != null) {
+    const life = document.createElement('span');
+    life.className = 'deck-chip life';
+    life.textContent = `♥ ${summary.oshi.life}`;
+    head.appendChild(life);
+  }
+  info.appendChild(head);
+
+  const meta = document.createElement('div');
+  meta.className = 'deck-preview-badges';
+  for (const c of summary.colors.slice(0, 4)) {
+    const chip = document.createElement('span');
+    chip.className = 'deck-chip color';
+    const dot = document.createElement('span');
+    dot.className = `color-dot color-${c.cls}`;
+    chip.appendChild(dot);
+    chip.appendChild(document.createTextNode(c.color));
+    meta.appendChild(chip);
+  }
+  const counts = [
+    `メイン ${summary.mainCount}`,
+    `エール ${summary.cheerCount}`,
+    `ホロ ${summary.holomemCount}`,
+    `サポ ${summary.supportCount}`,
+  ];
+  for (const text of counts) {
+    const chip = document.createElement('span');
+    chip.className = 'deck-chip count';
+    chip.textContent = text;
+    meta.appendChild(chip);
+  }
+  if (summary.unknownCount > 0) {
+    const warn = document.createElement('span');
+    warn.className = 'deck-chip warn';
+    warn.textContent = `不明 ${summary.unknownCount}`;
+    meta.appendChild(warn);
+  }
+  info.appendChild(meta);
+  container.appendChild(info);
+}
+
+const previewTokens = new WeakMap();
+
+/** デッキキーを読み込んでプレビュー要素を更新（連続変更時の古い応答を破棄） */
+export async function loadAndRenderDeckPreview(container, key, lib) {
+  if (!container) return;
+  const token = (previewTokens.get(container) || 0) + 1;
+  previewTokens.set(container, token);
+  if (!key) {
+    renderDeckPreview(container, null, 'empty');
+    return;
+  }
+  renderDeckPreview(container, null, 'loading');
+  try {
+    const map = await resolveDeckMap(key);
+    if (previewTokens.get(container) !== token) return;
+    renderDeckPreview(container, summarizeDeck(map, lib), 'ok');
+  } catch (e) {
+    if (previewTokens.get(container) !== token) return;
+    renderDeckPreview(container, null, 'error', `⚠ ${e.message}`);
+  }
+}

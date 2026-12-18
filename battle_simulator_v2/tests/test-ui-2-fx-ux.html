@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <base href="../../">
+  <title>UI改善 2 演出・モーダル・操作性 検証テスト</title>
+  <style>
+    body { font-family: Consolas, monospace; background: #111428; color: #e2e8ff; margin: 12px; }
+    #out { white-space: pre-wrap; line-height: 1.5; }
+    #stage { position: fixed; left: -6000px; top: 0; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <pre id="out">RUNNING...</pre>
+  <div id="stage"></div>
+  <script type="module">
+    import {
+      cardDetailHtml, showInspector, showChooser, setupModals, setupPreview,
+      buildCardMiniBadgesHtml, cardPreviewSummary, formatArtMetaHtml,
+      showConfirmModal, closeConfirmModal, closeChooser,
+    } from './battle_simulator_v2/ui/inspector.js';
+    import { renderSide, renderHand } from './battle_simulator_v2/ui/board.js';
+    import { createFxController } from './battle_simulator_v2/ui/fx-overlay.js';
+    import { createDnDController } from './battle_simulator_v2/ui/pointer-dnd.js';
+
+    const results = [];
+    let failed = 0;
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg || 'Assertion failed');
+    }
+
+    async function test(name, fn) {
+      try {
+        await fn();
+        results.push(`PASS: ${name}`);
+      } catch (e) {
+        failed++;
+        results.push(`TEST FAIL: ${name} -> ${e.message}`);
+      }
+    }
+
+    function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+    async function waitFor(pred, timeoutMs = 20000, label = 'condition') {
+      const start = Date.now();
+      while (Date.now() - start < timeoutMs) {
+        if (pred()) return;
+        await sleep(60);
+      }
+      throw new Error(`timeout waiting for ${label} (${timeoutMs}ms)`);
+    }
+
+    function has180Rotation(transformStr) {
+      if (!transformStr || transformStr === 'none') return false;
+      const m3 = transformStr.match(/matrix3d\(([^)]+)\)/);
+      if (m3) {
+        const v = m3[1].split(',').map(Number);
+        return v[0] < -0.9 && v[5] < -0.9;
+      }
+      const m2 = transformStr.match(/matrix\(([^)]+)\)/);
+      if (m2) {
+        const v = m2[1].split(',').map(Number);
+        return v[0] < -0.9 && v[3] < -0.9;
+      }
+      return false;
+    }
+
+    function createIframe(url, width, height) {
+      const stage = document.getElementById('stage');
+      const frame = document.createElement('iframe');
+      frame.style.cssText = `width:${width}px;height:${height}px;border:0;display:block;`;
+      const errors = [];
+      const logs = [];
+      let hooked = false;
+      const hookWin = () => {
+        if (hooked) return;
+        try {
+          const w = frame.contentWindow;
+          if (!w) return;
+          hooked = true;
+          const origErr = w.console.error.bind(w.console);
+          w.console.error = (...args) => {
+            errors.push(`console.error: ${args.map(String).join(' ')}`);
+            origErr(...args);
+          };
+          const origLog = w.console.log.bind(w.console);
+          w.console.log = (...args) => {
+            logs.push(args.map(String).join(' '));
+            origLog(...args);
+          };
+          w.addEventListener('error', (ev) => errors.push(`error: ${ev.message || ev.error}`));
+          w.addEventListener('unhandledrejection', (ev) => errors.push(`unhandledrejection: ${ev.reason?.message || ev.reason}`));
+        } catch { /* ignore */ }
+      };
+      frame.addEventListener('load', hookWin);
+      frame.src = url;
+      stage.appendChild(frame);
+      const hookTimer = setInterval(hookWin, 10);
+      return {
+        frame, errors, logs,
+        doc: () => frame.contentDocument,
+        win: () => frame.contentWindow,
+        cleanup: () => { clearInterval(hookTimer); frame.remove(); },
+      };
+    }
+
+    async function run() {
+      // 1. z-index hierarchy, step toast instant-replace, interstitial skip, fxEvents, attack FX
+      await test('fx-overlay: instant-replace step toast, skip overlay, fxEvents cut-in/pulse/DOWN/lifeLost/specialDamage, attack sub-badges', async () => {
+        const host = document.createElement('div');
+        host.innerHTML = `
+          <link rel="stylesheet" href="battle_simulator_v2/css/board.css">
+          <div id="game-screen" class="active" style="position:relative;width:1280px;height:720px;">
+            <div class="side player" id="fx-p0" style="position:absolute;left:200px;top:400px;width:400px;height:200px;">
+              <div class="zone life" style="position:absolute;left:10px;top:10px;width:100px;height:140px;"></div>
+              <div class="zone oshi" style="position:absolute;left:260px;top:10px;width:92px;height:128px;">
+                <div class="card" data-card-number="OSHI-1" style="width:92px;height:128px;"></div>
+              </div>
+              <div class="holomem-group rested" data-src="0:center:0" data-card-number="ATK-1" style="position:absolute;left:140px;top:10px;width:92px;height:128px;"></div>
+            </div>
+            <div class="side opponent" id="fx-p1" style="position:absolute;left:200px;top:120px;width:400px;height:200px;">
+              <div class="zone life" style="position:absolute;left:10px;top:10px;width:100px;height:140px;"></div>
+              <div class="holomem-group" data-src="1:center:0" data-card-number="DEF-1" style="position:absolute;left:140px;top:10px;width:92px;height:128px;"></div>
+            </div>
+            <div id="step-bar"></div>
+            <div id="step-toast"></div>
+            <div id="turn-toast"></div>
+            <div id="dice-overlay"><div id="dice-face"></div><div id="dice-label"></div></div>
+            <div id="reveal-overlay"><img id="reveal-image"><div id="reveal-label"></div></div>
+            <div id="effect-cutin-lane"></div>
+            <div id="choice-modal"></div>
+            <div id="inspector-modal"></div>
+            <div id="card-preview"><img><div class="preview-name"></div><div class="preview-summary"></div></div>
+            <div id="app-confirm-modal"></div>
+          </div>
+        `;
+        document.body.appendChild(host);
+        try {
+          await sleep(150);
+          let skipped = 0;
+          const fx = createFxController({
+            sideElFor: (i) => host.querySelector(i === 0 ? '#fx-p0' : '#fx-p1'),
+            selfPlayerIdx: () => 0,
+            getCardByNumber: (num) => ({ number: num, name: `カード${num}`, imageUrl: 'images/placeholder.png' }),
+            getPlayerName: (i) => `P${i + 1}`,
+            onSkipInterstitial: () => { skipped++; },
+          });
+
+          // Instant-replace step toast (no FIFO滞留)
+          fx.enqueueStepToasts({ logs: ['【リセットステップ】', '【ドローステップ】', '【エールステップ】', '【メインステップ】'] });
+          const stEl = host.querySelector('#step-toast');
+          assert(stEl.textContent === 'メインステップ', `expected latest step toast メインステップ, got "${stEl.textContent}"`);
+          assert(stEl.classList.contains('show'), 'step toast should be visible');
+
+          // Dice skip
+          fx.showDice(5);
+          assert(fx.isInterstitialActive() === true, 'dice should mark interstitial active');
+          assert(fx.skipInterstitial() === true, 'skipInterstitial should return true when active');
+          assert(skipped === 1, 'onSkipInterstitial callback should fire');
+          assert(fx.isInterstitialActive() === false, 'interstitial inactive after skip');
+          assert(!host.querySelector('#dice-overlay').classList.contains('show'), 'dice overlay removed');
+
+          // fxEvents cut-ins (max 3 kept), source pulse, lifeLost, specialDamage, down
+          fx.handleFxEvents({
+            turn: 1,
+            fxEvents: [
+              { seq: 1, type: 'support', ownerIdx: 0, cardNumber: 'SUP-1', cardName: 'テストサポ', limited: true },
+              { seq: 2, type: 'bloomEffect', ownerIdx: 0, cardNumber: 'ATK-1', cardName: 'アタッカー', skillName: '開花' },
+              { seq: 3, type: 'collabEffect', ownerIdx: 1, cardNumber: 'DEF-1', cardName: 'コラボ相手', skillName: '合流' },
+              { seq: 4, type: 'spOshiSkill', ownerIdx: 0, cardNumber: 'OSHI-1', cardName: '推しキャラ', skillName: '必殺SP' },
+              { seq: 5, type: 'specialDamage', targetOwnerIdx: 1, targetZone: 'center', targetIndex: 0, amount: 30 },
+              { seq: 6, type: 'lifeLost', ownerIdx: 1, remainingLife: 4, cheerColor: '赤' },
+              { seq: 7, type: 'down', ownerIdx: 1, zone: 'center', index: 0, cardName: 'DEFちゃん' },
+            ],
+          });
+          const cutins = host.querySelectorAll('#effect-cutin-lane .effect-cutin');
+          assert(cutins.length === 3, `cut-in lane should cap at 3, got ${cutins.length}`);
+          assert(cutins[2].classList.contains('cat-sp'), 'latest cut-in should be SP oshi');
+          assert(cutins[2].textContent.includes('SP推しスキル') && cutins[2].textContent.includes('必殺SP'), 'SP cut-in text');
+          assert(host.querySelector('.zone.oshi .card').classList.contains('fx-source-pulse'), 'oshi source card pulsed');
+          assert(!!document.querySelector('.fx-dmg.special'), 'specialDamage popup rendered');
+          assert(!!document.querySelector('.fx-life-pop'), 'lifeLost popup rendered');
+          assert(!!document.querySelector('.fx-down-banner'), 'DOWN! banner rendered');
+          assert(fx.consumeEventWeight() === 'impact', 'event weight should be impact after down/sp');
+          assert(fx.consumeEventWeight() === 'routine', 'event weight resets after consume');
+
+          // handleAttack with weakness + bonus + reduction on rested attacker
+          fx.handleAttack({
+            lastAttack: {
+              seq: 1,
+              attackerSide: 0, attackerZone: 'center',
+              targetSide: 1, targetZone: 'center', targetIndex: 0,
+              artName: '特攻ストライク',
+              baseDmg: 50, artBonus: 10, weaknessBonus: 50, hasWeakness: true, reduced: 20, dmg: 90, downed: false,
+            },
+          });
+          assert(document.querySelector('.fx-sub-badge.weakness')?.textContent === '特攻 +50!', 'weakness badge');
+          assert(document.querySelector('.fx-sub-badge.bonus')?.textContent === '強化 +10', 'bonus badge');
+          assert(document.querySelector('.fx-sub-badge.reduced')?.textContent === '軽減 -20', 'reduced badge');
+          assert(!!document.querySelector('#attack-fx path.fx-line'), 'curved SVG path beam rendered');
+          const atkZ = Number(getComputedStyle(document.getElementById('attack-fx')).zIndex);
+          const choiceZ = Number(getComputedStyle(host.querySelector('#choice-modal')).zIndex);
+          const inspZ = Number(getComputedStyle(host.querySelector('#inspector-modal')).zIndex);
+          const prevZ = Number(getComputedStyle(host.querySelector('#card-preview')).zIndex);
+          const confZ = Number(getComputedStyle(host.querySelector('#app-confirm-modal')).zIndex);
+          assert(atkZ < choiceZ && atkZ < inspZ && atkZ < confZ, `z-index hierarchy broken: atk=${atkZ} choice=${choiceZ} insp=${inspZ} conf=${confZ}`);
+          assert(inspZ > choiceZ, `inspector z-index (${inspZ}) must exceed choice-modal (${choiceZ})`);
+          assert(prevZ > choiceZ, `card-preview z-index (${prevZ}) must exceed choice-modal (${choiceZ})`);
+          // Rested lunge keeps animation fx-lunge-rested
+          const restedEl = host.querySelector('.holomem-group.rested');
+          assert(getComputedStyle(restedEl).animationName === 'fx-lunge-rested', `expected fx-lunge-rested, got ${getComputedStyle(restedEl).animationName}`);
+          assert(fx.consumeEventWeight() === 'attack', 'attack raises delay hint to attack');
+        } finally {
+          document.querySelectorAll('#attack-fx, .fx-label, .fx-dmg-wrap, .fx-down-ring, .fx-down-banner, .fx-life-pop').forEach((n) => n.remove());
+          host.remove();
+        }
+      });
+
+      // 2. inspector.js Stage 2 helpers & custom confirm modal
+      await test('inspector.js: baton icons, modifier breakdown, mini badges, preview summary, artMeta HTML, confirm modal, chooser hover', async () => {
+        const host = document.createElement('div');
+        host.innerHTML = `
+          <link rel="stylesheet" href="battle_simulator_v2/css/board.css">
+          <div id="inspector-modal"><div id="inspector-content"><div id="inspector-header"><span id="inspector-title"></span><button id="inspector-close"></button></div><div id="inspector-body"></div></div></div>
+          <div id="chooser"></div>
+          <div id="choice-modal"><button id="choice-peek"></button></div>
+          <button id="choice-restore"></button>
+          <div id="card-preview"><img><div class="preview-name"></div><div class="preview-summary"></div></div>
+          <div id="app-confirm-modal"><div id="app-confirm-box"><div id="app-confirm-message"></div><div id="app-confirm-actions"><button id="app-confirm-cancel"></button><button id="app-confirm-ok"></button></div></div></div>
+        `;
+        document.body.appendChild(host);
+        try {
+          setupModals();
+          setupPreview();
+
+          const detail = cardDetailHtml({
+            number: 'hBP02-042',
+            rawType: 'ホロメン',
+            color: '白',
+            bloomLevel: '1st',
+            hp: 150,
+            batonTouch: ['白', '無色'],
+          }, { effectiveBaton: ['白'] });
+          assert(detail.includes('TCG-ColorArtIcon-White.png') && detail.includes('TCG-ColorArtIcon-Colorless.png'), 'baton cost color icons');
+          assert(detail.includes('現在:'), 'effective baton diff shown');
+
+          const mini = buildCardMiniBadgesHtml({ number: 'hBP02-042', bloomLevel: '2nd', hp: 200 });
+          assert(mini.includes('2nd') && mini.includes('HP200') && mini.includes('#042'), `unexpected mini badges: ${mini}`);
+
+          const sum = cardPreviewSummary({
+            bloomLevel: '1st', color: '赤', hp: 130,
+            arts: [{ name: 'ファイア', dmg: 60, tokkou: [{ color: '緑', value: 50 }] }],
+          });
+          assert(sum.includes('1st') && sum.includes('ファイア') && sum.includes('特攻:緑+50'), `unexpected preview summary: ${sum}`);
+
+          const artHtml = formatArtMetaHtml({
+            zone: 'center',
+            artMeta: {
+              artName: '星斬り', cost: ['赤', '無色'], baseDmg: 50, artBonus: 20,
+              hasWeakness: true, weaknessBonus: 50, predictedDmg: 100,
+              targetName: '標的', targetZone: 'center', targetRemainHp: 90, targetMaxHp: 120,
+              predictedLethal: true,
+            },
+          });
+          assert(artHtml.includes('予測 <b>100</b>') && artHtml.includes('💥 ダウン確定！') && artHtml.includes('軽減-20') && artHtml.includes('特攻+50'), `unexpected artMeta html: ${artHtml}`);
+
+          showInspector({
+            title: '修正テスト',
+            sections: [{ label: 'ホロメン', cards: [{ name: 'A', rawType: 'ホロメン', imageUrl: '' }] }],
+            modifiers: [{ tone: 'pos', label: 'アーツ +20', detail: '継続効果' }],
+          });
+          assert(host.querySelector('#inspector-body').textContent.includes('現在の継続効果・修正内訳'), 'modifier section rendered');
+          assert(host.querySelector('#inspector-body').textContent.includes('アーツ +20'), 'modifier badge rendered');
+          host.querySelector('#inspector-modal').classList.remove('active');
+
+          // Chooser hover callbacks
+          let hovered = null;
+          let left = false;
+          showChooser(100, 100, [{ id: 'x', label: 'アクションX' }], '', () => {}, {
+            onHover: (opt) => { hovered = opt.id; },
+            onLeave: () => { left = true; },
+          });
+          const btn = host.querySelector('#chooser button');
+          btn.dispatchEvent(new MouseEvent('mouseenter'));
+          assert(hovered === 'x', 'chooser onHover fired');
+          btn.dispatchEvent(new MouseEvent('mouseleave'));
+          assert(left === true, 'chooser onLeave fired');
+          closeChooser();
+
+          // Custom confirm modal
+          const pCancel = showConfirmModal('テスト取消？', { okText: '実行', cancelText: '戻る', danger: true });
+          assert(host.querySelector('#app-confirm-modal').classList.contains('active'), 'confirm modal active');
+          host.querySelector('#app-confirm-cancel').click();
+          assert((await pCancel) === false, 'confirm modal cancel resolves false');
+          const pOk = showConfirmModal('テストOK？');
+          host.querySelector('#app-confirm-ok').click();
+          assert((await pOk) === true, 'confirm modal OK resolves true');
+          closeConfirmModal(false);
+        } finally {
+          host.remove();
+        }
+      });
+
+      // 3. board.js left-click action delegation, right-click detail, corner inspect button, pointer-dnd cancelDrag
+      await test('board.js & pointer-dnd.js: left-click onCardClick, right-click onInspect, .inspect-btn, cancelDrag', () => {
+        const host = document.createElement('div');
+        host.id = 'game-screen';
+        host.innerHTML = `<div class="side player" id="b-side"></div><div id="b-hand"></div>`;
+        document.body.appendChild(host);
+        try {
+          const inspected = [];
+          const clicked = [];
+          const hooks = {
+            onInspect: (d) => inspected.push(d.title),
+            onArchive: () => {},
+            onCardClick: (info) => clicked.push(info.src),
+            previewSummary: (c) => `SUM:${c.name}`,
+          };
+          renderSide(host.querySelector('#b-side'), {
+            name: 'P1', life: [{}], collab: null, back: [],
+            center: {
+              stack: [{ name: 'センターA', number: 'CEN-1', hp: 100, imageUrl: '' }],
+              cheers: [], attachments: [], damage: 0, rested: false, faceDown: false,
+            },
+            oshi: { name: '推しA', number: 'OSHI-1', imageUrl: '' },
+            holoPower: [], deck: [], cheerDeck: [], revealed: [], archive: [],
+          }, 0, hooks);
+          renderHand(host.querySelector('#b-hand'), [{ name: '手札A', number: 'HND-1', imageUrl: '' }], 0, hooks);
+
+          const cen = host.querySelector('[data-src="0:center:0"]');
+          assert(cen.dataset.cardNumber === 'CEN-1', 'holomem data-card-number');
+          assert(cen.querySelector('.holomem-main').dataset.previewSummary === 'SUM:センターA', 'preview summary set');
+          cen.click();
+          assert(clicked.includes('0:center:0'), 'left click delegates to onCardClick');
+          cen.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+          assert(inspected.some((t) => t.includes('センターA')), 'right click opens inspector');
+          cen.querySelector('.inspect-btn').click();
+          assert(inspected.length === 2 && clicked.length === 1, 'inspect-btn opens inspector without triggering onCardClick');
+
+          const handCard = host.querySelector('[data-src="0:hand:0"]');
+          handCard.click();
+          assert(clicked.includes('0:hand:0'), 'hand left click delegates to onCardClick');
+          handCard.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+          assert(inspected.includes('手札A'), 'hand right click opens inspector');
+
+          const dnd = createDnDController({ getEngine: () => null, onChoose: () => {} });
+          assert(typeof dnd.cancelDrag === 'function', 'dnd exports cancelDrag');
+          assert(dnd.cancelDrag() === false, 'cancelDrag returns false when idle');
+        } finally {
+          host.remove();
+        }
+      });
+
+      // 4. Static contract checks: no window.confirm, no log slice(-60), version 4.28.0
+      await test('contracts: sw-version/sw.js 4.28.0, no confirm(), no slice(-60), no opponent upright toggle', async () => {
+        const swv = await (await fetch('sw-version.js')).text();
+        const sw = await (await fetch('sw.js')).text();
+        const appSrc = await (await fetch('battle_simulator_v2/ui/app.js')).text();
+        const htmlSrc = await (await fetch('battle_simulator_v2.html')).text();
+        assert(swv.includes('const APP_VERSION = "4.28.0";'), 'sw-version.js must be 4.28.0');
+        assert(sw.split('\n')[1].includes('Version: 4.28.0'), `sw.js line 2 must be Version: 4.28.0, got: ${sw.split('\n')[1]}`);
+        assert(!/\bconfirm\(/.test(appSrc), 'app.js must not use native window.confirm()');
+        assert(!appSrc.includes('slice(-60)'), 'app.js must not truncate logs to last 60 lines');
+        assert(!htmlSrc.includes('正位置トグル') && !appSrc.includes('oppUpright'), 'must not add opponent upright toggle');
+      });
+
+      // 5. Live app iframe: Mulligan 7 cards in 1 single row (1366x768 & 1920x1080), Space skip, Esc close, opponent 180deg
+      for (const [w, hgt] of [[1366, 768], [1920, 1080]]) {
+        await test(`live iframe ${w}x${hgt}: mulligan 7-in-1-row, opponent 180deg, choice-pill upright, Space/Esc`, async () => {
+          const orig = localStorage.getItem('bsv2_settings');
+          localStorage.setItem('bsv2_settings', JSON.stringify({ aiPlayers: [false, false], stepSpeed: 'fast' }));
+          const h = createIframe('battle_simulator_v2.html?autostart=1&seed=42&autoplay=1', w, hgt);
+          try {
+            await waitFor(() => h.logs.some((l) => l.includes('autostart 完了')), 25000, `mulligan iframe ${w}x${hgt}`);
+            const doc = h.doc();
+            const win = h.win();
+            // autoplay=1 selects random first player -> now at redraw (mulligan) modal!
+            await waitFor(() => doc.querySelector('#pregame-modal.active #pregame-content.is-mulligan'), 8000, 'mulligan active');
+            const cards = [...doc.querySelectorAll('.pregame-hand .pregame-card')];
+            assert(cards.length === 7, `expected 7 mulligan cards, got ${cards.length}`);
+            const tops = cards.map((c) => Math.round(c.getBoundingClientRect().top));
+            const spread = Math.max(...tops) - Math.min(...tops);
+            assert(spread <= 4, `${w}x${hgt} mulligan 7 cards wrapped onto multiple rows! tops=${tops.join(',')}`);
+            assert(cards.every((c) => c.dataset.preview), 'mulligan cards must have hover preview data-preview');
+
+            // Verify Esc closes inspector opened via right-click on a mulligan card
+            cards[0].dispatchEvent(new win.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+            await sleep(60);
+            assert(doc.getElementById('inspector-modal').classList.contains('active'), 'mulligan right-click opens inspector');
+            doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            await sleep(60);
+            assert(!doc.getElementById('inspector-modal').classList.contains('active'), 'Esc closes inspector');
+
+            // Verify Space skips dice overlay
+            const dice = doc.getElementById('dice-overlay');
+            dice.classList.add('show');
+            doc.dispatchEvent(new win.KeyboardEvent('keydown', { code: 'Space', key: ' ', bubbles: true }));
+            await sleep(60);
+            assert(!dice.classList.contains('show'), 'Space skips dice overlay');
+
+            // Opponent side 180deg maintained
+            assert(has180Rotation(win.getComputedStyle(doc.getElementById('side-opponent')).transform), `${w}x${hgt} opponent must stay 180deg`);
+
+            // Color-coded log classes present
+            assert(doc.querySelectorAll('#log .log-row').length > 0, 'color-coded #log rows rendered');
+            assert(h.errors.length === 0, `${w}x${hgt} errors: ${h.errors.join(' | ')}`);
+          } finally {
+            h.cleanup();
+            if (orig == null) localStorage.removeItem('bsv2_settings');
+            else localStorage.setItem('bsv2_settings', orig);
+          }
+        });
+      }
+
+      const out = document.getElementById('out');
+      if (failed === 0) {
+        results.push(`ALL UI 2 FX/UX TESTS PASSED (${results.length}/${results.length})`);
+        out.textContent = results.join('\n');
+        console.log(results.join('\n'));
+      } else {
+        results.push(`UI 2 FX/UX TESTS FAILED (${failed} failed)`);
+        out.textContent = results.join('\n');
+        console.error(results.join('\n'));
+      }
+    }
+
+    run();
+  </script>
+</body>
+</html>

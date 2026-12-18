@@ -25,6 +25,91 @@ function topCard(holomem) {
   return holomem.stack[0];
 }
 
+function findPosOf(p, h) {
+  if (!p || !h) return null;
+  if (p.center === h) return { zone: 'center', index: 0 };
+  if (p.collab === h) return { zone: 'collab', index: 0 };
+  const bi = p.back.indexOf(h);
+  return bi >= 0 ? { zone: 'back', index: bi } : null;
+}
+
+/** UI表示用: 現在盤面から予測ダメージ・撃破予測メタデータを副作用なしで算出 */
+function computeArtMeta(engine, h, art, artDef, ownerIdx, targetPos, targetHolomem, cost, borrowed = false) {
+  const s = engine.state;
+  const attackerCard = topCard(h);
+  const targetCard = topCard(targetHolomem);
+  const baseDmg = art.dmg || 0;
+  const rawMod = engine.effects.artsBonus(h, ownerIdx);
+  let artBonus = 0;
+  if (borrowed && artDef?.dmgBonus) {
+    try {
+      const ctx = new EffectContext(engine, ownerIdx, { sourceCard: attackerCard, sourceHolomem: h, artTarget: targetHolomem });
+      artBonus = (artDef.dmgBonus(ctx) || 0) + rawMod;
+    } catch {
+      artBonus = rawMod;
+    }
+  } else {
+    const effNoTokkou = engine._artEffectiveDamage(h, art, ownerIdx, '', targetHolomem);
+    artBonus = (effNoTokkou - baseDmg) + (rawMod < 0 ? rawMod : 0);
+  }
+  const allColors = engine._isTreatedAllColors(targetHolomem);
+  let weaknessBonus = 0;
+  let hasWeakness = false;
+  for (const tk of art.tokkou || []) {
+    if (allColors || (targetCard.color || '').includes(tk.color)) {
+      weaknessBonus += tk.value;
+      hasWeakness = true;
+    }
+  }
+  for (const m of s.modifiers) {
+    if (m.fromTurn != null && s.turn < m.fromTurn) continue;
+    if (m.kind !== 'tokkouPlus' || m.ownerIdx !== ownerIdx) continue;
+    if (m.targetUids && (h?.uid == null || !m.targetUids.includes(h.uid))) continue;
+    if (m.match && !m.match(h)) continue;
+    if (allColors || (targetCard.color || '').includes(m.color)) {
+      weaknessBonus += m.amount;
+      hasWeakness = true;
+    }
+  }
+  let noReduce = false;
+  try {
+    const predCtx = new EffectContext(engine, ownerIdx, { sourceCard: attackerCard, sourceHolomem: h, artTarget: targetHolomem });
+    noReduce = artDamageNotReduced(engine, h, artDef, predCtx, targetHolomem);
+  } catch { /* fallback */ }
+
+  let predictedDmg = Math.max(0, baseDmg + artBonus + weaknessBonus);
+  const imm = engine.effects.damageImmuneInfo(targetHolomem, targetPos.zone, 'arts', h);
+  if (imm.immune && !(noReduce && imm.ignoreByNoReduce)) {
+    predictedDmg = 0;
+  } else {
+    const thr = engine.effects.isBlockedBySingleHitThreshold(targetHolomem, predictedDmg, targetPos.zone, 'arts', h);
+    if (thr.blocked && !noReduce) {
+      predictedDmg = 0;
+    } else {
+      let delta = engine.effects.damageReceivedDelta(targetHolomem, targetPos.zone, 'arts', h);
+      if (noReduce && delta < 0) delta = 0;
+      predictedDmg = Math.max(0, predictedDmg + delta);
+    }
+  }
+  const targetMaxHp = engine.effectiveHp(targetHolomem);
+  const targetRemainHp = Math.max(0, targetMaxHp - (targetHolomem.damage || 0));
+  return {
+    artName: art.name,
+    cost: [...(cost || [])],
+    baseDmg,
+    predictedDmg,
+    artBonus,
+    hasWeakness,
+    weaknessBonus,
+    targetRemainHp,
+    targetMaxHp,
+    predictedLethal: predictedDmg >= targetRemainHp,
+    attackerName: attackerCard.name,
+    targetName: targetCard.name,
+    targetZone: targetPos.zone,
+  };
+}
+
 /** ブルーム上位フォームのアーツ一覧（AI用） */
 export function higherFormArts(engine, card) {
   if (!engine.cardLibrary?.byNumber || !card || card.bloomLevel === 'Spot') return [];
@@ -44,13 +129,13 @@ export function higherFormArts(engine, card) {
 }
 
 /** AI用: アーツ実効ダメージ概算 */
-export function artEffectiveDamage(engine, h, art, ownerIdx, defenderColor = null) {
+export function artEffectiveDamage(engine, h, art, ownerIdx, defenderColor = null, targetHolomem = null) {
   const card = topCard(h);
   let dmg = art.dmg || 0;
   const artDef = engine.registry.getArt(card.number, art.name);
   if (artDef?.dmgBonus) {
     try {
-      const ctx = new EffectContext(engine, ownerIdx, { sourceCard: card, sourceHolomem: h });
+      const ctx = new EffectContext(engine, ownerIdx, { sourceCard: card, sourceHolomem: h, artTarget: targetHolomem });
       dmg += artDef.dmgBonus(ctx) || 0;
     } catch { /* fallback */ }
   } else if (art.text) {
@@ -229,13 +314,16 @@ export function performanceActions(engine) {
       ? usableTargets.filter((t) => artDef.targetZones.includes(t.zone))
       : usableTargets;
     for (const t of allowedTargets) {
-      const tName = topCard(engine._targetHolomem(opp, t)).name;
+      const targetHolomem = engine._targetHolomem(opp, t);
+      const tName = topCard(targetHolomem).name;
       const zoneLabel = t.zone === 'center' ? 'センター' : t.zone === 'collab' ? 'コラボ' : 'バック';
+      const artMeta = computeArtMeta(engine, h, art, artDef, s.turnPlayer, t, targetHolomem, cost, borrowed);
       actions.push({
         id: `art${isReArts ? 're' : ''}${borrowed ? `b${fromCard.number}` : ''}_${zone}_${ai}_${t.zone}_${t.index}`,
         label: `${borrowed ? `[借用]${fromCard.name}` : card.name}「${art.name}」(${art.dmg}${art.dmgPlus ? '+' : ''})${isReArts ? '【再アーツ】' : ''} → 相手${zoneLabel} ${tName}`,
         kind: 'art', zone, artIndex: ai, target: t, reArts: isReArts || undefined,
         artObj: borrowed ? art : undefined, artFrom: borrowed ? fromCard.number : undefined,
+        artMeta,
       });
     }
   };
@@ -335,20 +423,15 @@ export function executePerformanceAction(engine, action) {
   }
 
   engine.log(`${card.name} のアーツ「${art.name}」！${action.reArts ? '（再アーツ）' : ''}`);
-  engine._attackSeq = (engine._attackSeq || 0) + 1;
-  s.lastAttack = {
-    attackerSide: s.turnPlayer,
-    attackerZone: action.zone,
-    targetSide: 1 - s.turnPlayer,
-    targetZone: action.target.zone,
-    targetIndex: action.target.index ?? 0,
-    artName: art.name,
-    dmg: 0,
-    seq: engine._attackSeq,
-  };
 
   const artDef = engine.registry.getArt(action.artFrom || card.number, art.name);
-  const ctxOpts = { playerIdx: s.turnPlayer, sourceCard: card, sourceHolomem: h };
+  const ctxOpts = {
+    playerIdx: s.turnPlayer,
+    sourceCard: card,
+    sourceHolomem: h,
+    effectCategory: 'art',
+    effectTitle: art.name,
+  };
   const runCtx = new EffectContext(engine, s.turnPlayer, ctxOpts);
   runCtx.artTarget = engine._targetHolomem(opp, action.target) || null;
 
@@ -359,20 +442,25 @@ export function executePerformanceAction(engine, action) {
       engine._checkTiming(() => queuePerformancePending(engine));
       return;
     }
-    let baseDmg = art.dmg;
+    const rawBaseDmg = art.dmg || 0;
+    let baseDmg = rawBaseDmg;
+    let artDefBonus = 0;
     if (artDef?.dmgBonus) {
       const bonus = artDef.dmgBonus(runCtx) || 0;
       if (bonus > 0) {
+        artDefBonus = bonus;
         baseDmg += bonus;
         engine.log(`アーツ効果: +${bonus}`);
       }
     }
-    if (runCtx.artBonus) baseDmg += runCtx.artBonus;
+    const ctxArtBonus = runCtx.artBonus || 0;
+    if (ctxArtBonus) baseDmg += ctxArtBonus;
     const mod = engine.effects.artsBonus(h, s.turnPlayer);
     if (mod !== 0) {
       baseDmg += mod;
       engine.log(`継続効果・装着カードの修正: ${mod > 0 ? '+' : ''}${mod}`);
     }
+    const artBonus = artDefBonus + ctxArtBonus + mod;
 
     let targets = [primary];
     if (artDef?.redirectTargets) {
@@ -391,10 +479,14 @@ export function executePerformanceAction(engine, action) {
     const applyToTarget = (t, after2) => {
       const tCard = topCard(t);
       let dmg = baseDmg;
+      let weaknessBonus = 0;
+      let hasWeakness = false;
       const allColors = engine._isTreatedAllColors(t);
       for (const tk of art.tokkou || []) {
         if (allColors || (tCard.color || '').includes(tk.color)) {
           dmg += tk.value;
+          weaknessBonus += tk.value;
+          hasWeakness = true;
           engine.log(`特攻発動！ ${tk.color}+${tk.value}${allColors ? '（全色扱い）' : ''}`);
         }
       }
@@ -405,9 +497,12 @@ export function executePerformanceAction(engine, action) {
         if (m.match && !m.match(h)) continue;
         if (allColors || (tCard.color || '').includes(m.color)) {
           dmg += m.amount;
+          weaknessBonus += m.amount;
+          hasWeakness = true;
           engine.log(`特攻（継続効果）！ ${m.color}+${m.amount}${allColors ? '（全色扱い）' : ''}`);
         }
       }
+      const preReductionDmg = dmg;
 
       const noReduce = artDamageNotReduced(engine, h, artDef, runCtx, t);
       const recvIdx = s.players.findIndex((pl) => engine._stageHolomems(pl).includes(t));
@@ -434,11 +529,36 @@ export function executePerformanceAction(engine, action) {
             }
             recv.damage += finalDmg;
             totalDealt += finalDmg;
-            if (s.lastAttack && recv === primary) s.lastAttack.dmg += finalDmg;
             if (finalDmg > 0) dealtList.push({ target: recv, zone: engine._zoneOf(recv), dealt: finalDmg });
             engine.log(`「${art.name}」→ ${recvCard.name} に ${finalDmg}ダメージ（累計${recv.damage}/${engine.effectiveHp(recv)}）`);
             // Q593: 致死判定はダメージ時点で確定（被ダメ後の回復では覆らない）
             const wasLethal = recv.damage >= engine.effectiveHp(recv);
+            // ダメージ確定・適用時点で lastAttack の seq を進めて実ダメージと内訳を確定発火する
+            const isMainHit = recv === primary || (t === primary && !!redirectTo) || (!targets.includes(primary) && t === targets[0]);
+            if (isMainHit) {
+              const actualRecvIdx = s.players.findIndex((pl) => engine._stageHolomems(pl).includes(recv));
+              const actualPl = actualRecvIdx >= 0 ? s.players[actualRecvIdx] : null;
+              const actualPos = actualPl ? findPosOf(actualPl, recv) : null;
+              engine._attackSeq = (engine._attackSeq || 0) + 1;
+              s.lastAttack = {
+                attackerSide: s.turnPlayer,
+                attackerZone: action.zone,
+                attackerCardNumber: card.number ?? null,
+                targetSide: actualRecvIdx >= 0 ? actualRecvIdx : (1 - s.turnPlayer),
+                targetZone: actualPos ? actualPos.zone : action.target.zone,
+                targetIndex: actualPos ? actualPos.index : (action.target.index ?? 0),
+                targetCardNumber: recvCard.number ?? null,
+                artName: art.name,
+                baseDmg: rawBaseDmg,
+                artBonus,
+                weaknessBonus,
+                hasWeakness,
+                reduced: Math.max(0, preReductionDmg - finalDmg),
+                dmg: finalDmg,
+                downed: wasLethal,
+                seq: engine._attackSeq,
+              };
+            }
             if (finalDmg > 0) engine._dispatchDamageReceivedForced(recv, { dmg: finalDmg, attacker: h, art, kind: 'arts' });
             if (wasLethal) {
               downed.push(recv);
@@ -484,7 +604,7 @@ export function executePerformanceAction(engine, action) {
       if (onArts) {
         engine._enqueueTrigger({
           ownerIdx: s.turnPlayer, run: (c) => onArts(c, attackInfo), label: `${selfCard.name}: onArtsUse`,
-          opts: { playerIdx: s.turnPlayer, sourceCard: selfCard, sourceHolomem: h, attackInfo },
+          opts: { playerIdx: s.turnPlayer, sourceCard: selfCard, sourceHolomem: h, attackInfo, effectCategory: 'gift', effectTitle: 'アーツ使用時' },
         });
       }
       for (const att of h.attachments) {
@@ -493,7 +613,7 @@ export function executePerformanceAction(engine, action) {
         if (at) {
           engine._enqueueTrigger({
             ownerIdx: s.turnPlayer, run: (c) => at(c, attackInfo), label: `${att.name}: onArtsUse`,
-            opts: { playerIdx: s.turnPlayer, sourceCard: att, sourceHolomem: h, attackInfo },
+            opts: { playerIdx: s.turnPlayer, sourceCard: att, sourceHolomem: h, attackInfo, effectCategory: 'attach', effectTitle: 'アーツ使用時' },
           });
         }
       }
@@ -503,7 +623,7 @@ export function executePerformanceAction(engine, action) {
         if (at) {
           engine._enqueueTrigger({
             ownerIdx: s.turnPlayer, run: at, label: `${ally.stack[0].name}: onAllyArtsUse`,
-            opts: { playerIdx: s.turnPlayer, sourceCard: ally.stack[0], sourceHolomem: ally, attackInfo },
+            opts: { playerIdx: s.turnPlayer, sourceCard: ally.stack[0], sourceHolomem: ally, attackInfo, effectCategory: 'gift', effectTitle: '味方のアーツ使用時' },
           });
         }
       }
@@ -511,7 +631,7 @@ export function executePerformanceAction(engine, action) {
       if (oshiStageArts?.onArtsUse) {
         engine._enqueueTrigger({
           ownerIdx: s.turnPlayer, run: oshiStageArts.onArtsUse, label: `${p.oshi.name}: onArtsUse`,
-          opts: { playerIdx: s.turnPlayer, sourceCard: p.oshi, sourceHolomem: h, attackInfo },
+          opts: { playerIdx: s.turnPlayer, sourceCard: p.oshi, sourceHolomem: h, attackInfo, effectCategory: 'oshiStage', effectTitle: '推しステージスキル（アーツ使用時）' },
         });
       }
       if (oshiStageArts?.onArtsNth) {
@@ -520,7 +640,7 @@ export function executePerformanceAction(engine, action) {
           ownerIdx: s.turnPlayer,
           run: (c) => oshiStageArts.onArtsNth(c, { count: nthCount, sourceHolomem: h, artName: art.name }),
           label: `${p.oshi.name}: onArtsNth`,
-          opts: { playerIdx: s.turnPlayer, sourceCard: p.oshi, sourceHolomem: h, attackInfo },
+          opts: { playerIdx: s.turnPlayer, sourceCard: p.oshi, sourceHolomem: h, attackInfo, effectCategory: 'oshiStage', effectTitle: '推しステージスキル（アーツ使用回数時）' },
         });
       }
       if (artDef?.onDamageDealt && totalDealt > 0) {
@@ -529,7 +649,7 @@ export function executePerformanceAction(engine, action) {
           ownerIdx: s.turnPlayer,
           run: function* onDamageDealtWrap(c) { yield* artDef.onDamageDealt(c, dealt); },
           label: `${selfCard.name}: onDamageDealt`,
-          opts: { playerIdx: s.turnPlayer, sourceCard: selfCard, sourceHolomem: h, attackInfo },
+          opts: { playerIdx: s.turnPlayer, sourceCard: selfCard, sourceHolomem: h, attackInfo, effectCategory: 'art', effectTitle: `${art.name}（ダメージ後）` },
         });
       }
       cont();

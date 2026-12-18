@@ -1812,7 +1812,7 @@ export function* swapStage(ctx, side, fromSpec, toSpec, { allowMoveIfEmpty = fal
         ownerIdx: idx,
         run: moveTrig,
         label: `${h.stack[0].name}: コラボポジション移動時`,
-        opts: { playerIdx: idx, sourceCard: h.stack[0], sourceHolomem: h },
+        opts: { playerIdx: idx, sourceCard: h.stack[0], sourceHolomem: h, effectCategory: 'trigger', effectTitle: 'コラボポジション移動時' },
       });
     }
   };
@@ -2167,10 +2167,18 @@ export function* bloomFromZone(ctx, opts = {}) {
       const effCtx = ctx.engine._effectContext(ctx.playerIdx, {
         sourceCard: card,
         sourceHolomem: entry.holomem,
+        effectCategory: 'bloom',
+        effectTitle: def.name || 'ブルームエフェクト',
         bloomSourceSkill,
       });
       if (!def.canUse || def.canUse(effCtx)) {
         ctx.log(`《ブルームエフェクト》${def.name}`);
+        ctx.engine.pushFxEvent?.('bloomEffect', {
+          ownerIdx: ctx.playerIdx,
+          cardNumber: card.number ?? null,
+          cardName: card.name ?? '',
+          skillName: def.name || 'ブルームエフェクト',
+        });
         yield* def.run(effCtx);
       }
     }
@@ -2186,10 +2194,20 @@ export function* chooseMode(ctx, modes = [], { title = '能力を1つ選択' } =
     .map((m, index) => ({ ...m, index }))
     .filter((m) => !m.canUse || m.canUse(ctx));
   if (usable.length === 0) return null;
+  const sourceMeta = typeof ctx?._buildSourceMeta === 'function'
+    ? ctx._buildSourceMeta()
+    : {
+      cardNumber: ctx?.sourceCard?.number ?? ctx?.sourceHolomem?.stack?.[0]?.number ?? null,
+      cardName: ctx?.sourceCard?.name ?? ctx?.sourceHolomem?.stack?.[0]?.name ?? null,
+      ownerIdx: ctx?.playerIdx ?? null,
+      category: ctx?.effectCategory ?? null,
+      skillName: ctx?.effectTitle ?? null,
+    };
   const picked = yield {
     kind: 'chooseMode',
     player: ctx.playerIdx,
     title,
+    sourceMeta,
     buildOptions: () => usable.map((m) => ({
       id: `mode_${m.index}`,
       label: m.label,

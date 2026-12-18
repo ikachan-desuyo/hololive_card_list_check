@@ -109,7 +109,7 @@ export function dispatchStepBoundary(engine, key, after, extraCtx = {}) {
         ownerIdx: pi,
         run: oshiFn,
         label: `${pl.oshi?.name || '推し'}: ${key}`,
-        opts: { playerIdx: pi, sourceCard: pl.oshi, ...extraCtx },
+        opts: { playerIdx: pi, sourceCard: pl.oshi, effectCategory: 'oshiStage', ...extraCtx },
       });
     }
     for (const wh of engine._stageHolomems(pl)) {
@@ -119,7 +119,7 @@ export function dispatchStepBoundary(engine, key, after, extraCtx = {}) {
           ownerIdx: pi,
           run: t,
           label: `${topCard(wh).name}: ${key}`,
-          opts: { playerIdx: pi, sourceCard: topCard(wh), sourceHolomem: wh, ...extraCtx },
+          opts: { playerIdx: pi, sourceCard: topCard(wh), sourceHolomem: wh, effectCategory: 'gift', ...extraCtx },
         });
       }
       for (const att of wh.attachments) {
@@ -130,7 +130,7 @@ export function dispatchStepBoundary(engine, key, after, extraCtx = {}) {
             ownerIdx: pi,
             run: at,
             label: `${att.name}: ${key}`,
-            opts: { playerIdx: pi, sourceCard: att, sourceHolomem: wh, ...extraCtx },
+            opts: { playerIdx: pi, sourceCard: att, sourceHolomem: wh, effectCategory: 'attach', ...extraCtx },
           });
         }
       }
@@ -180,6 +180,8 @@ export function consumeDelayedTriggers(engine, timing) {
             sourceCard: dt.sourceCard || null,
             sourceHolomem: targetHolomem || null,
             delayedData: dt.capturedData || null,
+            effectCategory: 'trigger',
+            effectTitle: dt.label || '時限誘発',
           },
         });
       } else if (dt.cardNumber && dt.abilityKey) {
@@ -195,6 +197,8 @@ export function consumeDelayedTriggers(engine, timing) {
               sourceCard: engine.state.players[dt.ownerIdx]?.oshi || null,
               sourceHolomem: targetHolomem || null,
               delayedData: dt.capturedData || null,
+              effectCategory: 'trigger',
+              effectTitle: dt.label || dt.cardNumber,
             },
           });
         }
@@ -406,7 +410,7 @@ export function runPerformanceStepEndLoop(engine, after) {
         ownerIdx,
         run: fn,
         label,
-        opts: { playerIdx: ownerIdx, sourceCard: card, sourceHolomem: wh, ...extraOpts },
+        opts: { playerIdx: ownerIdx, sourceCard: card, sourceHolomem: wh, effectCategory: 'trigger', ...extraOpts },
       });
     };
 
@@ -487,7 +491,12 @@ export function endStepAfterStart(engine, p) {
     if (!def?.onTurnEnd) { cb(); return; }
     st.oshiEndRan = true;
     didWork = true;
-    engine._runEffect({ run: def.onTurnEnd }, { playerIdx: s.turnPlayer, sourceCard: p.oshi }, cb);
+    engine._runEffect({ run: def.onTurnEnd }, {
+      playerIdx: s.turnPlayer,
+      sourceCard: p.oshi,
+      effectCategory: 'oshiStage',
+      effectTitle: '推しステージスキル（ターン終了時）',
+    }, cb);
   };
 
   runOshiEnd(() => {
@@ -554,7 +563,7 @@ export function runEndOfTurnEffects(engine, done) {
     if (i >= queue.length) { done(); return; }
     const e = queue[i];
     engine.log(`《ターン終了時》${e.label || ''}`);
-    engine._runEffect({ run: e.run }, { playerIdx: e.ownerIdx }, () => runNext(i + 1));
+    engine._runEffect({ run: e.run }, { playerIdx: e.ownerIdx, effectCategory: 'trigger', effectTitle: e.label || 'ターン終了時' }, () => runNext(i + 1));
   };
   runNext(0);
 }
@@ -589,7 +598,19 @@ export function offerEndOfTurnOshiSkill(engine, done, onOffered = null) {
       if (popped.length) engine._enqueueOnArchivedFromHoloPower?.(idx, popped);
       p.usedOshiSkillThisTurn += 1;
       engine.log(`${p.name}: 推しスキル発動（${def.name} / ホロパワー-${cost}）`);
-      engine._runEffect(def, { playerIdx: idx }, done);
+      engine.pushFxEvent?.('oshiSkill', {
+        ownerIdx: idx,
+        cardNumber: p.oshi?.number ?? null,
+        cardName: p.oshi?.name ?? '',
+        skillName: def.name || '推しスキル',
+        cost,
+      });
+      engine._runEffect(def, {
+        playerIdx: idx,
+        sourceCard: p.oshi,
+        effectCategory: 'oshi',
+        effectTitle: def.name || '推しスキル',
+      }, done);
     },
   };
 }

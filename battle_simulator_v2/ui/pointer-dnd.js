@@ -152,6 +152,7 @@ export function createDnDController({ getEngine, onChoose }) {
 
     screen.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
+      if (e.target.closest?.('.inspect-btn')) return;
       const srcEl = e.target.closest?.('[data-src]');
       if (!srcEl || !srcEl.classList.contains('can-drag')) return;
       const src = srcEl.dataset.src;
@@ -219,5 +220,13 @@ export function createDnDController({ getEngine, onChoose }) {
     }, true);
   }
 
-  return { wire, setupListeners };
+  function cancelDrag() {
+    if (!dragState) return false;
+    const st = dragState;
+    dragState = null;
+    if (st.started) cleanupDrag(st);
+    return true;
+  }
+
+  return { wire, setupListeners, cancelDrag, get isDragging() { return !!dragState?.started; } };
 }

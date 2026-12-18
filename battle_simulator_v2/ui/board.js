@@ -10,11 +10,48 @@
 
 const SLEEVE = 'images/card_sleeve.jpg'; // 公式カード裏面
 
+const CHEER_COLOR_CLASS = {
+  '白': 'color-white',
+  '緑': 'color-green',
+  '赤': 'color-red',
+  '青': 'color-blue',
+  '紫': 'color-purple',
+  '黄': 'color-yellow',
+  '無色': 'color-colorless',
+};
+
+const ATTACH_TYPE_ICON = {
+  'ツール': '🔧',
+  'マスコット': '🧸',
+  'ファン': '📣',
+};
+
 function el(tag, className, parent) {
   const e = document.createElement(tag);
   if (className) e.className = className;
   if (parent) parent.appendChild(e);
   return e;
+}
+
+/** エールの色別枚数サマリーピルを生成 */
+function renderCheerSummary(cheers, parent, zIndex) {
+  if (!cheers || cheers.length === 0) return;
+  const counts = new Map();
+  for (const ch of cheers) {
+    const color = ch?.color || '無色';
+    counts.set(color, (counts.get(color) || 0) + 1);
+  }
+  const pill = el('div', 'cheer-summary', parent);
+  pill.style.zIndex = String(zIndex);
+  const titleParts = [];
+  for (const [color, count] of counts.entries()) {
+    const item = el('span', 'cheer-summary-item', pill);
+    el('span', `cheer-dot ${CHEER_COLOR_CLASS[color] || 'color-colorless'}`, item);
+    const num = el('span', 'cheer-summary-count', item);
+    num.textContent = String(count);
+    titleParts.push(`${color}×${count}`);
+  }
+  pill.title = `エール合計 ${cheers.length}: ${titleParts.join(' / ')}`;
 }
 
 /** 山札系の「厚み」: 枚数に応じた多段シャドウ */
@@ -27,7 +64,7 @@ function stackShadow(count) {
   return shadows.join(', ');
 }
 
-function cardEl(card, opts = {}) {
+function cardEl(card, opts = {}, hooks = null) {
   const e = el('div', 'card');
   if (opts.faceDown || !card) {
     e.classList.add('facedown');
@@ -42,8 +79,28 @@ function cardEl(card, opts = {}) {
     }
     e.dataset.preview = card.imageUrl || '';
     e.dataset.previewName = card.name;
+    if (hooks?.previewSummary) {
+      const sum = hooks.previewSummary(card);
+      if (sum) e.dataset.previewSummary = sum;
+    }
+    if (card.number) e.dataset.cardNumber = card.number;
   }
   return e;
+}
+
+/** カード隅の小さな詳細インスペクタボタン（左クリックで常に詳細表示） */
+function addInspectButton(parent, onInspectDetail) {
+  const btn = el('button', 'inspect-btn', parent);
+  btn.type = 'button';
+  btn.textContent = 'i';
+  btn.title = 'カード詳細（右クリックでも開けます）';
+  btn.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    onInspectDetail();
+  });
+  return btn;
 }
 
 /** ステージのホロメン1人（スタックの厚み・エール・付けたサポートを可視化） */
@@ -51,12 +108,13 @@ function holomemEl(holomem, sideIdx, zone, index, hooks) {
   const group = el('div', 'holomem-group');
   group.dataset.drop = `${sideIdx}:mem:${zone}:${index}`;
   group.dataset.src = `${sideIdx}:${zone}:${index}`;
+  if (holomem.stack[0]?.number && !holomem.faceDown) group.dataset.cardNumber = holomem.stack[0].number;
   if (holomem.rested) group.classList.add('rested');
 
   // 重なっている下のカード（Bloom元）: 上端を少しずつ見せて厚みを出す
   const lower = holomem.stack.slice(1);
   lower.forEach((card, i) => {
-    const under = cardEl(card, { faceDown: holomem.faceDown });
+    const under = cardEl(card, { faceDown: holomem.faceDown }, hooks);
     under.classList.add('stack-under');
     under.style.transform = `translateY(${-7 * (lower.length - i)}px)`;
     under.style.zIndex = String(i);
@@ -64,13 +122,14 @@ function holomemEl(holomem, sideIdx, zone, index, hooks) {
   });
 
   // 本体（一番上のカード）
-  const main = cardEl(holomem.stack[0], { faceDown: holomem.faceDown });
+  const main = cardEl(holomem.stack[0], { faceDown: holomem.faceDown }, hooks);
   main.classList.add('holomem-main');
   main.style.zIndex = String(lower.length + 1);
   group.appendChild(main);
 
-  // 付いているエール（左下にファン状に見せる）
-  const showCheers = holomem.cheers.slice(0, 6);
+  // 付いているエール（左下にコンパクトなファン状。はみ出し防止のため最大5枚＋超過+Nバッジ）
+  const maxCheerShow = 5;
+  const showCheers = holomem.cheers.slice(0, maxCheerShow);
   showCheers.forEach((cheer, i) => {
     const mini = el('div', 'mini-card cheer-mini', group);
     if (cheer.imageUrl) {
@@ -80,20 +139,27 @@ function holomemEl(holomem, sideIdx, zone, index, hooks) {
       img.draggable = false;
       mini.appendChild(img);
     }
-    mini.style.left = `${-14 - i * 13}px`;
-    mini.style.bottom = `${-12 + i * 3}px`;
-    mini.style.transform = `rotate(${-8 - i * 6}deg)`;
+    mini.style.left = `${-8 - i * 8}px`;
+    mini.style.bottom = `${-8 + i * 2}px`;
+    mini.style.transform = `rotate(${-6 - i * 4}deg)`;
     mini.style.zIndex = String(-1 - i);
     mini.dataset.preview = cheer.imageUrl || '';
     mini.dataset.previewName = cheer.name;
+    if (hooks?.previewSummary) mini.dataset.previewSummary = hooks.previewSummary(cheer);
   });
-  if (holomem.cheers.length > 6) {
+  if (holomem.cheers.length > maxCheerShow) {
     const more = el('div', 'badge cheers-more', group);
-    more.textContent = `+${holomem.cheers.length - 6}`;
+    more.textContent = `+${holomem.cheers.length - maxCheerShow}`;
+    more.title = `エール合計 ${holomem.cheers.length}枚`;
+    more.style.zIndex = String(lower.length + 4);
+  }
+  if (!holomem.faceDown && holomem.cheers.length > 0) {
+    renderCheerSummary(holomem.cheers, group, lower.length + 5);
   }
 
-  // 付いているサポート（ツール/マスコット/ファン: 右下にファン状）
-  holomem.attachments.slice(0, 4).forEach((att, i) => {
+  // 付いているサポート（ツール/マスコット/ファン: 右下にコンパクトなファン状＋種別ミニアイコン＋4枚超+Nバッジ）
+  const maxAttachShow = 4;
+  holomem.attachments.slice(0, maxAttachShow).forEach((att, i) => {
     const mini = el('div', 'mini-card attach-mini', group);
     if (att.imageUrl) {
       const img = document.createElement('img');
@@ -102,71 +168,142 @@ function holomemEl(holomem, sideIdx, zone, index, hooks) {
       img.draggable = false;
       mini.appendChild(img);
     }
-    mini.style.right = `${-14 - i * 13}px`;
-    mini.style.bottom = `${-12 + i * 3}px`;
-    mini.style.transform = `rotate(${8 + i * 6}deg)`;
+    const kindIcon = ATTACH_TYPE_ICON[att.supportType] || '📎';
+    const iconEl = el('span', 'attach-type-icon', mini);
+    iconEl.textContent = kindIcon;
+    iconEl.title = `${att.supportType || 'サポート'}: ${att.name}`;
+    mini.style.right = `${-8 - i * 8}px`;
+    mini.style.bottom = `${-8 + i * 2}px`;
+    mini.style.transform = `rotate(${6 + i * 4}deg)`;
     mini.style.zIndex = String(-1 - i);
     mini.dataset.preview = att.imageUrl || '';
     mini.dataset.previewName = att.name;
+    if (hooks?.previewSummary) mini.dataset.previewSummary = hooks.previewSummary(att);
   });
+  if (holomem.attachments.length > maxAttachShow) {
+    const moreAtt = el('div', 'badge attach-more', group);
+    moreAtt.textContent = `+${holomem.attachments.length - maxAttachShow}`;
+    moreAtt.title = `装着サポート合計 ${holomem.attachments.length}枚`;
+    moreAtt.style.zIndex = String(lower.length + 4);
+  }
 
-  // HPバッジ（残りHP/最大HP。装着カードのHP修正込みの実効値。残量に応じて色が変わる）
-  // 無傷でも常に表示する
+  // HPバッジ（残りHP/最大HP＋細いカラーHPゲージバー。無傷でも常に表示する）
   {
     const maxHp = hooks.effectiveHp ? hooks.effectiveHp(holomem) : (holomem.stack[0].hp ?? 0);
     if (maxHp > 0 && !holomem.faceDown) {
       const remain = Math.max(0, maxHp - holomem.damage);
+      const ratio = Math.max(0, Math.min(1, remain / maxHp));
       const b = el('div', 'badge damage', group);
-      b.textContent = `${remain}/${maxHp}`;
-      const ratio = remain / maxHp;
+      const txt = el('span', 'hp-text', b);
+      txt.textContent = `${remain}/${maxHp}`;
+      const bar = el('span', 'hp-gauge', b);
+      const fill = el('span', 'hp-gauge-fill', bar);
+      fill.style.width = `${Math.round(ratio * 100)}%`;
       if (ratio <= 0.3) b.classList.add('hp-low');
       else if (ratio <= 0.6) b.classList.add('hp-mid');
-      b.style.zIndex = String(lower.length + 2);
+      b.style.zIndex = String(lower.length + 4);
     }
   }
 
-  // アーツ補正バッジ（継続効果・装着・アウラ等によるアーツ±N。アーツを持つホロメンのみ・左上）
-  if (!holomem.faceDown && hooks.artsBonus && (holomem.stack[0].arts || []).length) {
-    const bonus = hooks.artsBonus(holomem, sideIdx) || 0;
-    if (bonus !== 0) {
-      const badge = el('div', 'badge arts-mod' + (bonus < 0 ? ' neg' : ''), group);
-      badge.textContent = `⚔${bonus > 0 ? '+' : ''}${bonus}`;
-      badge.title = `継続効果でアーツ${bonus > 0 ? '+' : ''}${bonus}`;
-      badge.style.zIndex = String(lower.length + 3);
+  // 状態・継続効果バッジ群（左上に縦並びで重ね、互いに被らないように整理）
+  if (!holomem.faceDown) {
+    const statusItems = [];
+
+    // アーツ補正バッジ（継続効果・装着・アウラ等によるアーツ±N）
+    if (hooks.artsBonus && (holomem.stack[0].arts || []).length) {
+      const bonus = hooks.artsBonus(holomem, sideIdx) || 0;
+      if (bonus !== 0) {
+        statusItems.push({
+          cls: 'arts-mod' + (bonus < 0 ? ' neg' : ''),
+          text: `⚔${bonus > 0 ? '+' : ''}${bonus}`,
+          title: `継続効果でアーツ${bonus > 0 ? '+' : ''}${bonus}`,
+        });
+      }
+    }
+
+    // バトンタッチ必要コスト変化バッジ（センターのみ）
+    if (zone === 'center' && hooks.batonDelta) {
+      const d = hooks.batonDelta(holomem, sideIdx) || 0;
+      if (d !== 0) {
+        statusItems.push({
+          cls: 'baton-mod' + (d < 0 ? ' down' : ''),
+          text: `🔁${d > 0 ? '+' : ''}${d}`,
+          title: `継続効果でバトンタッチ必要エール${d > 0 ? '+' : ''}${d}`,
+        });
+      }
+    }
+
+    // 追加の継続効果・状態バッジ（フック提供時）
+    if (hooks.statusBadges) {
+      for (const item of hooks.statusBadges(holomem, sideIdx, zone, index) || []) {
+        if (item && item.text) statusItems.push(item);
+      }
+    }
+
+    if (statusItems.length > 0) {
+      const wrap = el('div', 'status-badges', group);
+      wrap.style.zIndex = String(lower.length + 5);
+      for (const item of statusItems) {
+        const badge = el('div', `badge ${item.cls || 'status-pill'}`, wrap);
+        badge.textContent = item.text;
+        if (item.title) badge.title = item.title;
+      }
     }
   }
 
-  // バトンタッチ必要コスト変化バッジ（センターのみ・継続効果でバトン必要エールが増減している時）
-  if (!holomem.faceDown && zone === 'center' && hooks.batonDelta) {
-    const d = hooks.batonDelta(holomem, sideIdx) || 0;
-    if (d !== 0) {
-      const badge = el('div', 'badge baton-mod' + (d < 0 ? ' down' : ''), group);
-      badge.textContent = `🔁${d > 0 ? '+' : ''}${d}`;
-      badge.title = `継続効果でバトンタッチ必要エール${d > 0 ? '+' : ''}${d}`;
-      badge.style.zIndex = String(lower.length + 3);
-    }
+  const buildDetail = () => ({
+    title: `${holomem.stack[0].name}（${zone === 'center' ? 'センター' : zone === 'collab' ? 'コラボ' : 'バック'}）`,
+    sections: [
+      { label: holomem.stack.length > 1 ? 'ホロメン（上から順）' : 'ホロメン', cards: holomem.stack },
+      ...(holomem.cheers.length ? [{ label: `エール (${holomem.cheers.length})`, cards: holomem.cheers }] : []),
+      ...(holomem.attachments.length ? [{ label: 'サポート', cards: holomem.attachments }] : []),
+    ],
+    modifiers: hooks.holomemModifiers ? hooks.holomemModifiers(holomem, sideIdx, zone) : null,
+    effectiveBaton: hooks.effectiveBaton ? hooks.effectiveBaton(holomem, sideIdx) : null,
+    note: (() => {
+      const maxHp = hooks.effectiveHp ? hooks.effectiveHp(holomem) : (holomem.stack[0].hp ?? 0);
+      const base = holomem.stack[0].hp ?? 0;
+      const bonus = maxHp - base;
+      return `残りHP: ${Math.max(0, maxHp - holomem.damage)}/${maxHp}` +
+        `${bonus !== 0 ? `（基礎${base}${bonus > 0 ? '+' : ''}${bonus}）` : ''}` +
+        `（累計ダメージ${holomem.damage}）${holomem.rested ? '（お休み中）' : ''}`;
+    })(),
+  });
+
+  if (!holomem.faceDown) {
+    const ib = addInspectButton(group, () => hooks.onInspect(buildDetail()));
+    ib.style.zIndex = String(lower.length + 6);
   }
 
-  // クリックで詳細（スタック全体 + 付いているカード）
+  // 右クリックで確実にカード詳細インスペクタ
+  group.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (holomem.faceDown) return;
+    hooks.onInspect(buildDetail());
+  });
+
+  // 左クリック: 行動可能ならコンテキスト行動メニュー、なければ詳細
   group.addEventListener('click', (e) => {
     e.stopPropagation();
     if (holomem.faceDown) return;
-    hooks.onInspect({
-      title: `${holomem.stack[0].name}（${zone === 'center' ? 'センター' : zone === 'collab' ? 'コラボ' : 'バック'}）`,
-      sections: [
-        { label: holomem.stack.length > 1 ? 'ホロメン（上から順）' : 'ホロメン', cards: holomem.stack },
-        ...(holomem.cheers.length ? [{ label: `エール (${holomem.cheers.length})`, cards: holomem.cheers }] : []),
-        ...(holomem.attachments.length ? [{ label: 'サポート', cards: holomem.attachments }] : []),
-      ],
-      note: (() => {
-        const maxHp = hooks.effectiveHp ? hooks.effectiveHp(holomem) : (holomem.stack[0].hp ?? 0);
-        const base = holomem.stack[0].hp ?? 0;
-        const bonus = maxHp - base;
-        return `残りHP: ${Math.max(0, maxHp - holomem.damage)}/${maxHp}` +
-          `${bonus !== 0 ? `（基礎${base}${bonus > 0 ? '+' : ''}${bonus}）` : ''}` +
-          `（累計ダメージ${holomem.damage}）${holomem.rested ? '（お休み中）' : ''}`;
-      })(),
-    });
+    const detail = buildDetail();
+    if (hooks.onCardClick) {
+      hooks.onCardClick({
+        kind: 'holomem',
+        sideIdx,
+        zone,
+        index,
+        src: group.dataset.src,
+        card: holomem.stack[0],
+        holomem,
+        event: e,
+        el: group,
+        detail,
+      });
+    } else {
+      hooks.onInspect(detail);
+    }
   });
 
   return group;
@@ -194,13 +331,19 @@ function pileEl(count, opts = {}) {
 export function renderSide(container, p, sideIdx, hooks) {
   container.innerHTML = '';
   container.dataset.drop = `${sideIdx}:zone:table`; // サポート使用などの「場に出す」ドロップ先
+  container.dataset.playerIdx = String(sideIdx);
 
-  // ライフ（カード自体は横向き、縦に少しずつ重ねて表示）
+  // ライフ（カード自体は横向き、縦に少しずつ重ねて表示＋残り枚数バッジ）
   const life = zoneEl('life', 'ライフ', container);
   for (let i = 0; i < p.life.length; i++) {
     const slot = el('div', 'life-slot', life);
     el('div', 'life-inner', slot);
   }
+  const lifeCount = el('span', 'pile-count life-count', life);
+  lifeCount.textContent = `♥ ${p.life.length}`;
+  lifeCount.title = `残りライフ: ${p.life.length}枚`;
+  if (p.life.length <= 1) lifeCount.classList.add('life-low');
+  else if (p.life.length <= 2) lifeCount.classList.add('life-mid');
 
   const collab = zoneEl('collab', 'コラボ', container, `${sideIdx}:zone:collab`);
   if (p.collab) collab.appendChild(holomemEl(p.collab, sideIdx, 'collab', 0, hooks));
@@ -210,13 +353,23 @@ export function renderSide(container, p, sideIdx, hooks) {
 
   const oshi = zoneEl('oshi', '推し', container);
   if (p.oshi) {
-    const oc = cardEl(p.oshi);
+    const oc = cardEl(p.oshi, {}, hooks);
+    const oshiDetail = () => ({
+      title: `推しホロメン: ${p.oshi.name}`,
+      sections: [{ label: '推しホロメン', cards: [p.oshi] }],
+    });
     // 推しスキルが発動可能なら金色に光らせる（クリックでスキル選択）
     if (hooks.oshiCanAct?.(sideIdx)) oc.classList.add('can-act');
+    addInspectButton(oc, () => hooks.onInspect(oshiDetail()));
+    oc.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      hooks.onInspect(oshiDetail());
+    });
     oc.addEventListener('click', (e) => {
       e.stopPropagation();
       if (hooks.onOshi) hooks.onOshi(sideIdx, p.oshi, e);
-      else hooks.onInspect({ title: `推しホロメン: ${p.oshi.name}`, sections: [{ label: '推しホロメン', cards: [p.oshi] }] });
+      else hooks.onInspect(oshiDetail());
     });
     oshi.appendChild(oc);
   }
@@ -244,7 +397,7 @@ export function renderSide(container, p, sideIdx, hooks) {
   if (p.revealed.length > 0) {
     const rev = zoneEl('revealed', '公開中', container);
     p.revealed.forEach((card, i) => {
-      const c = cardEl(card);
+      const c = cardEl(card, {}, hooks);
       c.dataset.src = `${sideIdx}:revealed:${i}`;
       c.classList.add('revealed-card');
       rev.appendChild(c);
@@ -279,11 +432,32 @@ export function renderSide(container, p, sideIdx, hooks) {
 export function renderHand(container, hand, sideIdx, hooks) {
   container.innerHTML = '';
   hand.forEach((card, i) => {
-    const e = cardEl(card);
+    const e = cardEl(card, {}, hooks);
     e.dataset.src = `${sideIdx}:hand:${i}`;
+    const detail = { title: card.name, sections: [{ label: '手札', cards: [card] }] };
+    addInspectButton(e, () => hooks.onInspect(detail));
+    e.addEventListener('contextmenu', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      hooks.onInspect(detail);
+    });
     e.addEventListener('click', (ev) => {
       ev.stopPropagation();
-      hooks.onInspect({ title: card.name, sections: [{ label: '手札', cards: [card] }] });
+      if (hooks.onCardClick) {
+        hooks.onCardClick({
+          kind: 'hand',
+          sideIdx,
+          zone: 'hand',
+          index: i,
+          src: e.dataset.src,
+          card,
+          event: ev,
+          el: e,
+          detail,
+        });
+      } else {
+        hooks.onInspect(detail);
+      }
     });
     container.appendChild(e);
   });

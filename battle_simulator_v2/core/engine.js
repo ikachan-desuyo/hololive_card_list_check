@@ -226,6 +226,8 @@ export class Engine {
       delayedTriggers: [],          // 10.8.5 時限誘発 (nextSelfPerfStart / nextOppPerfStart 等)
       extraTurnQueue: [],           // 5.26.2 追加ターン LIFO スタック
       lastReveal: null,
+      fxEvents: [],
+      _fxSeq: 0,
       perfUsed: { center: false, collab: false },
       perfUsedBy: { center: null, collab: null },
       pendingGameStartTriggers: [],
@@ -238,6 +240,7 @@ export class Engine {
     this._setupQueue = [];
     this._revealSeq = 0;
     this._attackSeq = 0;
+    this._fxSeq = 0;
     this._replayInfo = {
       seed: opts.seed ?? 1,
       firstPlayer: opts.firstPlayer ?? null,
@@ -250,6 +253,28 @@ export class Engine {
 
   flashReveal(card) {
     this.state.lastReveal = { card, seq: ++this._revealSeq };
+  }
+
+  /**
+   * UI演出用イベントをリングバッファ（直近32件）に記録する。
+   * payload は structuredClone 安全なプレーン値のみ渡すこと。
+   */
+  pushFxEvent(type, payload = {}) {
+    const s = this.state;
+    const seq = Math.max(this._fxSeq || 0, s._fxSeq || 0) + 1;
+    this._fxSeq = seq;
+    s._fxSeq = seq;
+    const list = (s.fxEvents ||= []);
+    const event = {
+      seq,
+      type,
+      turn: s.turn,
+      step: s.step,
+      ...payload,
+    };
+    list.push(event);
+    if (list.length > 32) list.splice(0, list.length - 32);
+    return event;
   }
 
   log(msg) {
@@ -325,6 +350,7 @@ export class Engine {
     cloned._setupQueue = _cloneState(this._setupQueue || []);
     cloned._revealSeq = this._revealSeq;
     cloned._attackSeq = this._attackSeq;
+    cloned._fxSeq = this._fxSeq;
     cloned._replayInfo = this._replayInfo;
     return cloned;
   }
@@ -338,6 +364,7 @@ export class Engine {
       setupQueue: _cloneState(this._setupQueue || []),
       revealSeq: this._revealSeq,
       attackSeq: this._attackSeq,
+      fxSeq: this._fxSeq,
     };
   }
 
@@ -353,6 +380,7 @@ export class Engine {
     this._setupQueue = _cloneState(snap.setupQueue || []);
     this._revealSeq = snap.revealSeq;
     this._attackSeq = snap.attackSeq;
+    this._fxSeq = snap.fxSeq ?? 0;
   }
 
   effectiveHp(holomem) {
@@ -530,7 +558,7 @@ export class Engine {
             ownerIdx,
             run: (ctx) => artDmgTrig(ctx, meta),
             label: `${att.name}: onArtsDamageReceived`,
-            opts: { playerIdx: ownerIdx, sourceCard: att, sourceHolomem: target },
+            opts: { playerIdx: ownerIdx, sourceCard: att, sourceHolomem: target, effectCategory: 'attach', effectTitle: 'アーツダメージを受けた時' },
           });
         }
       }
@@ -542,7 +570,7 @@ export class Engine {
         ownerIdx,
         run: (ctx) => selfDef.triggers.onArtsDamageReceived(ctx, meta),
         label: `${target.stack[0].name}: onArtsDamageReceived`,
-        opts: { playerIdx: ownerIdx, sourceCard: target.stack[0], sourceHolomem: target },
+        opts: { playerIdx: ownerIdx, sourceCard: target.stack[0], sourceHolomem: target, effectCategory: 'gift', effectTitle: 'アーツダメージを受けた時' },
       });
     }
   }
@@ -675,7 +703,7 @@ export class Engine {
   _performanceActions() { return performanceActions(this); }
   _executePerformanceAction(action) { return executePerformanceAction(this, action); }
   _higherFormArts(card) { return higherFormArts(this, card); }
-  _artEffectiveDamage(h, art, ownerIdx, defenderColor) { return artEffectiveDamage(this, h, art, ownerIdx, defenderColor); }
+  _artEffectiveDamage(h, art, ownerIdx, defenderColor, targetHolomem) { return artEffectiveDamage(this, h, art, ownerIdx, defenderColor, targetHolomem); }
   _artDamageNotReduced(h, artDef, runCtx, target) { return artDamageNotReduced(this, h, artDef, runCtx, target); }
 
   _enqueueTrigger(entry) { return enqueueTrigger(this, entry); }

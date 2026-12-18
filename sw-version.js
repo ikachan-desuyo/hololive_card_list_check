@@ -5,8 +5,8 @@
 //   - PAGE_VERSIONS は APP_VERSION から自動生成（手書きしない）
 //   ※ sw.js 本体のバージョンコメントも合わせて更新するとSW更新検知が最速（sw.js のバイト差分）
 
-const APP_VERSION = "4.27.2";
-const VERSION_DESCRIPTION = "バトルシミュレーターv2全1,529種対応・不完全情報AI・構造刷新（2026-12-19）";
+const APP_VERSION = "4.28.0";
+const VERSION_DESCRIPTION = "バトルシミュレーターv2 UI改善2（効果カットイン・攻撃演出・選択モーダル・操作性強化）（2026-12-19）";
 
 // ✅ 対象ページ一覧（バージョンは APP_VERSION に統一＝単一ソース。手書きの個別バージョンは持たない）
 const VERSIONED_PAGES = [
@@ -24,9 +24,9 @@ const UPDATE_DETAILS = {
   title: `v${APP_VERSION}`,
   description: VERSION_DESCRIPTION,
   changes: [
-    "バトルシミュレーターv2: 全1,529有効ユニーク種の100%カバレッジ達成（手書き1,230種・自動コンパイル63種・ネイティブ処理236種・未実装0種）",
-    "CPU AIを不完全情報決定化＋相手デッキ予測（BeliefState）＋難易度4段階（Easy/Normal/Hard/Master）に刷新",
-    "エンジン・効果・AI・UIをモジュール分割（core/rules/*, core/effects/*, core/ai/*, ui/*）し、新弾サンプルデッキ4種を追加"
+    "バトルシミュレーターv2: 通知レーン分離・効果発動サイドカットイン・発生源発光・攻撃/特攻/軽減/ダウン/ライフ減少演出を強化",
+    "効果モーダルの発生源ヘッダー・アーツ予測ダメージ/ダウン確定バッジ・マリガン7枚1列・デッキサーチ識別バッジ＆ダブルクリック確定を追加",
+    "左クリック行動メニュー＋右クリック/ℹボタン詳細・ホバー連動ハイライト・Esc/Space操作・アプリ内確認モーダル・全履歴色分けログに対応"
   ]
 };
 

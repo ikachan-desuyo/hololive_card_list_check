@@ -24,6 +24,24 @@ function topCard(holomem) {
   return holomem.stack[0];
 }
 
+function zoneLabelJa(pos) {
+  if (!pos) return '';
+  if (pos.zone === 'center') return 'センター';
+  if (pos.zone === 'collab') return 'コラボ';
+  return `バック${(pos.index ?? 0) + 1}`;
+}
+
+function holomemUiMeta(engine, h, pos) {
+  const maxHp = engine.effectiveHp(h);
+  const remainHp = Math.max(0, maxHp - (h.damage || 0));
+  return {
+    pos: { zone: pos.zone, index: pos.index ?? 0 },
+    targetPos: { zone: pos.zone, index: pos.index ?? 0 },
+    hpText: `${remainHp}/${maxHp}`,
+    cheerCount: (h.cheers || []).length,
+  };
+}
+
 export function mainStep(engine) {
   const s = engine.state;
   s.step = 'main';
@@ -161,7 +179,16 @@ export function mainActions(engine) {
   if (engine._stageCount(p) < STAGE_LIMIT) {
     p.hand.forEach((c, i) => {
       if (c.kind === CardKind.HOLOMEN && (c.bloomLevel === 'Debut' || c.bloomLevel === 'Spot')) {
-        actions.push({ id: `place_${i}`, label: `${c.name} をバックに出す`, kind: 'place', handIndex: i });
+        actions.push({
+          id: `place_${i}`,
+          label: `${c.name} をバックに出す`,
+          kind: 'place',
+          handIndex: i,
+          pos: null,
+          targetPos: null,
+          hpText: c.hp != null ? `${c.hp}/${c.hp}` : null,
+          cheerCount: 0,
+        });
       }
     });
   }
@@ -176,8 +203,9 @@ export function mainActions(engine) {
         if (canBloom(engine, h, c)) {
           actions.push({
             id: `bloom_${i}_${pos.zone}_${pos.index}`,
-            label: `${topCard(h).name}（${pos.zone}）を ${c.name}〔${c.bloomLevel}〕にBloom`,
-            kind: 'bloom', handIndex: i, pos,
+            label: `${topCard(h).name}（${zoneLabelJa(pos)}）を ${c.name}〔${c.bloomLevel}〕にBloom`,
+            kind: 'bloom', handIndex: i,
+            ...holomemUiMeta(engine, h, pos),
           });
         }
       }
@@ -192,8 +220,9 @@ export function mainActions(engine) {
         if (sdef?.specialBloom?.(h, c, engine, idx)) {
           actions.push({
             id: `bloom_${i}_${pos.zone}_${pos.index}`,
-            label: `${topCard(h).name}（${pos.zone}）を ${c.name}〔${c.bloomLevel}〕に特殊Bloom`,
-            kind: 'bloom', handIndex: i, pos,
+            label: `${topCard(h).name}（${zoneLabelJa(pos)}）を ${c.name}〔${c.bloomLevel}〕に特殊Bloom`,
+            kind: 'bloom', handIndex: i,
+            ...holomemUiMeta(engine, h, pos),
           });
         }
       }
@@ -209,8 +238,9 @@ export function mainActions(engine) {
         if (cdef.bloomOnto(h, c, engine, idx)) {
           actions.push({
             id: `bloom_${i}_${pos.zone}_${pos.index}`,
-            label: `${topCard(h).name}（${pos.zone}）を ${c.name}〔${c.bloomLevel}〕にBloom`,
-            kind: 'bloom', handIndex: i, pos,
+            label: `${topCard(h).name}（${zoneLabelJa(pos)}）を ${c.name}〔${c.bloomLevel}〕にBloom`,
+            kind: 'bloom', handIndex: i,
+            ...holomemUiMeta(engine, h, pos),
           });
         }
       }
@@ -221,7 +251,14 @@ export function mainActions(engine) {
   if (!p.collab && !p.usedCollabThisTurn) {
     p.back.forEach((h, i) => {
       if (!h.rested && !h.faceDown) {
-        actions.push({ id: `collab_${i}`, label: `${topCard(h).name} をコラボへ`, kind: 'collab', backIndex: i });
+        const pos = { zone: 'back', index: i };
+        actions.push({
+          id: `collab_${i}`,
+          label: `${topCard(h).name}（${zoneLabelJa(pos)}）をコラボへ`,
+          kind: 'collab',
+          backIndex: i,
+          ...holomemUiMeta(engine, h, pos),
+        });
       }
     });
   }
@@ -241,6 +278,7 @@ export function mainActions(engine) {
       id: `oshi_${i}`,
       label: `${skill.sp ? 'SP' : ''}推しスキル発動（ホロパワー-${isX ? 'X' : effCost}）`,
       kind: 'oshiSkill', skillIndex: i,
+      pos: null, targetPos: null, hpText: null, cheerCount: 0,
     });
   });
 
@@ -267,12 +305,18 @@ export function mainActions(engine) {
         if (!canAttachSupport(engine, h, c)) continue;
         actions.push({
           id: `support_${i}_${pos.zone}_${pos.index}`,
-          label: `${c.name}〔${c.supportType}〕を ${topCard(h).name} に付ける`,
-          kind: 'supportAttach', handIndex: i, pos,
+          label: `${c.name}〔${c.supportType}〕を ${topCard(h).name}（${zoneLabelJa(pos)}）に付ける`,
+          kind: 'supportAttach', handIndex: i,
+          ...holomemUiMeta(engine, h, pos),
         });
       }
     } else {
-      actions.push({ id: `support_${i}`, label: `${c.name}〔${c.supportType || 'サポート'}〕を使う`, kind: 'support', handIndex: i });
+      actions.push({
+        id: `support_${i}`,
+        label: `${c.name}〔${c.supportType || 'サポート'}〕を使う`,
+        kind: 'support', handIndex: i,
+        pos: null, targetPos: null, hpText: null, cheerCount: 0,
+      });
     }
   });
 
@@ -293,8 +337,9 @@ export function mainActions(engine) {
         if (ability.canUse && !ability.canUse(ctx)) return;
         actions.push({
           id: `ability_${pos.zone}_${pos.index}_${src.attachIndex}_${abIdx}`,
-          label: `起動効果: ${ability.name}（${topCard(h).name}）`,
-          kind: 'activatedAbility', pos, attachIndex: src.attachIndex, abilityIndex: abIdx,
+          label: `起動効果: ${ability.name}（${topCard(h).name}／${zoneLabelJa(pos)}）`,
+          kind: 'activatedAbility', attachIndex: src.attachIndex, abilityIndex: abIdx,
+          ...holomemUiMeta(engine, h, pos),
         });
       });
     }
@@ -312,6 +357,7 @@ export function mainActions(engine) {
         id: `archiveAbility_${ai}_${abIdx}`,
         label: `起動効果: ${ability.name}（アーカイブ: ${card.name}）`,
         kind: 'archiveActivatedAbility', archiveIndex: ai, abilityIndex: abIdx,
+        pos: null, targetPos: null, hpText: null, cheerCount: 0,
       });
     });
   });
@@ -323,7 +369,13 @@ export function mainActions(engine) {
     if (engine._canPayCheers(p.center.cheers, cost, p.center, idx)) {
       p.back.forEach((h, i) => {
         if (!h.rested) {
-          actions.push({ id: `baton_${i}`, label: `バトンタッチ: ${topCard(h).name} とセンターを交代`, kind: 'baton', backIndex: i });
+          const pos = { zone: 'back', index: i };
+          actions.push({
+            id: `baton_${i}`,
+            label: `バトンタッチ: ${topCard(h).name}（${zoneLabelJa(pos)}）とセンターを交代`,
+            kind: 'baton', backIndex: i,
+            ...holomemUiMeta(engine, h, pos),
+          });
         }
       });
     }
@@ -358,8 +410,8 @@ export function executeMainAction(engine, action) {
           engine._enqueueTrigger({
             ownerIdx: s.turnPlayer,
             run: et,
-            label: topCard(wh).name,
-            opts: { playerIdx: s.turnPlayer, sourceCard: topCard(wh), sourceHolomem: wh, enteredInfo },
+            label: `${topCard(wh).name}: 登場時`,
+            opts: { playerIdx: s.turnPlayer, sourceCard: topCard(wh), sourceHolomem: wh, enteredInfo, effectCategory: 'gift', effectTitle: '登場時' },
           });
         }
       }
@@ -379,11 +431,24 @@ export function executeMainAction(engine, action) {
         const bctx = new EffectContext(engine, s.turnPlayer, { sourceCard: card, sourceHolomem: h });
         if (checkZoneGuard(def.bloomEffect, action.pos.zone) && (!def.bloomEffect.canUse || def.bloomEffect.canUse(bctx))) {
           engine.log(`《ブルームエフェクト》${def.bloomEffect.name}`);
+          engine.pushFxEvent?.('bloomEffect', {
+            ownerIdx: s.turnPlayer,
+            cardNumber: card.number ?? null,
+            cardName: card.name ?? '',
+            skillName: def.bloomEffect.name || 'ブルームエフェクト',
+          });
           engine._enqueueTrigger({
             ownerIdx: s.turnPlayer,
             run: def.bloomEffect.run,
-            label: card.name || 'ブルームエフェクト',
-            opts: { playerIdx: s.turnPlayer, sourceCard: card, sourceHolomem: h },
+            label: `${card.name || 'ホロメン'}: ブルームエフェクト「${def.bloomEffect.name || 'ブルームエフェクト'}」`,
+            fxType: 'bloomEffect',
+            opts: {
+              playerIdx: s.turnPlayer,
+              sourceCard: card,
+              sourceHolomem: h,
+              effectCategory: 'bloom',
+              effectTitle: def.bloomEffect.name || 'ブルームエフェクト',
+            },
           });
         }
       } else {
@@ -396,8 +461,8 @@ export function executeMainAction(engine, action) {
           engine._enqueueTrigger({
             ownerIdx: s.turnPlayer,
             run: atrig,
-            label: att.name || 'Bloom誘発',
-            opts: { playerIdx: s.turnPlayer, sourceCard: att, sourceHolomem: h },
+            label: `${att.name || '装着カード'}: Bloom時`,
+            opts: { playerIdx: s.turnPlayer, sourceCard: att, sourceHolomem: h, effectCategory: 'attach', effectTitle: 'Bloom時' },
           });
         }
       }
@@ -427,14 +492,34 @@ export function executeMainAction(engine, action) {
       const collabInfo = { holomem: h, card: topCard(h) };
       const def = engine.registry.get(topCard(h).number);
       if (def?.collabEffect) {
-        const cctx = new EffectContext(engine, s.turnPlayer, { sourceCard: topCard(h), sourceHolomem: h, collabInfo });
+        const cctx = new EffectContext(engine, s.turnPlayer, {
+          sourceCard: topCard(h),
+          sourceHolomem: h,
+          collabInfo,
+          effectCategory: 'collab',
+          effectTitle: def.collabEffect.name || 'コラボエフェクト',
+        });
         if (checkZoneGuard(def.collabEffect, 'collab') && (!def.collabEffect.canUse || def.collabEffect.canUse(cctx))) {
           engine.log(`《コラボエフェクト》${def.collabEffect.name}`);
+          engine.pushFxEvent?.('collabEffect', {
+            ownerIdx: s.turnPlayer,
+            cardNumber: topCard(h).number ?? null,
+            cardName: topCard(h).name ?? '',
+            skillName: def.collabEffect.name || 'コラボエフェクト',
+          });
           engine._enqueueTrigger({
             ownerIdx: s.turnPlayer,
             run: def.collabEffect.run,
             label: `${topCard(h).name}: コラボエフェクト「${def.collabEffect.name}」`,
-            opts: { playerIdx: s.turnPlayer, sourceCard: topCard(h), sourceHolomem: h, collabInfo },
+            fxType: 'collabEffect',
+            opts: {
+              playerIdx: s.turnPlayer,
+              sourceCard: topCard(h),
+              sourceHolomem: h,
+              collabInfo,
+              effectCategory: 'collab',
+              effectTitle: def.collabEffect.name || 'コラボエフェクト',
+            },
           });
         }
       } else {
@@ -446,11 +531,12 @@ export function executeMainAction(engine, action) {
         if (wh === h) continue;
         const wtrig = engine.registry.get(topCard(wh).number)?.triggers?.onCollab;
         if (wtrig) {
+          const abName = abilityName(topCard(wh));
           engine._enqueueTrigger({
             ownerIdx: s.turnPlayer,
             run: wtrig,
-            label: `${topCard(wh).name}: ${abilityName(topCard(wh))}（コラボ時）`,
-            opts: { playerIdx: s.turnPlayer, sourceCard: topCard(wh), sourceHolomem: wh, collabInfo },
+            label: `${topCard(wh).name}: ${abName}（コラボ時）`,
+            opts: { playerIdx: s.turnPlayer, sourceCard: topCard(wh), sourceHolomem: wh, collabInfo, effectCategory: 'gift', effectTitle: abName },
           });
         }
       }
@@ -458,11 +544,12 @@ export function executeMainAction(engine, action) {
         const adef = engine.registry.get(att.number);
         const atrig = adef?.triggers?.onCollab || adef?.attached?.onHostCollab;
         if (atrig) {
+          const abName = abilityName(att);
           engine._enqueueTrigger({
             ownerIdx: s.turnPlayer,
             run: (c) => atrig(c, collabInfo),
-            label: `${att.name}: ${abilityName(att)}（コラボ時）`,
-            opts: { playerIdx: s.turnPlayer, sourceCard: att, sourceHolomem: h, collabInfo },
+            label: `${att.name}: ${abName}（コラボ時）`,
+            opts: { playerIdx: s.turnPlayer, sourceCard: att, sourceHolomem: h, collabInfo, effectCategory: 'attach', effectTitle: abName },
           });
         }
       }
@@ -473,7 +560,7 @@ export function executeMainAction(engine, action) {
           ownerIdx: s.turnPlayer,
           run: (c) => oshiCollab(c, collabInfo),
           label: `${p.oshi.name}: 推しステージスキル（コラボ時）`,
-          opts: { playerIdx: s.turnPlayer, sourceCard: p.oshi, sourceHolomem: h, collabInfo },
+          opts: { playerIdx: s.turnPlayer, sourceCard: p.oshi, sourceHolomem: h, collabInfo, effectCategory: 'oshiStage', effectTitle: '推しステージスキル（コラボ時）' },
         });
       }
       break;
@@ -484,6 +571,9 @@ export function executeMainAction(engine, action) {
       else p.usedOshiSkillThisTurn += 1;
       const def = engine.registry.get(p.oshi.number);
       const skillDef = skill.sp ? def?.spOshiSkill : def?.oshiSkill;
+      const skillCategory = skill.sp ? 'spOshi' : 'oshi';
+      const skillTitle = skillDef?.name || skill.name || (skill.sp ? 'SP推しスキル' : '推しスキル');
+      const fxType = skill.sp ? 'spOshiSkill' : 'oshiSkill';
       const afterSkill = () => engine._dispatchOshiSkillUsed(s.turnPlayer, skill, finish);
       if (skill.cost === 'X') {
         const realRun = skillDef?.run;
@@ -507,10 +597,22 @@ export function executeMainAction(engine, action) {
             }
             ctx.payX = n;
             ctx.log(`${ctx.player.name}: ${skill.sp ? 'SP' : ''}推しスキル発動（ホロパワー-${n}）`);
+            ctx.engine.pushFxEvent?.(fxType, {
+              ownerIdx: ctx.playerIdx,
+              cardNumber: p.oshi?.number ?? null,
+              cardName: p.oshi?.name ?? '',
+              skillName: skillTitle,
+              cost: n,
+            });
             if (realRun) yield* realRun(ctx);
           },
         };
-        engine._runEffect(wrapper, { playerIdx: s.turnPlayer, sourceCard: p.oshi }, afterSkill);
+        engine._runEffect(wrapper, {
+          playerIdx: s.turnPlayer,
+          sourceCard: p.oshi,
+          effectCategory: skillCategory,
+          effectTitle: skillTitle,
+        }, afterSkill);
         return;
       }
       const effCost = engine._effectiveOshiCost(skill, s.turnPlayer);
@@ -522,8 +624,20 @@ export function executeMainAction(engine, action) {
       }
       if (popped.length) engine._enqueueOnArchivedFromHoloPower?.(s.turnPlayer, popped);
       engine.log(`${p.name}: ${skill.sp ? 'SP' : ''}推しスキル発動（ホロパワー-${effCost}）`);
+      engine.pushFxEvent?.(fxType, {
+        ownerIdx: s.turnPlayer,
+        cardNumber: p.oshi?.number ?? null,
+        cardName: p.oshi?.name ?? '',
+        skillName: skillTitle,
+        cost: effCost,
+      });
       if (skillDef) {
-        engine._runEffect(skillDef, { playerIdx: s.turnPlayer, sourceCard: p.oshi }, afterSkill);
+        engine._runEffect(skillDef, {
+          playerIdx: s.turnPlayer,
+          sourceCard: p.oshi,
+          effectCategory: skillCategory,
+          effectTitle: skillTitle,
+        }, afterSkill);
         return;
       }
       engine.log(`TODO(効果未実装) 推しスキル: ${skill.text}`);
@@ -539,6 +653,13 @@ export function executeMainAction(engine, action) {
       p.usedSupportThisTurn = true;
       p.supportsPlayedThisTurn.push(card);
       engine.log(`${p.name}: サポート ${card.name} を使用`);
+      engine.pushFxEvent?.('support', {
+        ownerIdx: s.turnPlayer,
+        cardNumber: card.number ?? null,
+        cardName: card.name ?? '',
+        supportType: card.supportType ?? null,
+        limited: !!card.limited,
+      });
       const def = engine.registry.get(card.number);
       const enqueueSupportPost = () => {
         const oshiSup = engine._oshiStage(s.turnPlayer)?.onSupportPlayed;
@@ -547,7 +668,7 @@ export function executeMainAction(engine, action) {
             ownerIdx: s.turnPlayer,
             run: (ctx) => oshiSup(ctx, card),
             label: `${p.oshi.name}: 推しステージスキル（サポート使用時）`,
-            opts: { playerIdx: s.turnPlayer, sourceCard: p.oshi },
+            opts: { playerIdx: s.turnPlayer, sourceCard: p.oshi, effectCategory: 'oshiStage', effectTitle: '推しステージスキル（サポート使用時）' },
           });
         }
         if (!p._lastSupportReturnedToDeck) {
@@ -557,7 +678,12 @@ export function executeMainAction(engine, action) {
       };
       if (def?.support) {
         pushRevealed(s, p, card);
-        engine._runEffect(def.support, { playerIdx: s.turnPlayer, sourceCard: card }, () => {
+        engine._runEffect(def.support, {
+          playerIdx: s.turnPlayer,
+          sourceCard: card,
+          effectCategory: 'support',
+          effectTitle: def.support.name || card.name || 'サポート',
+        }, () => {
           removeRevealed(s, p, card);
           if (p._supportReturnToDeck) {
             p._supportReturnToDeck = false;
@@ -597,13 +723,23 @@ export function executeMainAction(engine, action) {
       const attachOver = !!cardDef?.attachRule?.canAttachOver?.(h, engine);
       h.attachments.push(card);
       engine.log(`${p.name}: ${card.name}〔${card.supportType}〕を ${topCard(h).name} に付けた`);
+      engine.pushFxEvent?.('support', {
+        ownerIdx: s.turnPlayer,
+        cardNumber: card.number ?? null,
+        cardName: card.name ?? '',
+        supportType: card.supportType ?? null,
+        limited: !!card.limited,
+        attached: true,
+        targetCardNumber: topCard(h).number ?? null,
+        targetName: topCard(h).name ?? '',
+      });
       const trig = cardDef?.triggers?.onAttach;
       if (trig && !attachOver) {
         engine._enqueueTrigger({
           ownerIdx: s.turnPlayer,
           run: trig,
-          label: card.name,
-          opts: { playerIdx: s.turnPlayer, sourceCard: card, sourceHolomem: h, fromZone: 'hand' },
+          label: `${card.name}（装着時）`,
+          opts: { playerIdx: s.turnPlayer, sourceCard: card, sourceHolomem: h, fromZone: 'hand', effectCategory: 'attach', effectTitle: card.name || '装着時' },
         });
       }
       const hostTrig = engine.registry.get(topCard(h).number)?.triggers?.onAttached;
@@ -612,7 +748,7 @@ export function executeMainAction(engine, action) {
           ownerIdx: s.turnPlayer,
           run: hostTrig,
           label: `${topCard(h).name}（装着時）`,
-          opts: { playerIdx: s.turnPlayer, sourceCard: card, sourceHolomem: h, fromZone: 'hand' },
+          opts: { playerIdx: s.turnPlayer, sourceCard: card, sourceHolomem: h, fromZone: 'hand', effectCategory: 'gift', effectTitle: '装着時' },
         });
       }
       const oshiAtt = engine._oshiStage(s.turnPlayer)?.onAttached;
@@ -621,12 +757,19 @@ export function executeMainAction(engine, action) {
           ownerIdx: s.turnPlayer,
           run: (ctx) => oshiAtt(ctx, { host: h, card }),
           label: `${p.oshi.name}: 推しステージスキル（装着時）`,
-          opts: { playerIdx: s.turnPlayer, sourceCard: p.oshi, sourceHolomem: h, fromZone: 'hand' },
+          opts: { playerIdx: s.turnPlayer, sourceCard: p.oshi, sourceHolomem: h, fromZone: 'hand', effectCategory: 'oshiStage', effectTitle: '推しステージスキル（装着時）' },
         });
       }
       // Q475: 〈石の斧〉の上から〈アキ・ローゼンタールの斧〉を付ける等、コスト解決で既存ツールを先にアーカイブしてから 11.4.2 へ入る
       if (trig && attachOver) {
-        engine._runEffect({ run: trig }, { playerIdx: s.turnPlayer, sourceCard: card, sourceHolomem: h, fromZone: 'hand' }, finish);
+        engine._runEffect({ run: trig }, {
+          playerIdx: s.turnPlayer,
+          sourceCard: card,
+          sourceHolomem: h,
+          fromZone: 'hand',
+          effectCategory: 'attach',
+          effectTitle: card.name || '装着時',
+        }, finish);
         return;
       }
       break;
@@ -643,10 +786,19 @@ export function executeMainAction(engine, action) {
         source._abilityUsedTurn[action.abilityIndex] = s.turn;
       }
       engine.log(`${p.name}: 起動効果「${ability.name}」`);
+      engine.pushFxEvent?.('ability', {
+        ownerIdx: s.turnPlayer,
+        cardNumber: source.number ?? null,
+        cardName: source.name ?? '',
+        skillName: ability.name || '起動能力',
+        triggerKind: 'activated',
+      });
       engine._runEffect(ability, {
         playerIdx: s.turnPlayer,
         sourceCard: source,
         sourceHolomem: h,
+        effectCategory: 'activated',
+        effectTitle: ability.name || '起動能力',
         _costSnapshot: costSnapshot,
       }, finish);
       return;
@@ -661,9 +813,18 @@ export function executeMainAction(engine, action) {
         card._abilityUsedTurn[action.abilityIndex] = s.turn;
       }
       engine.log(`${p.name}: 起動効果「${ability.name}」（アーカイブから）`);
+      engine.pushFxEvent?.('ability', {
+        ownerIdx: s.turnPlayer,
+        cardNumber: card.number ?? null,
+        cardName: card.name ?? '',
+        skillName: ability.name || '起動能力',
+        triggerKind: 'activated',
+      });
       engine._runEffect(ability, {
         playerIdx: s.turnPlayer,
         sourceCard: card,
+        effectCategory: 'activated',
+        effectTitle: ability.name || '起動能力',
         _costSnapshot: costSnapshot,
       }, finish);
       return;
@@ -699,7 +860,7 @@ export function executeMainAction(engine, action) {
             ownerIdx: ctx.playerIdx,
             run: mtrig,
             label: `${moved.stack[0].name}（バトンタッチ移動時）`,
-            opts: { playerIdx: ctx.playerIdx, sourceCard: moved.stack[0], sourceHolomem: moved },
+            opts: { playerIdx: ctx.playerIdx, sourceCard: moved.stack[0], sourceHolomem: moved, effectCategory: 'trigger', effectTitle: 'バトンタッチ移動時' },
           });
         }
         const oshiBaton = ctx.engine._oshiStage(ctx.playerIdx)?.onBatonTouch;
@@ -708,11 +869,11 @@ export function executeMainAction(engine, action) {
             ownerIdx: ctx.playerIdx,
             run: (c) => oshiBaton(c, { from: moved, to: back }),
             label: `${p.oshi.name}: 推しステージスキル（バトンタッチ時）`,
-            opts: { playerIdx: ctx.playerIdx, sourceCard: p.oshi, sourceHolomem: back },
+            opts: { playerIdx: ctx.playerIdx, sourceCard: p.oshi, sourceHolomem: back, effectCategory: 'oshiStage', effectTitle: '推しステージスキル（バトンタッチ時）' },
           });
         }
       };
-      engine._runEffect({ run: payAndSwap }, { playerIdx: s.turnPlayer }, finish);
+      engine._runEffect({ run: payAndSwap }, { playerIdx: s.turnPlayer, effectCategory: 'trigger', effectTitle: 'バトンタッチ' }, finish);
       return;
     }
   }

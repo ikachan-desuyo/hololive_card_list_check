@@ -66,6 +66,22 @@ export class EffectContext {
     this.bloomSourceSkill = opts.bloomSourceSkill || null;
     // onAttach / onAttached 用: 装着元領域（'hand' | 'archive' | 'deck' | 'effect' | null）
     this.fromZone = opts.fromZone || null;
+    // UI表示用メタデータ（発生源効果種別・効果名 / structuredClone 安全なプレーン文字列）
+    this.effectCategory = opts.effectCategory || null;
+    this.effectTitle = opts.effectTitle || null;
+    this.artTarget = opts.artTarget ?? null;
+  }
+
+  /** 選択リクエストに添付する発生源メタデータ（循環参照を避けたプレーンオブジェクト） */
+  _buildSourceMeta(override = {}) {
+    const card = override.card ?? this.sourceCard ?? this.sourceHolomem?.stack?.[0] ?? null;
+    return {
+      cardNumber: card?.number ?? null,
+      cardName: card?.name ?? null,
+      ownerIdx: override.ownerIdx ?? this.playerIdx,
+      category: override.category ?? this.effectCategory ?? null,
+      skillName: override.skillName ?? this.effectTitle ?? null,
+    };
   }
 
   get player() { return this.engine.state.players[this.playerIdx]; }
@@ -231,6 +247,7 @@ export class EffectContext {
       kind: 'chooseCard',
       player: this.playerIdx,
       title,
+      sourceMeta: this._buildSourceMeta(),
       deckSearch: isDeckSearch,
       // AI用の意図ヒント: 'gain'(手札/盤面に得る=最有用を選ぶ) / 'discard'(コスト破棄=最も不要を選ぶ)。
       // 未指定ならデッキサーチは得る前提で 'gain'。それ以外は汎用（カード価値で選ぶ）。
@@ -270,6 +287,7 @@ export class EffectContext {
       kind: 'chooseCards',
       player: this.playerIdx,
       title,
+      sourceMeta: this._buildSourceMeta(),
       intent,
       deckSearch: isDeckSearch,
       min: lo,
@@ -309,6 +327,7 @@ export class EffectContext {
       kind: 'chooseHolomem',
       player: this.playerIdx,
       title,
+      sourceMeta: this._buildSourceMeta(),
       // AI用の意図ヒント: 'damage'(相手を狙う=倒しやすい個体) / 'benefit'(自分への利益=主力)
       //  / 'sacrifice'|'returnToDeck'(自分を失う=価値の低い個体)。未指定なら相手=damage・自分=benefit。
       intent: intent || (side === 'opp' ? 'damage' : 'benefit'),
@@ -333,6 +352,7 @@ export class EffectContext {
       // AI が発生源カードの ai.confirmValue を引けるよう発生源カード番号を載せる（任意効果の発動可否判断用）
       sourceNumber: this.sourceCard?.number,
       title,
+      sourceMeta: this._buildSourceMeta(),
       // デフォルトラベル（発動する/発動しない）= 任意効果の「発動するか」ゲート。
       // 設定「任意効果の発動確認」がOFFのとき、エンジンが確認を出さず自動で発動(true)する対象。
       // 中途の選択（独自ラベルの confirm。例「振る/振らない」）は対象外で常に確認する。
@@ -542,6 +562,13 @@ export class EffectContext {
           const popped = archiveHoloPower(me, oshiDef.cost);
           if (popped.length) eng._enqueueOnArchivedFromHoloPower?.(this.playerIdx, popped);
           if (oshiDef.sp) eng._markSpOshiSkillUsed(me, oshiDef.title || ''); else me.usedOshiSkillThisTurn += 1;
+          eng.pushFxEvent?.(oshiDef.sp ? 'spOshiSkill' : 'oshiSkill', {
+            ownerIdx: this.playerIdx,
+            cardNumber: me.oshi?.number ?? null,
+            cardName: me.oshi?.name ?? '',
+            skillName: oshiDef.title || (oshiDef.sp ? 'SP推しスキル' : '推しスキル'),
+            cost: oshiDef.cost ?? 0,
+          });
           value = oshiDef.apply(eng, this.playerIdx, { ...info, value });
         }
       }
@@ -585,6 +612,7 @@ export class EffectContext {
       kind: 'chooseHolomem',
       player: oppIdx,
       title,
+      sourceMeta: this._buildSourceMeta(),
       // AI用の意図ヒント。相手への強制選択は多くが不利益（引きずり出し・移動等）なので、
       // 既定は 'sacrifice'（=選択者は自分の価値の低い個体を差し出す）。利益になる効果は呼び出し側で上書きする。
       intent,
@@ -620,7 +648,7 @@ export class EffectContext {
           ownerIdx,
           run: moveTrig,
           label: `${holomem.stack[0].name}: コラボポジション移動時`,
-          opts: { playerIdx: ownerIdx, sourceCard: holomem.stack[0], sourceHolomem: holomem },
+          opts: { playerIdx: ownerIdx, sourceCard: holomem.stack[0], sourceHolomem: holomem, effectCategory: 'trigger', effectTitle: 'コラボポジション移動時' },
         });
       }
     }
@@ -890,14 +918,25 @@ export class EffectContext {
     // シグネチャは (ctx, returnedCards)。ジェネレータを返した場合のみ yield* で駆動する。
     const stageSkill = this.engine.registry.get(owner.oshi?.number)?.oshiStageSkill;
     if (stageSkill?.onReturnedToDeck) {
-      const sctx = new EffectContext(this.engine, ownerIdx, { returnedToDeckInfo: { cards: returned } });
+      const sctx = new EffectContext(this.engine, ownerIdx, {
+        sourceCard: owner.oshi,
+        returnedToDeckInfo: { cards: returned },
+        effectCategory: 'oshiStage',
+        effectTitle: '推しステージスキル（デッキに戻った時）',
+      });
       const res = stageSkill.onReturnedToDeck(sctx, returned);
       if (res && typeof res.next === 'function') yield* res;
     }
     // ホロメンレベルの「（自分のホロメンが）デッキに戻った時」傍観トリガー（選択を伴える）。hBP07-039
     for (const wh of this.engine._stageHolomems(owner)) {
       const t = this.engine.registry.get(wh.stack[0].number)?.triggers?.onReturnedToDeck;
-      if (t) yield* t(new EffectContext(this.engine, ownerIdx, { sourceHolomem: wh, returnedToDeckInfo: { cards: returned } }));
+      if (t) yield* t(new EffectContext(this.engine, ownerIdx, {
+        sourceCard: wh.stack[0],
+        sourceHolomem: wh,
+        returnedToDeckInfo: { cards: returned },
+        effectCategory: 'gift',
+        effectTitle: 'デッキに戻った時',
+      }));
     }
     return returned;
   }
@@ -937,7 +976,13 @@ export class EffectContext {
       if (et) {
         const fn = typeof et === 'function' ? et : et.run;
         if (fn) {
-          const res = fn(new EffectContext(this.engine, this.playerIdx, { sourceHolomem: wh, sourceCard: wh.stack[0], enteredInfo }));
+          const res = fn(new EffectContext(this.engine, this.playerIdx, {
+            sourceHolomem: wh,
+            sourceCard: wh.stack[0],
+            enteredInfo,
+            effectCategory: 'gift',
+            effectTitle: '登場時',
+          }));
           if (res && typeof res.next === 'function') yield* res;
         }
       }
@@ -976,6 +1021,8 @@ export class EffectContext {
         sourceCard: card,
         sourceHolomem: holomem,
         fromZone,
+        effectCategory: 'attach',
+        effectTitle: card.name || '装着時',
       }));
     }
     // ②付け先ホロメンの onAttached（「このホロメンに〈X〉が付いた時」hBP07-024）
@@ -985,6 +1032,8 @@ export class EffectContext {
         sourceCard: card,
         sourceHolomem: holomem,
         fromZone,
+        effectCategory: 'gift',
+        effectTitle: '装着時',
       }));
     }
     // ③推しステージスキル onAttached（hBP09-004 カエラ）
@@ -994,6 +1043,8 @@ export class EffectContext {
         sourceCard: this.player.oshi,
         sourceHolomem: holomem,
         fromZone,
+        effectCategory: 'oshiStage',
+        effectTitle: '推しステージスキル（装着時）',
       });
       const res = oshiAtt(sctx, { host: holomem, card });
       if (res && typeof res.next === 'function') yield* res;
@@ -1135,7 +1186,19 @@ export class EffectContext {
               const popped = archiveHoloPower(p, od.cost || 0);
               if (popped.length) this.engine._enqueueOnArchivedFromHoloPower?.(this.playerIdx, popped);
               if (od.sp) this.engine._markSpOshiSkillUsed(p, od.title || ''); else p.usedOshiSkillThisTurn += 1;
-              yield* od.run(new EffectContext(this.engine, this.playerIdx, { sourceCard: p.oshi, cheerArchivedInfo: info }));
+              this.engine.pushFxEvent?.(od.sp ? 'spOshiSkill' : 'oshiSkill', {
+                ownerIdx: this.playerIdx,
+                cardNumber: p.oshi?.number ?? null,
+                cardName: p.oshi?.name ?? '',
+                skillName: od.title || (od.sp ? 'SP推しスキル' : '推しスキル'),
+                cost: od.cost ?? 0,
+              });
+              yield* od.run(new EffectContext(this.engine, this.playerIdx, {
+                sourceCard: p.oshi,
+                cheerArchivedInfo: info,
+                effectCategory: od.sp ? 'spOshi' : 'oshi',
+                effectTitle: od.title || (od.sp ? 'SP推しスキル' : '推しスキル'),
+              }));
             }
           }
         }
@@ -1247,7 +1310,27 @@ export class EffectContext {
     }
 
     targetEntry.holomem.damage += total;
-    if (total > 0) eng._dispatchDamageReceivedForced(targetEntry.holomem, { dmg: total, attacker: this.sourceHolomem || null, kind: 'special' });
+    if (total > 0) {
+      const targetPlayer = defIdx >= 0 ? eng.state.players[defIdx] : null;
+      const targetPos = targetPlayer
+        ? (targetPlayer.center === targetEntry.holomem
+          ? { zone: 'center', index: 0 }
+          : targetPlayer.collab === targetEntry.holomem
+            ? { zone: 'collab', index: 0 }
+            : (() => {
+              const bi = targetPlayer.back.indexOf(targetEntry.holomem);
+              return bi >= 0 ? { zone: 'back', index: bi } : (targetEntry.pos || { zone: null, index: 0 });
+            })())
+        : (targetEntry.pos || { zone: null, index: 0 });
+      eng.pushFxEvent?.('specialDamage', {
+        targetOwnerIdx: defIdx,
+        targetZone: targetPos.zone ?? null,
+        targetIndex: targetPos.index ?? 0,
+        amount: total,
+        sourceCardNumber: this.sourceCard?.number ?? this.sourceHolomem?.stack?.[0]?.number ?? null,
+      });
+      eng._dispatchDamageReceivedForced(targetEntry.holomem, { dmg: total, attacker: this.sourceHolomem || null, kind: 'special' });
+    }
     // 特殊ダメージを「与えた時」のトリガー（発生源=自分側、対象=相手のホロメンの時のみ）。hBP05-028/hBP06-101 等
     // 推しホロメン発（sourceIsOshi）でも発火する。info.source=null / info.sourceOshiCard=推しカード で発生源を判定できる。
     if (total > 0 && (this.sourceHolomem || sourceIsOshi) && defIdx !== this.playerIdx) {
@@ -1309,7 +1392,19 @@ export class EffectContext {
         const popped = archiveHoloPower(pp, od.cost || 0);
         if (popped.length) eng._enqueueOnArchivedFromHoloPower?.(this.playerIdx, popped);
         if (od.sp) eng._markSpOshiSkillUsed(pp, od.title || ''); else pp.usedOshiSkillThisTurn += 1;
-        yield* od.run(new EffectContext(eng, this.playerIdx, { sourceCard: pp.oshi, specialDealt: info }));
+        eng.pushFxEvent?.(od.sp ? 'spOshiSkill' : 'oshiSkill', {
+          ownerIdx: this.playerIdx,
+          cardNumber: pp.oshi?.number ?? null,
+          cardName: pp.oshi?.name ?? '',
+          skillName: od.title || (od.sp ? 'SP推しスキル' : '推しスキル'),
+          cost: od.cost ?? 0,
+        });
+        yield* od.run(new EffectContext(eng, this.playerIdx, {
+          sourceCard: pp.oshi,
+          specialDealt: info,
+          effectCategory: od.sp ? 'spOshi' : 'oshi',
+          effectTitle: od.title || (od.sp ? 'SP推しスキル' : '推しスキル'),
+        }));
       }
     }
   }
@@ -1346,9 +1441,17 @@ export class EffectContext {
       const effCtx = new EffectContext(this.engine, this.playerIdx, {
         sourceCard: card,
         sourceHolomem: holomem,
+        effectCategory: 'bloom',
+        effectTitle: def.name || 'ブルームエフェクト',
       });
       if (!def.canUse || def.canUse(effCtx)) {
         this.log(`《ブルームエフェクト》${def.name}`);
+        this.engine.pushFxEvent?.('bloomEffect', {
+          ownerIdx: this.playerIdx,
+          cardNumber: card.number ?? null,
+          cardName: card.name ?? '',
+          skillName: def.name || 'ブルームエフェクト',
+        });
         yield* def.run(effCtx);
       }
     }
@@ -1410,8 +1513,16 @@ export class EffectContext {
     const effCtx = new EffectContext(this.engine, this.playerIdx, {
       sourceCard: card,
       sourceHolomem: holomem,
+      effectCategory: 'bloom',
+      effectTitle: def.name || 'ブルームエフェクト',
     });
     if (def.canUse && !def.canUse(effCtx)) return;
+    this.engine.pushFxEvent?.('bloomEffect', {
+      ownerIdx: this.playerIdx,
+      cardNumber: card?.number ?? null,
+      cardName: card?.name ?? '',
+      skillName: def.name || 'ブルームエフェクト',
+    });
     yield* def.run(effCtx);
   }
 
@@ -1454,10 +1565,18 @@ export class EffectContext {
       const effCtx = new EffectContext(this.engine, this.playerIdx, {
         sourceCard: card,
         sourceHolomem: entry.holomem,
+        effectCategory: 'bloom',
+        effectTitle: def.name || 'ブルームエフェクト',
         bloomSourceSkill, // 特定スキル経由のBloomを判定するブルームエフェクト用 (hBP04-061)
       });
       if (!def.canUse || def.canUse(effCtx)) {
         this.log(`《ブルームエフェクト》${def.name}`);
+        this.engine.pushFxEvent?.('bloomEffect', {
+          ownerIdx: this.playerIdx,
+          cardNumber: card.number ?? null,
+          cardName: card.name ?? '',
+          skillName: def.name || 'ブルームエフェクト',
+        });
         yield* def.run(effCtx);
       }
     }

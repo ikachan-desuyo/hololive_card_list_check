@@ -14,6 +14,7 @@ import { LOSS_REASONS } from '../constants.js';
 import { CardKind } from '../cards.js';
 import { archiveHoloPower, popLife, pushRevealed } from '../zones.js';
 import { KnowledgeTracker } from '../knowledge.js';
+import { formatTriggerMeta } from '../effects/runner.js';
 
 const MAX_CT_ITERATIONS = 200;
 const MAX_SAME_STATE_REPEATS = 6;
@@ -42,17 +43,23 @@ function quickStateHash(s) {
 }
 
 /** 自動能力待機キューに積載する (10.6.3) */
-export function enqueueTrigger(engine, { ownerIdx, run, opts = {}, label = '' }) {
+export function enqueueTrigger(engine, { ownerIdx, run, opts = {}, label = '', fxType = null }) {
   const s = engine.state;
   const list = (s.pendingTriggers ||= []);
   const id = (s._nextTriggerId || 1);
   s._nextTriggerId = id + 1;
+  const mergedOpts = { playerIdx: ownerIdx, ...opts };
+  const fmt = formatTriggerMeta(label || mergedOpts?.sourceCard?.name || '自動能力', mergedOpts);
   list.push({
     id,
     ownerIdx,
     run,
-    opts: { playerIdx: ownerIdx, ...opts },
-    label: label || opts?.sourceCard?.name || '自動能力',
+    opts: mergedOpts,
+    label: fmt.label,
+    cardNumber: fmt.cardNumber,
+    cardName: fmt.cardName,
+    categoryLabel: fmt.categoryLabel,
+    fxType: fxType || null,
   });
   return id;
 }
@@ -69,7 +76,7 @@ export function enqueueOnArchivedFromHoloPower(engine, ownerIdx, cards) {
         ownerIdx,
         run: (ctx) => selfTrig(ctx, card),
         label: `${card.name}: onArchivedFromHoloPower`,
-        opts: { playerIdx: ownerIdx, sourceCard: card },
+        opts: { playerIdx: ownerIdx, sourceCard: card, effectCategory: 'trigger', effectTitle: 'ホロパワーからアーカイブ時' },
       });
     }
     for (const sh of engine._stageHolomems(p)) {
@@ -80,7 +87,7 @@ export function enqueueOnArchivedFromHoloPower(engine, ownerIdx, cards) {
           ownerIdx,
           run: (ctx) => topTrig(ctx, card),
           label: `${top.name}: onArchivedFromHoloPower`,
-          opts: { playerIdx: ownerIdx, sourceCard: top, sourceHolomem: sh },
+          opts: { playerIdx: ownerIdx, sourceCard: top, sourceHolomem: sh, effectCategory: 'gift', effectTitle: 'ホロパワーからアーカイブ時' },
         });
       }
       for (const att of sh.attachments || []) {
@@ -90,7 +97,7 @@ export function enqueueOnArchivedFromHoloPower(engine, ownerIdx, cards) {
             ownerIdx,
             run: (ctx) => at(ctx, card),
             label: `${att.name}: onArchivedFromHoloPower`,
-            opts: { playerIdx: ownerIdx, sourceCard: att, sourceHolomem: sh },
+            opts: { playerIdx: ownerIdx, sourceCard: att, sourceHolomem: sh, effectCategory: 'attach', effectTitle: 'ホロパワーからアーカイブ時' },
           });
         }
       }
@@ -115,8 +122,8 @@ export function enqueueSupportArchived(engine, ownerIdx, card) {
           enqueueTrigger(engine, {
             ownerIdx,
             run: (ctx) => fn(ctx, card),
-            label: top.name,
-            opts: { playerIdx: ownerIdx, sourceCard: top, sourceHolomem: wh },
+            label: `${top.name}: onSupportArchived`,
+            opts: { playerIdx: ownerIdx, sourceCard: top, sourceHolomem: wh, effectCategory: 'gift', effectTitle: 'サポートアーカイブ時' },
           });
         }
       }
@@ -129,8 +136,8 @@ export function enqueueSupportArchived(engine, ownerIdx, card) {
           enqueueTrigger(engine, {
             ownerIdx,
             run: (ctx) => fn(ctx, card),
-            label: att.name,
-            opts: { playerIdx: ownerIdx, sourceCard: att, sourceHolomem: wh },
+            label: `${att.name}: onSupportArchived`,
+            opts: { playerIdx: ownerIdx, sourceCard: att, sourceHolomem: wh, effectCategory: 'attach', effectTitle: 'サポートアーカイブ時' },
           });
         }
       }
@@ -261,6 +268,14 @@ export function checkTiming(engine, resume) {
         didResolve = true;
         const cheer = popLife(p);
         if (s.knowledge) KnowledgeTracker.notifyLifePop(s.knowledge, { ownerIdx: idx, card: cheer });
+        if (cheer) {
+          engine.pushFxEvent?.('lifeLost', {
+            ownerIdx: idx,
+            remainingLife: p.life.length,
+            cheerColor: cheer.color ?? null,
+            cheerNumber: cheer.number ?? null,
+          });
+        }
         pushRevealed(s, p, cheer);
         const targets = engine._stagePositions(p);
         engine.log(`${p.name}: ライフ公開 → ${cheer.name}`);
@@ -289,8 +304,19 @@ export function checkTiming(engine, resume) {
       }
       if (indices.length === 0) continue;
       didResolve = true;
+      const emitTriggerAbility = (trig) => {
+        if (!trig || trig.fxType === 'bloomEffect' || trig.fxType === 'collabEffect') return;
+        engine.pushFxEvent?.('ability', {
+          ownerIdx: trig.ownerIdx,
+          cardNumber: trig.cardNumber ?? trig.opts?.sourceCard?.number ?? null,
+          cardName: trig.cardName ?? trig.opts?.sourceCard?.name ?? '',
+          skillName: trig.opts?.effectTitle || trig.categoryLabel || trig.label || '自動誘発',
+          triggerKind: trig.opts?.effectCategory || 'trigger',
+        });
+      };
       if (indices.length === 1) {
         const [trig] = queue.splice(indices[0], 1);
+        emitTriggerAbility(trig);
         engine._runEffect({ run: trig.run }, trig.opts, () => step(false));
         return;
       }
@@ -298,14 +324,22 @@ export function checkTiming(engine, resume) {
         type: 'effectChoice',
         player: sideIdx,
         request: { kind: 'chooseOption', title: '同時に誘発した能力の解決順を選択（先に解決するものを選ぶ）' },
-        options: indices.map((qi, k) => ({
-          id: `order_${k}`,
-          label: queue[qi].label || `能力${k + 1}`,
-          value: qi,
-        })),
+        options: indices.map((qi, k) => {
+          const tr = queue[qi];
+          const fmt = formatTriggerMeta(tr.label, tr.opts);
+          return {
+            id: `order_${k}`,
+            label: fmt.label || `能力${k + 1}`,
+            value: qi,
+            cardNumber: tr.cardNumber ?? fmt.cardNumber,
+            cardName: tr.cardName ?? fmt.cardName,
+            categoryLabel: tr.categoryLabel ?? fmt.categoryLabel,
+          };
+        }),
         resume: (qi) => {
           const [trig] = queue.splice(qi, 1);
           if (!trig) { step(true); return; }
+          emitTriggerAbility(trig);
           engine._runEffect({ run: trig.run }, trig.opts, () => step(true));
         },
       };
@@ -487,6 +521,13 @@ export function processDown(engine, p, pos, next) {
   const finish = () => {
     const curPos = findPosOf(p, h) || pos;
     engine._stepEffect(replaceAttachArchiveGen(engine, p, h, curPos), undefined, () => {
+      engine.pushFxEvent?.('down', {
+        ownerIdx,
+        zone: curPos.zone,
+        index: curPos.index ?? 0,
+        cardNumber: card.number ?? null,
+        cardName: card.name ?? '',
+      });
       p.archive.push(...h.stack, ...h.cheers, ...h.attachments);
       engine._removeHolomem(p, curPos);
       if (h.noLifeOnDown) {
@@ -515,7 +556,13 @@ export function processDown(engine, p, pos, next) {
     if (downSkills.length > 0) {
       runnersBySide[ownerIdx].push({
         label: downSkills[0].title || `${p.oshi.name}: ダウン時推しスキル`,
-        opts: { playerIdx: ownerIdx, sourceCard: p.oshi, downedHolomem: h },
+        opts: {
+          playerIdx: ownerIdx,
+          sourceCard: p.oshi,
+          downedHolomem: h,
+          effectCategory: downSkills[0].sp ? 'spOshi' : 'oshi',
+          effectTitle: downSkills[0].title || 'ダウン時推しスキル',
+        },
         *run() {
           for (const sd of downSkills) {
             if (!sd.canUse?.(engine, ownerIdx, h)) continue;
@@ -523,12 +570,26 @@ export function processDown(engine, p, pos, next) {
               kind: 'confirm',
               player: ownerIdx,
               title: sd.title || '推しスキルを使いますか？',
+              sourceMeta: {
+                cardNumber: p.oshi?.number ?? null,
+                cardName: p.oshi?.name ?? null,
+                ownerIdx,
+                category: sd.sp ? 'spOshi' : 'oshi',
+                skillName: sd.title || 'ダウン時推しスキル',
+              },
               buildOptions: () => [
                 { id: 'yes', label: `推しスキルを使う（ホロパワー-${sd.cost}）`, value: true },
                 { id: 'no', label: '使わない', value: false },
               ],
             };
             if (!use) continue;
+            engine.pushFxEvent?.(sd.sp ? 'spOshiSkill' : 'oshiSkill', {
+              ownerIdx,
+              cardNumber: p.oshi?.number ?? null,
+              cardName: p.oshi?.name ?? '',
+              skillName: sd.title || (sd.sp ? 'SP推しスキル' : '推しスキル'),
+              cost: sd.cost ?? 0,
+            });
             if (sd.run) {
               const popped = archiveHoloPower(p, sd.cost || 0);
               if (s.knowledge && popped.length) {
@@ -539,7 +600,12 @@ export function processDown(engine, p, pos, next) {
               if (popped.length) enqueueOnArchivedFromHoloPower(engine, ownerIdx, popped);
               if (sd.sp) engine._markSpOshiSkillUsed(p, sd.title || '');
               else p.usedOshiSkillThisTurn += 1;
-              yield* sd.run(engine._effectContext(ownerIdx, { sourceCard: p.oshi, downedHolomem: h }));
+              yield* sd.run(engine._effectContext(ownerIdx, {
+                sourceCard: p.oshi,
+                downedHolomem: h,
+                effectCategory: sd.sp ? 'spOshi' : 'oshi',
+                effectTitle: sd.title || 'ダウン時推しスキル',
+              }));
             } else if (sd.apply) {
               sd.apply(engine, ownerIdx, h);
             }
@@ -556,7 +622,14 @@ export function processDown(engine, p, pos, next) {
         runnersBySide[ownerIdx].push({
           run: (ctx) => trig(ctx, downedInfo),
           label: `${c.name}: ダウン時`,
-          opts: { playerIdx: ownerIdx, sourceCard: c, sourceHolomem: h, downedInfo },
+          opts: {
+            playerIdx: ownerIdx,
+            sourceCard: c,
+            sourceHolomem: h,
+            downedInfo,
+            effectCategory: c === card ? 'gift' : 'attach',
+            effectTitle: 'ダウン時',
+          },
         });
       }
     }
@@ -575,7 +648,13 @@ export function processDown(engine, p, pos, next) {
       if (matchingMods.length > 0) {
         runnersBySide[kIdx].push({
           label: matchingMods[0].description || 'ダウン時継続効果',
-          opts: { playerIdx: kIdx, sourceCard: m.sourceCard || topCard(srcH), sourceHolomem: srcH },
+          opts: {
+            playerIdx: kIdx,
+            sourceCard: m.sourceCard || topCard(srcH),
+            sourceHolomem: srcH,
+            effectCategory: 'trigger',
+            effectTitle: matchingMods[0].description || 'ダウン時継続効果',
+          },
           *run() {
             for (const mod of matchingMods) mod.onDown?.(engine, [h], m);
           },
@@ -589,6 +668,8 @@ export function processDown(engine, p, pos, next) {
           sourceHolomem: srcH,
           attackInfo: m.attackInfo || null,
           downedInfo: { holomem: h, card, ownerIdx, zone: curPos.zone, downedBySpecial: m.type === 'special' },
+          effectCategory: 'gift',
+          effectTitle: 'ダウンさせた時',
         };
         const selfTrig = engine.registry.get(selfCard.number)?.triggers?.onOpponentDown;
         if (selfTrig) {
@@ -602,7 +683,7 @@ export function processDown(engine, p, pos, next) {
           runnersBySide[kIdx].push({
             run: m.artDef.onDownDealt,
             label: `${selfCard.name}: アーツでダウンさせた時`,
-            opts: trigOpts,
+            opts: { ...trigOpts, effectCategory: 'art', effectTitle: 'アーツでダウンさせた時' },
           });
         }
         for (const att of srcH.attachments || []) {
@@ -612,7 +693,7 @@ export function processDown(engine, p, pos, next) {
             runnersBySide[kIdx].push({
               run: (ctx) => at(ctx, trigOpts.downedInfo),
               label: `${att.name}: ダウンさせた時`,
-              opts: { ...trigOpts, sourceCard: att },
+              opts: { ...trigOpts, sourceCard: att, effectCategory: 'attach', effectTitle: 'ダウンさせた時' },
             });
           }
         }
@@ -635,7 +716,13 @@ export function processDown(engine, p, pos, next) {
           if (dmgSkills.length > 0) {
             runnersBySide[kIdx].push({
               label: dmgSkills[0].title || `${kp.oshi.name}: ダウン時推しスキル`,
-              opts: { playerIdx: kIdx, sourceCard: kp.oshi, attackInfo: specialAttackInfo },
+              opts: {
+                playerIdx: kIdx,
+                sourceCard: kp.oshi,
+                attackInfo: specialAttackInfo,
+                effectCategory: dmgSkills[0].sp ? 'spOshi' : 'oshi',
+                effectTitle: dmgSkills[0].title || 'ダウン時推しスキル',
+              },
               *run() {
                 for (const sd of dmgSkills) {
                   const used = sd.sp ? kp.usedSpOshiSkillThisGame : (kp.usedOshiSkillThisTurn >= engine._oshiSkillCap(kIdx));
@@ -644,6 +731,13 @@ export function processDown(engine, p, pos, next) {
                     kind: 'confirm',
                     player: kIdx,
                     title: sd.title || '推しスキルを使いますか？',
+                    sourceMeta: {
+                      cardNumber: kp.oshi?.number ?? null,
+                      cardName: kp.oshi?.name ?? null,
+                      ownerIdx: kIdx,
+                      category: sd.sp ? 'spOshi' : 'oshi',
+                      skillName: sd.title || 'ダウン時推しスキル',
+                    },
                     buildOptions: () => [
                       { id: 'yes', label: `${sd.sp ? 'SP' : ''}推しスキルを使う（ホロパワー-${sd.cost}）`, value: true },
                       { id: 'no', label: '使わない', value: false },
@@ -659,7 +753,19 @@ export function processDown(engine, p, pos, next) {
                   if (popped.length) enqueueOnArchivedFromHoloPower(engine, kIdx, popped);
                   if (sd.sp) engine._markSpOshiSkillUsed(kp, sd.title || '');
                   else kp.usedOshiSkillThisTurn += 1;
-                  yield* sd.run(engine._effectContext(kIdx, { sourceCard: kp.oshi, attackInfo: specialAttackInfo }));
+                  engine.pushFxEvent?.(sd.sp ? 'spOshiSkill' : 'oshiSkill', {
+                    ownerIdx: kIdx,
+                    cardNumber: kp.oshi?.number ?? null,
+                    cardName: kp.oshi?.name ?? '',
+                    skillName: sd.title || (sd.sp ? 'SP推しスキル' : '推しスキル'),
+                    cost: sd.cost ?? 0,
+                  });
+                  yield* sd.run(engine._effectContext(kIdx, {
+                    sourceCard: kp.oshi,
+                    attackInfo: specialAttackInfo,
+                    effectCategory: sd.sp ? 'spOshi' : 'oshi',
+                    effectTitle: sd.title || 'ダウン時推しスキル',
+                  }));
                 }
               },
             });
@@ -680,7 +786,7 @@ export function processDown(engine, p, pos, next) {
             runnersBySide[pi].push({
               run: atrig,
               label: `${c.name}: ダウン監視`,
-              opts: { playerIdx: pi, sourceCard: c, sourceHolomem: wh, downedInfo },
+              opts: { playerIdx: pi, sourceCard: c, sourceHolomem: wh, downedInfo, effectCategory: 'trigger', effectTitle: 'ダウン監視' },
             });
           }
         }
@@ -703,7 +809,7 @@ export function processDown(engine, p, pos, next) {
       beforeRunners.push({
         run: mod.run,
         label: mod.description || 'ダウン前割り込み',
-        opts: { playerIdx: mod.ownerIdx ?? ownerIdx, sourceHolomem: h, downedHolomem: h },
+        opts: { playerIdx: mod.ownerIdx ?? ownerIdx, sourceHolomem: h, downedHolomem: h, effectCategory: 'trigger', effectTitle: mod.description || 'ダウン前割り込み' },
       });
     }
   }
@@ -713,7 +819,7 @@ export function processDown(engine, p, pos, next) {
       beforeRunners.push({
         run: bt,
         label: `${c.name}: ダウン前割り込み`,
-        opts: { playerIdx: ownerIdx, sourceCard: c, sourceHolomem: h, downedHolomem: h },
+        opts: { playerIdx: ownerIdx, sourceCard: c, sourceHolomem: h, downedHolomem: h, effectCategory: 'trigger', effectTitle: 'ダウン前割り込み' },
       });
     }
   }
@@ -737,7 +843,7 @@ export function dispatchOshiSkillUsed(engine, ownerIdx, skill, after) {
         ownerIdx,
         run: trig,
         label: `${h.stack[0].name}: onOshiSkillUsed`,
-        opts: { playerIdx: ownerIdx, sourceCard: h.stack[0], sourceHolomem: h, oshiSkillInfo: info },
+        opts: { playerIdx: ownerIdx, sourceCard: h.stack[0], sourceHolomem: h, oshiSkillInfo: info, effectCategory: 'gift', effectTitle: '推しスキル使用時' },
       });
     }
   }
@@ -761,7 +867,17 @@ export function offerTimingOshiSkills(engine, skillKey, ownerIdx, attackInfo, af
     engine.state.pending = {
       type: 'effectChoice',
       player: ownerIdx,
-      request: { kind: 'confirm', title: skill.title || '推しスキルを使いますか？' },
+      request: {
+        kind: 'confirm',
+        title: skill.title || '推しスキルを使いますか？',
+        sourceMeta: {
+          cardNumber: p.oshi?.number ?? null,
+          cardName: p.oshi?.name ?? null,
+          ownerIdx,
+          category: skill.sp ? 'spOshi' : 'oshi',
+          skillName: skill.title || (skill.sp ? 'SP推しスキル' : '推しスキル'),
+        },
+      },
       options: [
         { id: 'yes', label: `${skill.sp ? 'SP' : ''}推しスキルを使う（ホロパワー-${skill.cost}）`, value: true },
         { id: 'no', label: '使わない', value: false },
@@ -777,7 +893,20 @@ export function offerTimingOshiSkills(engine, skillKey, ownerIdx, attackInfo, af
         if (popped.length) enqueueOnArchivedFromHoloPower(engine, ownerIdx, popped);
         if (skill.sp) engine._markSpOshiSkillUsed(p, skill.title || '');
         else p.usedOshiSkillThisTurn += 1;
-        engine._runEffect(skill, { playerIdx: ownerIdx, sourceCard: p.oshi, attackInfo }, () => run(i + 1));
+        engine.pushFxEvent?.(skill.sp ? 'spOshiSkill' : 'oshiSkill', {
+          ownerIdx,
+          cardNumber: p.oshi?.number ?? null,
+          cardName: p.oshi?.name ?? '',
+          skillName: skill.title || (skill.sp ? 'SP推しスキル' : '推しスキル'),
+          cost: skill.cost ?? 0,
+        });
+        engine._runEffect(skill, {
+          playerIdx: ownerIdx,
+          sourceCard: p.oshi,
+          attackInfo,
+          effectCategory: skill.sp ? 'spOshi' : 'oshi',
+          effectTitle: skill.title || (skill.sp ? 'SP推しスキル' : '推しスキル'),
+        }, () => run(i + 1));
       },
     };
     engine.onChange();
@@ -807,10 +936,20 @@ export function collectDamageResponders(engine, target, kind, defIdx) {
         if (popped.length) enqueueOnArchivedFromHoloPower(engine, defIdx, popped);
         if (skill.sp) engine._markSpOshiSkillUsed(defender, skill.title || '');
         else defender.usedOshiSkillThisTurn += 1;
+        engine.pushFxEvent?.(skill.sp ? 'spOshiSkill' : 'oshiSkill', {
+          ownerIdx: defIdx,
+          cardNumber: defender.oshi?.number ?? null,
+          cardName: defender.oshi?.name ?? '',
+          skillName: skill.title || (skill.sp ? 'SP推しスキル' : '推しスキル'),
+          cost: skill.cost ?? 0,
+        });
       };
       const desc = {
         title: skill.title || '推しスキルを使いますか？',
         yesLabel: `${skill.sp ? 'SP' : ''}推しスキルを使う（ホロパワー-${skill.cost}）`,
+        sourceCard: defender.oshi || null,
+        effectCategory: skill.sp ? 'spOshi' : 'oshi',
+        effectTitle: skill.title || (skill.sp ? 'SP推しスキル' : '推しスキル'),
       };
       if (skill.redirect) {
         desc.redirect = function* (ctx) {
@@ -892,24 +1031,40 @@ export function offerDamageOshiSkill(engine, targetHolomem, dmg, after, kind = '
     s.pending = {
       type: 'effectChoice',
       player: defIdx,
-      request: { kind: 'confirm', title: r.title },
+      request: {
+        kind: 'confirm',
+        title: r.title,
+        sourceMeta: r.sourceCard ? {
+          cardNumber: r.sourceCard.number ?? null,
+          cardName: r.sourceCard.name ?? null,
+          ownerIdx: defIdx,
+          category: r.effectCategory || 'trigger',
+          skillName: r.effectTitle || r.title || null,
+        } : null,
+      },
       options: [
         { id: 'yes', label: r.yesLabel, value: true },
         { id: 'no', label: '使わない', value: false },
       ],
       resume: (use) => {
         if (!use) { run(i + 1, curDmg); return; }
+        const rCtxOpts = {
+          playerIdx: defIdx,
+          sourceCard: r.sourceCard || null,
+          effectCategory: r.effectCategory || 'trigger',
+          effectTitle: r.effectTitle || r.title || null,
+        };
         if (r.redirect) {
           let chosen = null;
           const captureRun = function* (ctx) { chosen = yield* r.redirect(ctx); };
-          engine._runEffect({ run: captureRun }, { playerIdx: defIdx }, () => after(curDmg, chosen || null));
+          engine._runEffect({ run: captureRun }, rCtxOpts, () => after(curDmg, chosen || null));
         } else if (r.run) {
           let nextDmg = curDmg;
           const captureRun = function* (ctx) {
             const res = yield* r.run(ctx);
             if (typeof res === 'number') nextDmg = Math.max(0, res);
           };
-          engine._runEffect({ run: captureRun }, { playerIdx: defIdx }, () => run(i + 1, nextDmg));
+          engine._runEffect({ run: captureRun }, rCtxOpts, () => run(i + 1, nextDmg));
         } else {
           run(i + 1, r.apply ? r.apply(curDmg) : curDmg);
         }
@@ -936,6 +1091,13 @@ export function* cheerArchiveBatchGen(engine, runCtx) {
     kind: 'confirm',
     player: ownerIdx,
     title: od.title || `${od.sp ? 'SP' : ''}推しスキルを使いますか？（アーカイブしたエール${count}枚）`,
+    sourceMeta: {
+      cardNumber: p.oshi?.number ?? null,
+      cardName: p.oshi?.name ?? null,
+      ownerIdx,
+      category: od.sp ? 'spOshi' : 'oshi',
+      skillName: od.title || (od.sp ? 'SP推しスキル' : '推しスキル'),
+    },
     buildOptions: () => [
       { id: 'yes', label: `${od.sp ? 'SP' : ''}推しスキルを使う（ホロパワー-${od.cost}）`, value: true },
       { id: 'no', label: '使わない', value: false },
@@ -952,7 +1114,19 @@ export function* cheerArchiveBatchGen(engine, runCtx) {
   if (od.sp) engine._markSpOshiSkillUsed(p, od.title || '');
   else p.usedOshiSkillThisTurn += 1;
   engine.log(`${p.name}: ${od.sp ? 'SP' : ''}推しスキル発動（アーカイブしたエール${count}枚ぶん）`);
-  yield* od.run(engine._effectContext(ownerIdx, { sourceCard: p.oshi, cheerArchivedInfo: info }));
+  engine.pushFxEvent?.(od.sp ? 'spOshiSkill' : 'oshiSkill', {
+    ownerIdx,
+    cardNumber: p.oshi?.number ?? null,
+    cardName: p.oshi?.name ?? '',
+    skillName: od.title || (od.sp ? 'SP推しスキル' : '推しスキル'),
+    cost: od.cost ?? 0,
+  });
+  yield* od.run(engine._effectContext(ownerIdx, {
+    sourceCard: p.oshi,
+    cheerArchivedInfo: info,
+    effectCategory: od.sp ? 'spOshi' : 'oshi',
+    effectTitle: od.title || (od.sp ? 'SP推しスキル' : '推しスキル'),
+  }));
 }
 
 /** 単一装着カードのアーカイブ差し替え割り込み (hBP06-030 / Q520) */
@@ -968,6 +1142,13 @@ export function* replaceSingleAttachArchiveGen(engine, p, h, pos, att) {
       kind: 'confirm',
       player: ownerIdx,
       title: rep.title || `${att.name}をアーカイブするかわりに付け替えますか？`,
+      sourceMeta: {
+        cardNumber: giftH.stack[0]?.number ?? null,
+        cardName: giftH.stack[0]?.name ?? null,
+        ownerIdx,
+        category: 'gift',
+        skillName: rep.title || '装着アーカイブ置換',
+      },
       buildOptions: () => [
         { id: 'yes', label: rep.yesLabel || '付け替える', value: true },
         { id: 'no', label: `${att.name}をアーカイブ`, value: false },
