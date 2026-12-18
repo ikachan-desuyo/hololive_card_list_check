@@ -28,14 +28,14 @@
 ## バトルシミュレーター（v2 / 唯一の現行ライン）
 
 - 入口: `battle_simulator_v2.html` / コード: `battle_simulator_v2/`（**ES modules使用**。window 登録はしない）
-- 構成: `core/`（DOM非依存のゲームエンジン）+ `ui/`（3D盤面・CSS 3D transform）+ `tests/`（ルールテスト）+ `docs/`（仕様）+ `test_deck/`（テスト用デッキ）
+- 構成: `core/`（DOM非依存のゲームエンジン・効果基盤・AI）+ `cards/`（カード別効果定義）+ `ui/`（3D盤面・CSS 3D transform・リプレイ）+ `online/`（Firebase Realtime DB 経由のフレンド対戦・観戦β）+ `tests/`（ルール・AIテスト）+ `docs/`（仕様・監査記録）+ `test_deck/`（テスト用デッキ）+ `replay_data/`（保存リプレイ）
 - ゲームルールの正本: `battle_simulator_v2/docs/RULES_SPEC.md`（公式 総合ルール ver.1.9.0 の実装向け整理。原文PDF: https://hololive-official-cardgame.com/rules/ ）。実装根拠はこの条番号をコメントに書く
-- カード効果の実装状況: `battle_simulator_v2/docs/CARD_EFFECT_STATUS.md`
-- カード個別効果は未実装（`TODO(効果未実装)` ログを出す）。効果システムが次の開発対象
-- テスト: `battle_simulator_v2/tests/test.html`（`scripts/tools/smoke-test-battle-sim.ps1` がヘッドレスで実行）
-- 開発用URLパラメータ: `?autostart=1&seed=42&autoplay=12` で自動開始・自動プレイ
-- エンジンは「決定ポイント」方式: `engine.actions()` で選択肢取得 → `engine.apply(id)`。乱数はシード固定可（Math.random 禁止）
-- CPU/AI: `core/ai/heuristic.js`（決定ポイントごとのスコアリング）。設定パネル「AI適用」または `?ai=1|2|both` で有効化。
+- カード効果の実装状況: `battle_simulator_v2/docs/CARD_EFFECT_STATUS.md` および `battle_simulator_v2/docs/CARD_EFFECT_CHECKLIST.md`
+- 未実装のカード効果（データ更新で追加された新弾など）は実行時に `TODO(効果未実装)` ログを出してスキップする
+- テスト: `battle_simulator_v2/tests/test.html`（`scripts/tools/smoke-test-battle-sim.ps1` がヘッドレスEdgeで実行）。`test_deck/` のデッキ追加・削除・改名時は `scripts/tools/regenerate-test-deck-manifest.py` で `test_deck/manifest.json` を再生成する
+- 開発用URLパラメータ: `?autostart=1&seed=42&autoplay=12` 等で自動開始・自動プレイ（他に `a`, `b`, `first`, `ai`, `lookahead`, `showeval`, `replay`, `replayfile` 等）
+- エンジンは「決定ポイント」方式: `engine.actions()` で選択肢取得 → `engine.apply(id)`。乱数はシード固定可（エンジン・AI内での Math.random 禁止）
+- CPU/AI: `core/ai/`（`heuristic.js` / `score.js` / `evaluate.js`：決定ポイント評価、`gameplan.js`：デッキからの主役ライン・必要色自動導出、`deck-profiles.js`：構成判別によるテーマ別プロファイル、`lookahead.js` & `rollout.js`：再生ベースのモンテカルロ先読み、`firepower.js`：火力解析）。A/Bテスト用の凍結ベースラインは `core/ai_frozen/`。設定パネル「AI適用」または `?ai=1|2|both` で有効化。
   **情報アクセスの原則**: ヒューリスティック層（score/evaluate）は原則公開情報のみ。例外は2系統だけ許可済み（コード内に【全情報許可】と明記）:
   ①相手手札のエール付与サポート枚数（脅威見積り。evaluate.js opponentExtraCheerProjection）、
   ②先読みAI（lookahead.js）は再生ベースの完全情報シミュレーション（未来の乱数・ドロー順も既知になる点に注意）。
@@ -51,8 +51,8 @@
 - 定義の書式・フック一覧は `core/effects/registry.js` の冒頭コメントが正本
 - 効果は**ジェネレータ関数** `*run(ctx)` で書く。プレイヤー選択は `yield ctx.chooseCard(...)` / `ctx.chooseHolomem(...)` / `ctx.confirm(...)`
 - 共通処理は `core/effects/context.js` のプリミティブ（draw / searchDeck系 / rollDice / dealSpecialDamage / heal / attachCheer / addTurnModifier 等）を必ず使う。新しい共通処理が必要なら context.js に追加する
-- **規模感**: ユニークカード1,052種、うち効果実装が必要なのは874種（2026-06時点）。この規模が前提
-- **カード固有の知識（効果・AI評価とも）は cards/<番号>.js に集約**。エンジン・heuristic.js にカード番号を直書きしない。AI評価は `ai.supportValue` 等の任意ブロック（無ければテキストパターンの汎用評価にフォールバック）
+- **規模感**: `json_file/card_data.json` は 3,304件 / ユニークカード番号 1,530種（うち手書き実装 999種・自動コンパイル 63種・エクストラ能力のみのネイティブ処理 47種・バニラ 189種・新弾等の未実装 232種）。この規模が前提
+- **カード固有の知識（効果・AI評価とも）は cards/<番号>.js に集約**。エンジン・`heuristic.js` / `score.js` にカード番号を直書きしない。カード別のAI評価は `ai.supportValue` / `ai.bloomValue` / `aiSkip` 等の任意ブロック（無ければテキストパターンの汎用評価にフォールバック）。デッキテーマ単位の薄い方向付け知識（主役ライン・キーカード・エール禁止対象・センター優先等）のみ `core/ai/deck-profiles.js` で管理する（未登録デッキは `gameplan.js` の自動導出へフォールバック）
 - 装着カード（マスコット/ファン/ツール）の常時修正は `attached.artsPlus/hpPlus/specialDmgPlus`（毎回動的計算なので後始末不要）。ターン限定の修正は `ctx.addTurnModifier`（エンドステップで自動消滅）
 - **カードがどの領域にも属さない瞬間を作らないこと**（テストの保存則が落ちる）。デッキを「見る」時は `ctx.lookTopDeck`（解決領域に置く）を使う
 - **効果テキストは厳密に解釈する**。「1枚ずつを…1～3人に」=別々のホロメンへ各1枚、「まで」=0可、HP条件は「より大きい」等。

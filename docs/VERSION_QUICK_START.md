@@ -1,74 +1,31 @@
 # 🚀 バージョン更新 Quick Start
 
-## すぐに使える方法
+現行のバージョン管理は **`sw-version.js` の `APP_VERSION` を単一ソース**としています。
+各HTMLページの表示バージョン（`[vX.Y.Z]`）は実行時に `APP_VERSION` から自動描画され、ページ個別バージョン（`PAGE_VERSIONS`）も `VERSIONED_PAGES` から自動生成されるため、**6つのHTMLファイルを手動・スクリプトで書き換える必要はありません**。
 
-### 方法1: 直接実行（推奨）
-```bash
-node update-version.js 4.11.5 "新機能の説明"
-```
+## すぐに使える方法（現行手順）
 
-### 方法2: npm スクリプト経由
-```bash
-npm run version-update 4.11.5 "新機能の説明"
-```
+以下の2ファイル（＋メタデータとして `package.json`）を更新します：
+
+1. **`sw-version.js`** — `APP_VERSION` と `VERSION_DESCRIPTION`（必要に応じて `UPDATE_DETAILS.changes`）を更新
+2. **`sw.js`** — 先頭2行目の `// Version: X.Y.Z` コメントを同じバージョンに更新（Service Worker 本体のバイト差分による最速更新検知のため必須）
+3. **`package.json`**（任意・メタデータ） — `"version": "X.Y.Z"` を合わせて更新
+
+> [!NOTE]
+> `scripts/maintenance/update-version.js`（および `package.json` の `version-update` スクリプト）は、単一ソース化以前（ルート直下配置・全HTML直書き方式）の旧スクリプトです。現行の単一ソース構成および Node.js 非依存の開発環境では使用しません。
 
 ## 📋 チェックリスト
 
 更新前：
-- [ ] 新しいバージョン番号を決定（例: 4.11.5）
+- [ ] 新しいバージョン番号を決定（例: `4.24.0`）
 - [ ] 変更内容の簡潔な説明を準備
+- [ ] JS/CSS/画像ファイルを追加・改名した場合は `sw.js` の `urlsToCache` も更新したか確認
 
 更新実行：
-- [ ] `node update-version.js X.Y.Z "説明"` を実行
-- [ ] 成功メッセージを確認
-- [ ] 全7ファイルが更新されたことを確認
+- [ ] `sw-version.js` の `APP_VERSION` と `VERSION_DESCRIPTION` を更新
+- [ ] `sw.js` 先頭の `// Version: X.Y.Z` コメントを更新
+- [ ] `package.json` の `"version"` を更新
 
 更新後：
-- [ ] ブラウザで更新確認ボタンをテスト
-- [ ] 「最新バージョン」と表示されることを確認
+- [ ] ブラウザで `index.html` の「🔄 更新確認」ボタンやバージョン表示 `[vX.Y.Z]` を確認
 - [ ] コミット & プッシュ
-
-## ❌ 従来の問題点（解決済み）
-
-**Before（手動更新）:**
-- 🐛 毎回バージョン不一致が発生
-- ⏰ 6つのHTMLファイルを個別に更新する手間
-- 😓 人為的ミスによる更新忘れ
-
-**After（自動更新）:**
-- ✅ 1コマンドで全ファイル同期更新
-- ⚡ 30秒で完了
-- 🎯 100%一貫性保証
-
-## 🔧 トラブルシューティング
-
-### エラー: "バージョンは x.y.z の形式で入力してください"
-→ バージョン番号を `4.11.5` のような形式で入力
-
-### エラー: "使用方法: node update-version.js <バージョン> "<説明>""
-→ 説明文を忘れずに入力
-
-### 正常実行例
-```bash
-$ node update-version.js 4.11.5 "カード検索機能の改善"
-🚀 バージョンを 4.11.5 に更新します
-📝 説明: カード検索機能の改善
-✓ sw-version.js を更新しました
-✓ index.html を更新しました
-✓ binder_collection.html を更新しました
-✓ collection_binder.html を更新しました
-✓ card_list.html を更新しました
-✓ holoca_skill_page.html を更新しました
-✓ deck_builder.html を更新しました
-✓ package.json を更新しました
-✅ バージョン更新が完了しました！
-```
-
-## 📝 次回のバージョン更新時の手順
-
-1. 新機能や修正を実装
-2. `node update-version.js X.Y.Z "変更内容"` を実行
-3. テスト（更新確認ボタンで確認）
-4. コミット & プッシュ
-
-**これで毎回の手動更新作業から解放されます！** 🎉

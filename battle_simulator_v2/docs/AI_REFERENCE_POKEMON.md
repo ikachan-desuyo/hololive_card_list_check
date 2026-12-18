@@ -1,7 +1,9 @@
 # ポケカAI（../pokemon-tcg-ai-battle）からの移植分析（2026-07-17）
 
 隣接リポジトリ `pokemon-tcg-ai-battle`（Kaggle Pokémon TCG AI Battle Challenge 向け・Python）の
-CPU AI 資産を精読し、ホロライブシミュレーターの AI（core/ai/）へ何が移植できるかを整理した。
+CPU AI 資産を精読し、ホロライブシミュレーターの AI（core/ai/）へ何が移植できるかを整理した設計メモ。
+
+> **実装反映ステータス**: 本分析の **§1 ゲームプラン層（`core/ai/gameplan.js`）**、**§2 Decision Gate（`score.js` の用途ゲート）**、および DeckBot に相当する **テーマ別デッキプロファイル層（`core/ai/deck-profiles.js`、全17デッキ）** は実装・検証済み（経緯は [AI_AUDIT_2026-07.md](AI_AUDIT_2026-07.md) 追補1〜8参照）。**§3 決定化**と**§4 学習価値モデル**のみ将来の候補として未着手。
 
 ## 向こうの構成（要点）
 

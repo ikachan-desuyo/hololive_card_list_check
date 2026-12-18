@@ -1,7 +1,7 @@
-# 📚 Hololive Card Web Tools v4.5.2
-# 📚 ホロライブカードWebツール v4.5.2
+# 📚 Hololive Card Web Tools v4.25.0
+# 📚 ホロライブカードWebツール v4.25.0
 
-[![Version](https://img.shields.io/badge/version-4.5.0-blue.svg)](https://github.com/ikachan-desuyo/hololive_card_list_check)
+[![Version](https://img.shields.io/badge/version-4.25.0-blue.svg)](https://github.com/ikachan-desuyo/hololive_card_list_check)
 [![PWA](https://img.shields.io/badge/PWA-ready-green.svg)](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps)
 [![Offline](https://img.shields.io/badge/offline-support-orange.svg)](https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API)
 
@@ -11,602 +11,193 @@
 
 # Japanese
 
-## 🚀 最新アップデート v4.5.2
+## 🏠 メインページ (`index.html`)
 
-**カード詳細モーダル大幅改善 (2025/07/24)**
-- **🎯 UI改善**: カード詳細タイトルを削除し、画像右上に直感的なクローズボタンを配置
-- **🔄 ナビゲーション機能**: 画像左右の矢印ボタンでページ内の前後カードに移動可能
-- **🌸 Bloom情報修正**: `bloom_level`フィールドを優先的にチェックして正確な情報を表示
-- **📏 スキルフォント統一**: スキル部分のフォントサイズを13pxに統一して表示の一貫性を向上
-- **📜 スクロール問題修正**: アーツ下部が見切れる問題を解決
-- **📱 モバイル対応**: 小さな画面でも操作しやすいボタンサイズに最適化
+すべてのツールへアクセスできるランディングページです（バージョン表示は `sw-version.js` の `APP_VERSION` で一元管理）：
 
-**v4.5.1のバグ修正**
-
-**検索機能大幅改善＆モジュラー構造化**
-- 🔤 ひらがな/カタカナ統一検索機能実装
-- 🔠 大文字/小文字統一検索機能実装
-- 🏷️ 動的カードタイプフィルター生成
-- 📋 「・」分割カードタイプの個別表示
-- 📱 モバイル版カード詳細モーダル改善
-- 🎨 セレクトボックス2列グリッドレイアウト
-- 🔧 Service Workerのモジュラー構造化
-- 📦 ユーティリティ関数の分離
-- 🔄 メッセージハンドラーの分離
-- ⚡ コードの可読性と保守性向上
-
-## 🏠 メインページ (`index.html`) v4.5.0
-
-すべての利用可能なツールへのナビゲーションを備えたランディングページ：
-- **カードリスト**: 高度な検索機能付きカードコレクション管理
-- **カード詳細検索**: 詳細フィルターとスキル解析による高度検索
-- **デッキビルダー**: UI改善されたカードデッキ作成・管理
-- **コレクションバインダー**: ドラッグ&ドロップ機能付き仮想バインダー管理
-- **バインダーコレクション**: カスタムカバー付き複数バインダー管理
-
-## 🗂 ホロライブカードリスト (`card_list.html`) v4.5.0
-
-検索機能が大幅に強化された、ホロライブカードの閲覧・フィルタリング・管理のためのレスポンシブカードリストツール。
-
-### ✅ 機能
-
-#### 強化された検索システム
-- **統一検索**: ひらがな/カタカナ統一、大文字/小文字統一検索
-- **リアルタイムフィルタリング**: 入力と同時に結果を表示
-- **キーワード検索**: 名前、ID、タグ、スキルを統一検索で検索
-- **商品フィルター**: オートコンプリート機能付き部分一致ドロップダウン
-
-#### 表示モード
-- **テーブルビュー**: グリッドレイアウトでの構造化詳細表示
-- **コンパクトビュー**: モバイル最適化された画像重視表示
-- **スクロールベース読み込み**: パフォーマンス向上のための段階的カード表示（`renderLimit`）
-
-#### 高度フィルターシステム（チップスタイルUI）
-- **所有状況**: `所有` / `未所有` トグル
-- **レアリティ**: 自動生成ボタン + `すべて` ボタン
-- **色**: 自動生成ボタン + `すべて` ボタン
-- **ブルーム**: 自動生成ボタン + `すべて` ボタン
-- **動的カードタイプ**: 実データから自動生成、「・」分割タイプをサポート
-
-> 🧠 すべてのフィルターはチップスタイルのトグルボタンを使用。「すべて」ボタンは他の選択をクリアし、排他的になります。
-
-#### 統計ダッシュボード
-- リアルタイム表示：
-  - 表示カード数
-  - 所有カード数
-  - 所有率（%）
-- 常に**完全フィルター済みセット**から計算（表示項目のみではない）
-
-#### 所有管理
-- カードごとの手動入力（`localStorage`経由で保存）
-- **CSVインポート**: `id,ownedCount` フォーマット対応
-- **CSVエクスポート**: 所有データをクリップボードにコピー
-- ページ間データ同期
-
-#### モバイル最適化
-- セレクトボックス2列グリッドのレスポンシブレイアウト
-- 最適化されたカード詳細モーダル
-- タッチフレンドリーインターフェース
-- ダークモードトグル（ページ間永続化）
+- **🃏 カード一覧 (`card_list.html`)**: 高度な正規化検索・多軸フィルター付きのカードコレクション管理
+- **📚 バインダーコレクション (`binder_collection.html` / `collection_binder.html`)**: カスタム表紙付きの複数バインダー管理とドラッグ&ドロップ仮想バインダー
+- **🗂️ カード詳細検索 (`holoca_skill_page.html`)**: 詳細フィルターとスキル解析・ハイライトによる高度検索
+- **⚔️ デッキ作成 (`deck_builder.html`)**: ドラッグ&ドロップ対応のデッキ構築・検証・入出力
+- **🎮 バトルシミュレーター (`battle_simulator_v2.html`)**: 公式ルール準拠の3D盤面対戦・CPU AI・リプレイ・オンラインフレンド対戦（β）
 
 ---
 
-## 🔍 ホロライブカード詳細検索 (`holoca_skill_page.html`) v4.5.0
+## 🗂 ホロライブカード一覧 (`card_list.html`)
 
-検索正規化が強化された、カード能力での高度フィルタリングのためのスキルベース検索ツール。
+ホロライブカードの閲覧・フィルタリング・所持管理のためのレスポンシブカードリストツールです。
 
 ### ✅ 機能
-
-#### 強化された検索フィルター
-- **統一検索**: ひらがな/カタカナ統一、大文字/小文字統一検索
-- カード属性による検索：
-  - 名前 / ID / レアリティ / タイプ（統一検索付き）
-- スキルによる検索：
-  - スキルテキスト部分一致（統一検索付き）
-  - リーダー / ノーマルスキル分離
-  - コストタイプ / HPトリガー / スキルレベル条件
-- タグと商品のドロップダウン一致
-
-#### スキルロジック検出
-- キーワード自動ハイライト：
-  - バフ/デバフ用語（ATK UP、DMG DOWN）
-  - 発動タイミング（開始、回復）
-  - HPしきい値、スキルレベル
-- 解析強化のための視覚的強調
-
-#### 結果表示
-- 画像サムネイル（クリック可能なモーダルズーム）
-- 所有数（リストページと共有）
-- 商品またはカードタイプでグループ化
-- モバイル最適化レイアウト
-
-#### 統計
-- 総マッチ数
-- 結果中の総所有数
+- **強化された検索システム**: ひらがな⇔カタカナ・大文字⇔小文字を統一した正規化検索、名前/ID/タグ/スキル横断リアルタイムフィルタリング、オートコンプリート付き商品フィルター
+- **表示モード**: テーブルビュー（詳細グリッド）とコンパクトビュー（画像重視）、スクロールベースの段階的読み込み（`renderLimit`）
+- **チップスタイル高度フィルター**: 所有状況（`所有` / `未所有`）、レアリティ、色、Bloomレベル、動的カードタイプ（「・」分割タイプの個別選択対応）
+- **統計ダッシュボード & 所有管理**: フィルター結果全体の表示数・所有数・所有率（%）をリアルタイム計算。`localStorage` によるページ間共有、CSVインポート（`id,ownedCount`）/ エクスポート対応
 
 ---
 
-## 🃏 デッキビルダー (`deck_builder.html`) v4.5.0
+## 🔍 カード詳細検索 (`holoca_skill_page.html`)
 
-強化された検索とフィルタリング機能でカードデッキを作成・管理。
+カード能力や発動条件での高度な絞り込みに特化したスキルベース検索ツールです。
 
 ### ✅ 機能
-
-#### 強化されたデッキビルディング
-- **統一検索**: ひらがな/カタカナ統一、大文字/小文字統一検索
-- ドラッグ&ドロップカード管理
-- リアルタイムデッキ検証
-- カード数追跡
-- エクスポート/インポート機能
-
-#### 高度フィルター
-- 色、レアリティ、タイプフィルタリング（統一検索付き）
-- コストベースフィルタリング
-- スキルベース検索
-- モバイル最適化インターフェース
+- **詳細属性・スキル検索**: 名前 / ID / レアリティ / タイプに加え、スキルテキスト部分一致（正規化対応）、コスト・条件別の絞り込み、タグ・商品ドロップダウン
+- **スキルキーワード強調**: バフ/デバフ・発動タイミング・条件などの視覚的ハイライト
+- **結果グループ化 & モーダル表示**: 商品別・カードタイプ別のグループ表示、前後カード移動対応の詳細モーダル、所持枚数連携
 
 ---
 
-## 📚 コレクションバインダー (`collection_binder.html`) v4.5.2
+## ⚔️ デッキビルダー (`deck_builder.html`)
 
-高度機能でカードコレクションを整理するための仮想バインダー。
+検索・フィルタリング機能と連携してデッキを作成・管理するツールです。
 
 ### ✅ 機能
-
-#### 動的カード管理
-- **強化された検索**: ひらがな/カタカナ統一、大文字/小文字統一検索
-- **動的カードタイプフィルタリング**: 実データから自動生成
-- ドラッグ&ドロップ機能
-- グリッドベースレイアウト
-- リアルタイムフィルタリング
-
-#### 高度フィルタリング
-- **統一検索**: すべてのテキスト検索で統一機能を使用
-- データからの動的カードタイプ生成
-- 「・」分割カードタイプの個別表示
-- モバイル最適化2列グリッドレイアウト
-
-#### 視覚的強化
-- カードホバー効果
-- レスポンシブデザイン
-- ダークモードサポート
-- タッチフレンドリーインターフェース
+- **直感的なデッキ構築**: ドラッグ&ドロップによるカード追加・整理、枚数追跡とデッキルール検証
+- **保存・入出力**: `localStorage` への保存（バトルシミュレーター v2 の「保存デッキ」と自動連携）およびインポート/エクスポート機能
 
 ---
 
-## 🗂️ バインダーコレクション (`binder_collection.html`) v4.2.0
+## 📚 バインダーコレクション & 仮想バインダー (`binder_collection.html` / `collection_binder.html`)
 
-カスタムカバーと説明付きで複数バインダーを管理。
+お気に入りのカードをテーマ別に並べて鑑賞・整理できる仮想バインダー機能です。
 
 ### ✅ 機能
+- **複数バインダー管理 (`binder_collection.html`)**: カスタム表紙画像・タイトル・説明・レイアウト設定を持つ複数バインダーの作成と切り替え
+- **スロット編集・閲覧 (`collection_binder.html`)**: ドラッグ&ドロップでの配置、編集/閲覧モード切り替え、動的タイプフィルターと正規化検索
 
-#### バインダー管理
-- 複数バインダー作成
-- カスタムカバー画像
-- バインダー説明
-- バインダーごとの独立データストレージ
+---
 
-#### ユーザーインターフェース
-- モバイル最適化レイアウト
-- レスポンシブデザイン
-- バインダー間の簡単ナビゲーション
+## 🎮 バトルシミュレーター v2 (`battle_simulator_v2.html`)
+
+ES Modules で構築された、公式総合ルール（ver.1.9.0）準拠の対戦シミュレーターです。
+
+### ✅ 機能
+- **完全決定論ゲームエンジン (`battle_simulator_v2/core/`)**: DOM非依存の決定ポイント方式（`engine.actions()` → `engine.apply(id)`）とシード固定乱数により、同一シード・同一手順から盤面を100%再現
+- **3D盤面UI & 操作 (`battle_simulator_v2/ui/`)**: CSS 3D Transform による立体盤面、ドラッグ&ドロップ操作、カードインスペクタ、「↩ 1手戻す」、リプレイの保存・再生・JSON入出力
+- **2層式カード効果システム**: 手書き効果定義（`cards/*.js` 999種）＋定型テキストを自動解釈するテキストコンパイラ（`core/effects/text-compiler.js`）
+- **CPU / AI (`core/ai/`)**: ヒューリスティック評価に加え、再生ベースのモンテカルロ先読み（`LookaheadAI`）、デッキからの主役ライン・必要エール色自動導出（`gameplan.js`）、テーマ別デッキプロファイル（`deck-profiles.js`）を搭載（ソロ専用）
+- **オンライン対戦・観戦（β）(`battle_simulator_v2/online/`)**: Firebase Realtime Database を中継ハブとして手順ID列を同期するフレンド1対1対戦および観戦機能（P2視点自動切替・途中入室追従対応。詳細は `battle_simulator_v2/online/README.md` 参照）
 
 ---
 
 ## 🛠️ 技術アーキテクチャ
 
-### モジュラーService Worker構造
-- **`sw.js`**: イベントリスナー付きメインService Worker
-- **`sw-version.js`**: バージョン管理と設定
-- **`sw-utils.js`**: バージョンチェック用ユーティリティ関数
-- **`sw-handlers.js`**: クライアント通信用メッセージハンドラー
-
-### Progressive Web App機能
-- **オフラインサポート**: インターネットなしでの完全機能
-- **キャッシュ戦略**: HTMLはネットワーク優先、アセットはキャッシュ優先
-- **バックグラウンド同期**: 接続復旧時のデータ更新
-- **レスポンシブデザイン**: すべてのデバイスサイズに最適化
-
-### 検索正規化
-- **テキスト正規化**: 統一検索のためのひらがな ⇔ カタカナ変換
-- **大文字小文字区別なし**: 自動大文字小文字正規化
-- **ページ間一貫性**: すべてのツールで同じ検索動作
-
-### データ管理
-- **LocalStorage**: 永続データストレージ
-- **ページ間同期**: ツール間での共有データ
-- **インポート/エクスポート**: データポータビリティのためのCSV機能
-
----
-
-## 📱 モバイル最適化
-
-すべてのツールはモバイルデバイスで完全に最適化：
-- タッチフレンドリーインターフェース
-- スペース効率のための2列グリッドレイアウト
-- レスポンシブモーダルとオーバーレイ
-- 最適化された画像読み込み
-- スワイプジェスチャーサポート
+- **ビルドレス静的構成**: フレームワーク・バンドラ不使用の純粋な HTML + CSS + JS。GitHub Pages 等のサブパス配信に対応するため全パスを相対パスで統一
+- **モジュラー Service Worker & PWA**:
+  - `sw.js` / `sw-version.js`（`APP_VERSION` 単一ソース）/ `sw-utils.js` / `sw-handlers.js`
+  - アプリ資産キャッシュと外部カード画像キャッシュ（`IMAGE_CACHE`）を分離し、バージョンアップ時の画像再取得を防止（モバイル向け画像一括DL機能あり）
+  - ※ `battle_simulator_v2/` 配下は活発な開発ラインのため、現在 Service Worker キャッシュを常時バイパスします
 
 ---
 
 ## 🚀 はじめ方
 
-1. ウェブブラウザで `index.html` を開く
-2. 希望のツールにナビゲート
-3. ホロライブカードコレクションの管理を開始！
+### Web配信版を利用する場合
+公開されている GitHub Pages 等のURLにブラウザでアクセスし、`index.html` から各ツールを利用できます。
+
+### ローカル環境で実行する場合
+`fetch()`・ES Modules・Service Worker を使用しているため、**`file://` の直開きでは動作しません**。リポジトリルートで任意の静的HTTPサーバーを起動して開いてください：
+
+```bash
+python -m http.server 8000
+# ブラウザで http://localhost:8000/index.html を開く
+```
 
 ### PWAインストール
-- Chrome/Edge: 「インストール」プロンプトまたは「ホーム画面に追加」をクリック
-- iOS Safari: 共有 → 「ホーム画面に追加」
-- Android: ブラウザメニューから「ホーム画面に追加」
+- **Chrome / Edge**: アドレスバーの「インストール」アイコンまたはメニューの「アプリをインストール」
+- **iOS Safari**: 共有ボタン → 「ホーム画面に追加」
+- **Android**: ブラウザメニュー → 「ホーム画面に追加」
 
 ---
 
-## 🔧 開発
+## 🔧 開発・メンテナンス
 
 ### バージョン管理
-バージョン更新は `sw-version.js` で一元化。アップグレード手順は `VERSION_UPGRADE_GUIDE.md` を参照。
+バージョン番号は `sw-version.js` の `APP_VERSION` で一元管理されています。バージョンアップ時は `sw-version.js` と `sw.js` 先頭のバージョンコメント（＋`package.json`）を更新します。手順の詳細は `docs/VERSION_UPGRADE_GUIDE.md` を参照してください。
 
 ### ファイル構造
 ```
-├── index.html                 # メインランディングページ
-├── card_list.html            # カード閲覧ツール
-├── holoca_skill_page.html    # スキル検索ツール
-├── deck_builder.html         # デッキビルディングツール
-├── collection_binder.html    # 仮想バインダー
-├── binder_collection.html    # バインダー管理
-├── sw.js                     # メインservice worker
-├── sw-version.js             # バージョン設定
-├── sw-utils.js               # ユーティリティ関数
-├── sw-handlers.js            # メッセージハンドラー
+├── index.html                      # メインランディングページ
+├── card_list.html                  # カード一覧・所持管理ツール
+├── holoca_skill_page.html          # カード詳細・スキル検索ツール
+├── deck_builder.html               # デッキ構築ツール
+├── binder_collection.html          # 複数バインダー管理
+├── collection_binder.html          # 仮想バインダー編集・閲覧
+├── battle_simulator_v2.html        # バトルシミュレーター v2
+├── css/                            # 各ツールのスタイルシート
+├── js/                             # 各ツールのスクリプト & 共通ユーティリティ
+├── battle_simulator_v2/            # バトルシミュレーター v2 (ES Modules)
+│   ├── core/                       #   ゲームエンジン・効果基盤・CPU AI
+│   ├── cards/                      #   カード別効果定義 (index.js + 各カードJS)
+│   ├── ui/                         #   3D盤面描画・アプリ制御・リプレイ
+│   ├── online/                     #   Firebase オンライン対戦・観戦 (β)
+│   ├── tests/                      #   ルールテスト・カバレッジ・AI評価ハーネス
+│   ├── test_deck/                  #   テスト用サンプルデッキ & manifest.json
+│   └── docs/                       #   ルール仕様書・効果実装状況・監査記録
 ├── json_file/
-│   ├── card_data.json        # カードデータベース
-│   └── release_dates.json    # リリース情報
-└── images/                   # アセット画像
+│   ├── card_data.json              # カードマスターデータ (3,304件 / 1,530番号)
+│   └── release_dates.json          # 商品リリース日情報
+├── card_list_update/               # 公式サイトからのカード情報収集クローラー (Python)
+├── scripts/                        # ヘッドレステスト・分析・保守スクリプト (PS1/Python)
+├── docs/                           # バージョン更新ガイドライン
+├── images/                         # アイコン・UIアセット画像
+└── sw.js / sw-version.js / sw-*.js # Service Worker 群
 ```
+
+### トラブルシューティング
+- **更新が反映されない場合**: `index.html` の「🔄 更新確認」ボタン（モバイルでは「🗑️ キャッシュ削除」）を実行するか、ブラウザの DevTools > Application > Storage > Clear site data を実行してください。
 
 ---
 
 ## 📄 ライセンス・権利表記
 
 ### ソフトウェアライセンス
-このプロジェクトはMITライセンスの下でライセンスされています。
+このプロジェクトは MIT ライセンスの下で公開されています（`LICENSE` 参照）。
 
-### 商標・権利表記
-- 「ホロライブ」「hololive」は株式会社カバーの商標です
-- 「ホロライブオフィシャルカードゲーム」は株式会社ブシロードの商標です
-- このツールは株式会社カバー・株式会社ブシロードとは無関係の非公式ファンメイドツールです
-- カードデータの著作権は各権利者に帰属します
-
-### 免責事項
-このツールの使用により生じた損害について、作成者は一切の責任を負いません。このツールは教育・研究目的及び個人的なコレクション管理のためのツールとして提供されています。
-
----
-
-## 📞 サポート
-
-質問や問題については、GitHubでissueを開いてください。
-
----
-
-**ホロライブコミュニティのために ❤️ で作られました**
+### 商標・権利表記・免責事項
+- 「ホロライブ」「hololive」はカバー株式会社の商標です。
+- 「ホロライブオフィシャルカードゲーム」は株式会社ブシロードの商標です。
+- このツールはカバー株式会社・株式会社ブシロードとは無関係の非公式ファンメイドツールです。カードデータ・画像の著作権は各権利者に帰属します。
+- このツールの使用により生じた損害について、作成者は一切の責任を負いません。
 
 ---
 
 # English
 
-## 🚀 Latest Update v4.5.2
+## 🏠 Main Page (`index.html`)
 
-**Card Detail Modal Major Improvements (2025/07/24)**
-- **🎯 UI Enhancement**: Removed card detail title and added intuitive close button in top-right of image area
-- **🔄 Navigation Feature**: Added arrow buttons on left/right of image for navigating between cards on the same page
-- **🌸 Bloom Info Fix**: Prioritized `bloom_level` field check for accurate bloom information display
-- **📏 Skill Font Unification**: Unified skill section font size to 13px for consistent display
-- **📜 Scroll Issue Fix**: Resolved issue where arts section was cut off during scrolling
-- **📱 Mobile Optimization**: Optimized button sizes for easier operation on smaller screens
+Unofficial fan-made Progressive Web App (PWA) suite and battle simulator for the **Hololive Official Card Game** (`v4.25.0`), built with pure static HTML, CSS, and JavaScript (no build step or framework required).
 
-**v4.5.1 Bug Fixes**
-Landing page with navigation to all available tools:
-- **Card List**: Browse and manage your card collection with advanced search
-- **Card Detail Search**: Advanced search with detailed filters and skill analysis
-- **Deck Builder**: Create and manage card decks with improved UI
-- **Collection Binder**: Virtual binder management with drag & drop functionality
-- **Binder Collection**: Manage multiple binders with custom covers
-
-## 🗂 Hololive Card List (`card_list.html`) v4.5.0
-
-A responsive card list tool for browsing, filtering, and managing your Hololive cards with enhanced search capabilities.
-
-### ✅ Features
-
-#### Enhanced Search System
-- **Normalized Search**: ひらがな/カタカナ統一、大文字/小文字統一検索
-- **Real-time filtering**: Instant results as you type
-- **Keyword search**: Searches name, ID, tags, skills with normalization
-- **Product filter**: Partial match dropdown with auto-complete
-
-#### View Modes
-- **Table view**: Structured details in a grid layout
-- **Compact view**: Image-focused display optimized for mobile
-- **Scroll-based loading**: Cards render gradually for performance (`renderLimit`)
-
-#### Advanced Filter System (chip-style UI)
-- **Ownership**: `Owned` / `Unowned` toggle
-- **Rarity**: Auto-generated buttons + `All` button
-- **Color**: Auto-generated buttons + `All` button  
-- **Bloom**: Auto-generated buttons + `All` button
-- **Dynamic Card Types**: Auto-generated from actual data, supports "・" separated types
-
-> 🧠 All filters use chip-style toggle buttons. "All" button clears other selections and becomes exclusive.
-
-#### Statistics Dashboard
-- Real-time count of:
-  - Displayed cards
-  - Owned cards  
-  - Ownership rate (%)
-- Always calculated from **full filtered set**, not just rendered items
-
-#### Ownership Management
-- Manual input per card (stored via `localStorage`)
-- **CSV Import**: Accepts `id,ownedCount` format
-- **CSV Export**: Copies owned data to clipboard
-- Cross-page data synchronization
-
-#### Mobile Optimization
-- Responsive layout with 2-column grid for selects
-- Optimized card detail modals
-- Touch-friendly interface
-- Dark mode toggle (persistent across pages)
-
----
-
-## 🔍 Hololive Card Detail Search (`holoca_skill_page.html`) v4.5.0
-
-A skill-based search tool for advanced filtering across card abilities with enhanced search normalization.
-
-### ✅ Features
-
-#### Enhanced Search Filters
-- **Normalized Search**: ひらがな/カタカナ統一、大文字/小文字統一検索
-- By card attributes:
-  - Name / ID / Rarity / Type with normalized search
-- By skills:
-  - Skill text partial match with normalization
-  - Leader / Normal skill separation
-  - Cost type / HP trigger / Skill level condition
-- Tags and products via dropdown match
-
-#### Skill Logic Detection
-- Auto-highlights keywords:
-  - Buff/Debuff terms (ATK UP, DMG DOWN)
-  - Activation timing (start, recovery)
-  - HP thresholds, skill levels
-- Visual emphasis to enhance parsing
-
-#### Result Display
-- Image thumbnails (clickable modal zoom)
-- Ownership count (shared with list page)
-- Grouped by product or card type
-- Mobile-optimized layout
-
-#### Statistics
-- Total match count
-- Total owned among results
-
----
-
-## 🃏 Deck Builder (`deck_builder.html`) v4.5.0
-
-Create and manage card decks with enhanced search and filtering capabilities.
-
-### ✅ Features
-
-#### Enhanced Deck Building
-- **Normalized Search**: ひらがな/カタカナ統一、大文字/小文字統一検索
-- Drag & drop card management
-- Real-time deck validation
-- Card count tracking
-- Export/import functionality
-
-#### Advanced Filters
-- Color, rarity, type filtering with normalization
-- Cost-based filtering
-- Skill-based search
-- Mobile-optimized interface
-
----
-
-## 📚 Collection Binder (`collection_binder.html`) v4.5.2
-
-Virtual binder for organizing your card collection with advanced features.
-
-### ✅ Features
-
-#### Dynamic Card Management
-- **Enhanced Search**: ひらがな/カタカナ統一、大文字/小文字統一検索
-- **Dynamic Card Type Filtering**: Auto-generated from actual data
-- Drag & drop functionality
-- Grid-based layout
-- Real-time filtering
-
-#### Advanced Filtering
-- **Normalized Search**: All text searches use normalization
-- Dynamic card type generation from data
-- "・" separated card types displayed individually
-- Mobile-optimized 2-column grid layout
-
-#### Visual Enhancements
-- Card hover effects
-- Responsive design
-- Dark mode support
-- Touch-friendly interface
-
----
-
-## 🗂️ Binder Collection (`binder_collection.html`) v4.2.0
-
-Manage multiple binders with custom covers and descriptions.
-
-### ✅ Features
-
-#### Binder Management
-- Create multiple binders
-- Custom cover images
-- Binder descriptions
-- Independent data storage per binder
-
-#### User Interface
-- Mobile-optimized layout
-- Responsive design
-- Easy navigation between binders
-
----
-
-## 🛠️ Technical Architecture
-
-### Modular Service Worker Structure
-- **`sw.js`**: Main Service Worker with event listeners
-- **`sw-version.js`**: Version management and configuration
-- **`sw-utils.js`**: Utility functions for version checking
-- **`sw-handlers.js`**: Message handlers for client communication
-
-### Progressive Web App Features
-- **Offline Support**: Full functionality without internet
-- **Caching Strategy**: Network-first for HTML, cache-first for assets
-- **Background Sync**: Data updates when connection restored
-- **Responsive Design**: Optimized for all device sizes
-
-### Search Normalization
-- **Text Normalization**: Converts hiragana ⇔ katakana for unified search
-- **Case Insensitive**: Automatic case normalization
-- **Cross-Page Consistency**: Same search behavior across all tools
-
-### Data Management
-- **LocalStorage**: Persistent data storage
-- **Cross-Page Sync**: Shared data between tools
-- **Import/Export**: CSV functionality for data portability
-
----
-
-## 📱 Mobile Optimization
-
-All tools are fully optimized for mobile devices:
-- Touch-friendly interfaces
-- 2-column grid layouts for space efficiency
-- Responsive modals and overlays
-- Optimized image loading
-- Swipe gestures support
+Available tools from the landing page:
+- **🃏 Card List (`card_list.html`)**: Browse, filter, and track card ownership with hiragana/katakana & case-normalized search, chip filters, statistics dashboard, and CSV import/export.
+- **📚 Binder Collection (`binder_collection.html` / `collection_binder.html`)**: Manage multiple virtual binders with custom covers, layouts, and drag-and-drop card arrangement.
+- **🗂️ Card Detail Search (`holoca_skill_page.html`)**: Advanced skill-text and attribute filtering with keyword highlighting and grouped views.
+- **⚔️ Deck Builder (`deck_builder.html`)**: Build and validate decks with drag-and-drop controls; saved decks automatically integrate with Battle Simulator v2.
+- **🎮 Battle Simulator v2 (`battle_simulator_v2.html`)**: Rule-accurate 3D tabletop simulator featuring a deterministic seeded engine, 999 handwritten card implementations + automated text compiler, Monte Carlo Lookahead AI with deck gameplan/profile layers, replay export/import, undo support, and Firebase-backed online friend battles & spectating (beta).
 
 ---
 
 ## 🚀 Getting Started
 
-1. Open `index.html` in your web browser
-2. Navigate to your desired tool
-3. Start managing your Hololive card collection!
+### Running Locally
+Because the tools use `fetch()`, ES Modules, and Service Workers, opening HTML files directly via `file://` is not supported. Serve the repository root over HTTP:
 
-### PWA Installation
-- Chrome/Edge: Click "Install" prompt or "Add to Home Screen"
-- iOS Safari: Share → "Add to Home Screen"
-- Android: "Add to Home Screen" from browser menu
-
----
-
-## 🔧 Development
-
-### Version Management
-Version updates are centralized in `sw-version.js`. See `VERSION_UPGRADE_GUIDE.md` for upgrade procedures.
-
-### File Structure
+```bash
+python -m http.server 8000
+# Open http://localhost:8000/index.html in your browser
 ```
-├── index.html                 # Main landing page
-├── card_list.html            # Card browsing tool
-├── holoca_skill_page.html    # Skill search tool
-├── deck_builder.html         # Deck building tool
-├── collection_binder.html    # Virtual binder
-├── binder_collection.html    # Binder management
-├── sw.js                     # Main service worker
-├── sw-version.js             # Version configuration
-├── sw-utils.js               # Utility functions
-├── sw-handlers.js            # Message handlers
-├── json_file/
-│   ├── card_data.json        # Card database
-│   └── release_dates.json    # Release information
-└── images/                   # Asset images
-```
+
+### Development & Version Management
+- Application versioning is centralized in `sw-version.js` (`APP_VERSION`). When bumping versions, update `sw-version.js` and the header version comment in `sw.js` (plus `package.json`). See `docs/VERSION_UPGRADE_GUIDE.md` for details.
+- Headless engine and rule tests (`battle_simulator_v2/tests/test.html`) can be executed via `scripts/tools/smoke-test-battle-sim.ps1` using Python + Microsoft Edge (no Node.js required).
 
 ---
 
 ## 📄 License & Legal Notice
 
-### Software License
-This project is licensed under the MIT License.
-
-### Trademark & Copyright Notice
-- "Hololive" and "hololive" are trademarks of Cover Corporation
-- "ホロライブオフィシャルカードゲーム" (Hololive Official Card Game) is a trademark of Bushiroad Inc.
-- This tool is an unofficial fan-made tool unrelated to Cover Corporation or Bushiroad Inc.
-- Copyright of card data belongs to respective rights holders
-
-### Disclaimer
-The creator assumes no responsibility for any damages arising from the use of this tool. This tool is provided for educational, research purposes, and personal collection management.
-
----
-
-## � トラブルシューティング / Troubleshooting
-
-### バトルシミュレーター / Battle Simulator
-
-#### エール配置時の一瞬の表示問題
-**問題**: エールカード配置時に一瞬カード画像が"unknown"になる
-**解決**: v4.5.2でUI更新タイミングを最適化し、State Manager同期完了後にUI更新を実行するよう修正済み
-
-#### エールカードが表示されない
-**症状**: エール配置が成功しているがカード上にエールが表示されない
-**原因**: State Managerとバトルエンジン間のデータ同期の問題
-**解決**: 自動的にデータ同期を実行し、エールカード情報を復元
-
-#### フェーズ進行の問題
-**症状**: エールステップで手動でフェーズを進めなければならない
-**解決**: v4.5.2でエール配置完了後の自動フェーズ進行を実装
-
-### 一般的な問題
-
-#### Service Workerキャッシュの問題
-**症状**: 更新が反映されない、古いバージョンが表示される
-**解決**: ブラウザのデベロッパーツール > Application > Storage > Clear storage
-
-#### モバイルでの表示問題
-**症状**: カードモーダルが正しく表示されない
-**解決**: v4.5.2でモバイル対応を強化、タッチ操作を最適化
-
----
-
-## �📞 Support
-
-For questions or issues, please open an issue on GitHub.
+- Licensed under the MIT License (`LICENSE`).
+- "Hololive" / "hololive" are trademarks of Cover Corporation. "Hololive Official Card Game" is a trademark of Bushiroad Inc.
+- This is an unofficial fan-made project unaffiliated with Cover Corporation or Bushiroad Inc. All card data and artwork copyrights belong to their respective owners.
 
 ---
 
 **ホロライブコミュニティのために ❤️ で作られました**
-
----
-
-# English
-
-## 🚀 Latest Update v4.5.0
-
-**Major Search Improvements & Modular Structure**
-- 🔤 Hiragana/Katakana unified search functionality
-- 🔠 Case-insensitive unified search functionality
-- 🏷️ Dynamic card type filter generation
-- 📋 Individual display of "・" separated card types
-- 📱 Mobile card detail modal improvements
-- 🎨 Select box 2-column grid layout
-- 🔧 Service Worker modular structure
-- 📦 Utility function separation
-- 🔄 Message handler separation
-- ⚡ Code readability and maintainability improvements
-
-## 🏠 Main Page (`index.html`) v4.5.0

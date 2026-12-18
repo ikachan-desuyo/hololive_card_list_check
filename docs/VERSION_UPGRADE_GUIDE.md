@@ -2,60 +2,42 @@
 
 ## 📋 バージョンアップ時に変更するファイル
 
-### 1. `sw-version.js` - メインの変更ファイル
+### 1. `sw-version.js` - メインの変更ファイル（単一ソース）
 ```javascript
 // 以下の値を更新してください：
+const APP_VERSION = "4.24.0"; // 新しいバージョン番号
+const VERSION_DESCRIPTION = "カードリスト アップデート"; // バージョンの説明（キャッシュ名にも利用）
 
-const APP_VERSION = '4.6.0';  // 新しいバージョン番号
-const VERSION_DESCRIPTION = 'BINDER-SETTINGS - Added comprehensive binder settings with layout management and metadata editing';  // バージョンの説明
-
-// VERSION_HISTORYに新しいバージョンを追加
-const VERSION_HISTORY = {
-  '4.6.0': {
-    description: 'BINDER-SETTINGS - Added comprehensive binder settings',
-    features: [
-      'バインダー設定モーダル追加',
-      'レイアウト変更機能',
-      // ... 機能リスト
-    ],
-    date: '2025-07-24'
-  },
-  // ... 過去のバージョン
-};
+// 必要に応じて UPDATE_DETAILS.changes の配列も更新してください
+// ※ VERSIONED_PAGES から PAGE_VERSIONS は自動生成されるため編集不要です
+// ※ 旧仕様の VERSION_HISTORY オブジェクトは廃止されました
 ```
 
-### 2. Service Worker関連ファイルのバージョンコメント
-以下のファイルのバージョンコメントを更新：
-- `sw.js`
-- `sw-utils.js` 
-- `sw-handlers.js`
+### 2. `sw.js` - 先頭のバージョンコメント（必須）
+```javascript
+// Service Worker for offline caching with centralized version management
+// Version: 4.24.0
+```
+- Service Worker の更新検知は `sw.js` 本体のバイト差分が最速・最確実なため、`sw-version.js` と同時にこのコメントを更新します。
+- JS / CSS / 画像ファイルの追加・改名・削除がある場合は、同ファイル内の `urlsToCache` も更新してください。
 
-### 3. 該当HTMLページのバージョンコメント
-変更があったHTMLファイルのバージョンコメントを更新
+### 3. `package.json` - メタデータのバージョン同期
+- `"version"` フィールドを `APP_VERSION` と同じ値に更新します。
 
-### 3. 確認事項
-- [ ] `sw-version.js`のAPP_VERSION更新
-- [ ] `sw-version.js`のVERSION_DESCRIPTION更新
-- [ ] `sw-version.js`のPAGE_VERSIONS更新（必要に応じて）
-- [ ] `sw-version.js`のUPDATE_DETAILS更新
-- [ ] 各HTMLファイルのバージョンコメント更新（必要に応じて）
-- [ ] 構文エラーチェック実行
+> **HTMLファイルについて**:
+> `index.html` や `card_list.html` 等の各HTMLファイルは、実行時に `sw-version.js` の `APP_VERSION` を読み込んでバージョン番号を表示します。HTML内のバージョンコメントや表示テキストを個別に書き換える必要はありません。
 
-## 🎯 バージョンアップの利点
+## 🎯 単一ソース構造の利点
 
-### モジュラー構造により：
-1. **変更箇所の明確化**: `sw-version.js`のみを変更すればOK
-2. **ミス削減**: 散在していたバージョン情報が一箇所に集約
-3. **作業効率化**: HTMLページのバージョンは必要時のみ更新
-4. **保守性向上**: バージョン管理が独立したファイルで管理
+1. **変更箇所の最小化**: `sw-version.js` と `sw.js`（＋`package.json`）のみの更新で全ページに反映
+2. **誤検知の解消**: HTML埋め込みマーカー解析を廃止し、`APP_VERSION` 同士の直接比較で確実に更新判定
+3. **画像キャッシュの保護**: カード画像はバージョン非依存の `IMAGE_CACHE`（`hololive-card-images-v1`）に分離されており、バージョンアップ時も再ダウンロード不要
 
 ## 📝 次回バージョンアップ時のチェックリスト
 
-- [ ] 新機能・修正内容の確認
-- [ ] `sw-version.js`の APP_VERSION 更新
-- [ ] `sw-version.js`の VERSION_DESCRIPTION 更新
-- [ ] `sw-version.js`の UPDATE_DETAILS 更新
-- [ ] 必要に応じて PAGE_VERSIONS の個別ページバージョン更新
-- [ ] 対応するHTMLファイルのバージョンコメント更新
-- [ ] 構文エラーチェック
-- [ ] ブラウザでの動作確認
+- [ ] 新機能・データ更新・修正内容の確認
+- [ ] アセット追加・改名がある場合、`sw.js` の `urlsToCache` を更新
+- [ ] `sw-version.js` の `APP_VERSION` と `VERSION_DESCRIPTION`（および必要に応じて `UPDATE_DETAILS`）を更新
+- [ ] `sw.js` 先頭の `// Version: X.Y.Z` コメントを更新
+- [ ] `package.json` の `"version"` を更新
+- [ ] ローカルHTTPサーバー（`python -m http.server` 等）で表示バージョンと動作を確認

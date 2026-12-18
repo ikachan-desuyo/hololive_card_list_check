@@ -5,8 +5,8 @@
 //   - PAGE_VERSIONS は APP_VERSION から自動生成（手書きしない）
 //   ※ sw.js 本体のバージョンコメントも合わせて更新するとSW更新検知が最速（sw.js のバイト差分）
 
-const APP_VERSION = "4.24.0";
-const VERSION_DESCRIPTION = "カードリスト　アップデート（2024/06/30）";
+const APP_VERSION = "4.25.0";
+const VERSION_DESCRIPTION = "カードリスト アップデート（2026-12-19）";
 
 // ✅ 対象ページ一覧（バージョンは APP_VERSION に統一＝単一ソース。手書きの個別バージョンは持たない）
 const VERSIONED_PAGES = [
@@ -24,9 +24,9 @@ const UPDATE_DETAILS = {
   title: `v${APP_VERSION}`,
   description: VERSION_DESCRIPTION,
   changes: [
-    "バージョン番号を sw-version.js の APP_VERSION に一本化（単一ソース）",
-    "各ページの表示バージョンを実行時に APP_VERSION から描画",
-    "更新検知を APP_VERSION 比較に変更（HTML埋め込みマーカーの解析を廃止し、不整合による誤検知を解消）"
+    "公式サイトから最新カードデータを取得・反映（3,031件 → 3,304件 / ユニーク番号 1,410種 → 1,530種）",
+    "ブースターパック「グローリー・エコー」（hBP10等）、クリスマススペシャルセット2026、PRカード・エール等を追加（+273件 / 新規120種）",
+    "既存カードのテキスト・色・カードタイプ・画像URL・商品タグ情報を最新化"
   ]
 };
 
