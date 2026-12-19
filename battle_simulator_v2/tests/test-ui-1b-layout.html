@@ -170,17 +170,47 @@
         assert(!rectsOverlap(tableRect, handOwnerRect), `${width}x${height} table overlaps #hand-owner: table=${rectStr(tableRect)} owner=${rectStr(handOwnerRect)}`);
         assert(!rectsOverlap(tableRect, oppHandRect), `${width}x${height} table overlaps #opp-hand: table=${rectStr(tableRect)} opp=${rectStr(oppHandRect)}`);
         assert(!rectsOverlap(tableRect, stepBar), `${width}x${height} table overlaps #step-bar: table=${rectStr(tableRect)} step=${rectStr(stepBar)}`);
-        assert(!rectsOverlap(tableRect, rightsHud), `${width}x${height} table overlaps #turn-rights-hud: table=${rectStr(tableRect)} hud=${rectStr(rightsHud)}`);
         assert(!rectsOverlap(tableRect, settingsBtn), `${width}x${height} table overlaps #settings-button: table=${rectStr(tableRect)} settings=${rectStr(settingsBtn)}`);
         if (undoRect) {
           assert(!rectsOverlap(tableRect, undoRect), `${width}x${height} table overlaps #undo-button: table=${rectStr(tableRect)} undo=${rectStr(undoRect)}`);
           assert(!rectsOverlap(rightsHud, undoRect), `${width}x${height} #turn-rights-hud overlaps #undo-button: hud=${rectStr(rightsHud)} undo=${rectStr(undoRect)}`);
         }
+        // PC v4.29.2: #turn-rights-hud sits in the left pocket outside the projected 3D trapezoid of .table
+        const sceneRect = doc.querySelector('.scene').getBoundingClientRect();
+        const rootCss = win.getComputedStyle(doc.documentElement);
+        const boardScale = parseFloat(rootCss.getPropertyValue('--board-scale'));
+        const boardLift = parseFloat(rootCss.getPropertyValue('--board-lift'));
+        const ox = sceneRect.width * 0.5;
+        const oy = sceneRect.top + sceneRect.height * 0.34;
+        const cy = sceneRect.top + sceneRect.height * 0.5 + boardLift;
+        const projPt = (lx, ly) => {
+          const rad = 30 * Math.PI / 180;
+          const x = lx * boardScale;
+          const y = ly * boardScale * Math.cos(rad);
+          const z = ly * boardScale * Math.sin(rad);
+          const p = 1400 / (1400 - z);
+          return { x: ox + x * p, y: oy + (cy + y - oy) * p };
+        };
+        const tlPt = projPt(-600, -456);
+        const blPt = projPt(-600, 456);
+        const leftAtY = (y) => (y <= tlPt.y ? tlPt.x : y >= blPt.y ? blPt.x : tlPt.x + (blPt.x - tlPt.x) * ((y - tlPt.y) / Math.max(1, blPt.y - tlPt.y)));
+        const minTableLeft = Math.min(leftAtY(Math.max(tlPt.y, rightsHud.top)), leftAtY(rightsHud.bottom));
+        if (rightsHud.bottom > tlPt.y) {
+          assert(rightsHud.right <= minTableLeft + 0.5, `${width}x${height} #turn-rights-hud overlaps .table trapezoid: hud=${rectStr(rightsHud)} tableLeft=${minTableLeft.toFixed(1)}`);
+        }
+        for (const zSel of ['#side-opponent .zone.archive', '#side-opponent .zone.backs', '#side-player .zone.cheerdeck']) {
+          const zr = doc.querySelector(zSel)?.getBoundingClientRect();
+          if (zr) assert(!rectsOverlap(rightsHud, zr), `${width}x${height} #turn-rights-hud overlaps ${zSel}: hud=${rectStr(rightsHud)} zone=${rectStr(zr)}`);
+        }
         assert(!rectsOverlap(stepBar, rightsHud), `${width}x${height} #step-bar overlaps #turn-rights-hud`);
         assert(!rectsOverlap(rightsHud, oppHandRect), `${width}x${height} #turn-rights-hud overlaps #opp-hand: hud=${rectStr(rightsHud)} opp=${rectStr(oppHandRect)}`);
         assert(!rectsOverlap(stepBar, oppHandRect), `${width}x${height} #step-bar overlaps #opp-hand: step=${rectStr(stepBar)} opp=${rectStr(oppHandRect)}`);
 
-        // PC v4.29.1: #opp-hand top is completely clear; #step-bar & 2-row #turn-rights-hud sit top-left
+        // PC v4.29.2: tight gap between #opp-hand and .table top (target ~6..14px)
+        const oppToTableGap = tableRect.top - oppHandRect.bottom;
+        assert(oppToTableGap >= 4 && oppToTableGap <= 15, `${width}x${height} #opp-hand to .table gap (${oppToTableGap.toFixed(1)}px) expected within 4..15px`);
+
+        // PC v4.29.2: #opp-hand top is completely clear; #step-bar & 2-row #turn-rights-hud sit top-left
         assert(stepBar.right < oppHandRect.left, `${width}x${height} #step-bar must be left of #opp-hand: step=${rectStr(stepBar)} opp=${rectStr(oppHandRect)}`);
         assert(rightsHud.right < oppHandRect.left, `${width}x${height} #turn-rights-hud must be left of #opp-hand: hud=${rectStr(rightsHud)} opp=${rectStr(oppHandRect)}`);
         assert(oppHandRect.top <= 12, `${width}x${height} #opp-hand should sit near top with clear space above, top=${oppHandRect.top}`);
@@ -190,11 +220,60 @@
         assert(rightsGroups.length === 2, `${width}x${height} expected 2 groups`);
         assert(rightsGroups[1].getBoundingClientRect().top >= rightsGroups[0].getBoundingClientRect().bottom - 1, `${width}x${height} #turn-rights-hud must stack P1/P2 vertically into 2 rows`);
 
-        // PC v4.29.1: enlarged board cards (clearly larger than pre-v4.29.1 55.5px @ 1366 / 83.8px @ 1920)
+        // PC v4.29.2: enlarged board cards (clearly larger than v4.29.1: 78.7px @ 1366 / 115.4px @ 1920)
         const pCenterCard = doc.querySelector('#side-player .zone.center .holomem-group') || doc.querySelector('#side-player .zone.center');
         const pCenterW = pCenterCard.getBoundingClientRect().width;
-        const minCenterW = width >= 1800 ? 108 : 74;
+        const minCenterW = width >= 1800 ? 122 : 82;
         assert(pCenterW >= minCenterW, `${width}x${height} player center card width (${pCenterW.toFixed(1)}px) expected >= ${minCenterW}px`);
+
+        // PC v4.29.2: #card-preview ALWAYS top-left (never switches to right side) & pointer-events: none
+        const prevEl = doc.getElementById('card-preview');
+        assert(win.getComputedStyle(prevEl).pointerEvents === 'none', `${width}x${height} #card-preview must have pointer-events: none`);
+        const leftProbe = doc.querySelector('#side-player .zone.backs .holomem-main');
+        const rightProbe = doc.querySelector('#side-player .zone.oshi .card');
+        if (leftProbe && rightProbe) {
+          for (const probe of [leftProbe, rightProbe]) {
+            const pr = probe.getBoundingClientRect();
+            probe.dispatchEvent(new win.MouseEvent('mouseover', { bubbles: true, clientX: pr.left + pr.width / 2, clientY: pr.top + pr.height / 2 }));
+            doc.dispatchEvent(new win.MouseEvent('mousemove', { bubbles: true, clientX: pr.left + pr.width / 2, clientY: pr.top + pr.height / 2 }));
+            const pRect = prevEl.getBoundingClientRect();
+            assert(win.getComputedStyle(prevEl).display === 'block', `${width}x${height} preview failed to show`);
+            assert(pRect.left <= 20 && pRect.right < (width - 320) * 0.5, `${width}x${height} #card-preview must stay top-left, got ${rectStr(pRect)}`);
+            assert(!prevEl.classList.contains('side-right'), `${width}x${height} #card-preview must not use side-right`);
+          }
+          doc.dispatchEvent(new win.MouseEvent('mouseout', { bubbles: true, relatedTarget: doc.body }));
+          prevEl.style.display = 'none';
+          doc.body.classList.remove('preview-left');
+        }
+
+        // PC v4.29.2: .zone.backs is centered symmetrically for 5 cards AND 1-2 cards
+        for (const sideSel of ['#side-player', '#side-opponent']) {
+          const bz = doc.querySelector(`${sideSel} .zone.backs`);
+          const bzr = bz.getBoundingClientRect();
+          const bGroups = [...bz.querySelectorAll('.holomem-group')];
+          const firstR = bGroups[0].getBoundingClientRect();
+          const lastR = bGroups[bGroups.length - 1].getBoundingClientRect();
+          const leftGap = firstR.left - bzr.left;
+          const rightGap = bzr.right - lastR.right;
+          assert(Math.abs(leftGap - rightGap) <= 4, `${width}x${height} ${sideSel} 5 backs must be centered: leftGap=${leftGap.toFixed(1)} rightGap=${rightGap.toFixed(1)}`);
+        }
+        {
+          const bz = doc.querySelector('#side-player .zone.backs');
+          const allBacks = [...bz.querySelectorAll('.holomem-group')];
+          const hidden = allBacks.slice(2);
+          hidden.forEach((n) => { n.style.display = 'none'; });
+          const bzr = bz.getBoundingClientRect();
+          const g0 = allBacks[0].getBoundingClientRect();
+          const g1 = allBacks[1].getBoundingClientRect();
+          const twoCenter = (g0.left + g1.right) / 2;
+          const zoneCenter = (bzr.left + bzr.right) / 2;
+          assert(Math.abs(twoCenter - zoneCenter) <= 4, `${width}x${height} 2 backs must be centered: twoCenter=${twoCenter.toFixed(1)} zoneCenter=${zoneCenter.toFixed(1)}`);
+          allBacks[1].style.display = 'none';
+          const oneR = allBacks[0].getBoundingClientRect();
+          const oneCenter = (oneR.left + oneR.right) / 2;
+          assert(Math.abs(oneCenter - zoneCenter) <= 4, `${width}x${height} 1 back must be centered: oneCenter=${oneCenter.toFixed(1)} zoneCenter=${zoneCenter.toFixed(1)}`);
+          allBacks.forEach((n) => { n.style.display = ''; });
+        }
 
         // Back holomems & HP badges visible inside playfield between #opp-hand and #hand-owner
         for (const sideSel of ['#side-player', '#side-opponent']) {

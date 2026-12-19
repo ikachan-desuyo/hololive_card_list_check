@@ -457,7 +457,7 @@ button, input, select, textarea {
 .zone.holopower { left: 944px; top: 10px;  min-width: 114px; min-height: 86px; }
 .zone.deck      { left: 1074px; top: 106px; }
 /* バック5体横並び: 各ホロメンの右側に装着サポート、下側にエールファンが隣（お休み横向き含む）と重ならず視認できる余白を確保 */
-.zone.backs     { left: 124px; top: 232px; width: 944px; min-width: 944px; min-height: 142px; gap: 98px; justify-content: flex-start; padding-left: 18px; --rested-scale: 0.72; --attach-w: 46px; --attach-h: 65px; }
+.zone.backs     { left: 124px; top: 232px; width: 944px; min-width: 944px; min-height: 142px; gap: 98px; justify-content: center; padding: 6px 24px; --rested-scale: 0.72; --attach-w: 46px; --attach-h: 65px; }
 .zone.backs .attach-fan { left: calc(100% - 18px); }
 .zone.backs .holomem-group.rested .cheer-fan { bottom: -26px; }
 .zone.backs .holomem-group.rested > .cheer-summary { bottom: -46px; }
@@ -2966,10 +2966,11 @@ body.choice-bar-open #turn-rights-hud {
 }
 
 /* =========================================================================
- * PCデスクトップ専用レイアウト改善（v4.29.1）
- * - 相手手札（#opp-hand）上を完全クリアにし、上端近くへ配置
- * - ホームボタン / ステップ進行バー / 縦2段カード型ターン権HUD を左上空きスペースに集約
- * - 盤面（.table）内部の無駄余白を詰め、場カード・エール・装着サポートを大幅拡大
+ * PCデスクトップ専用レイアウト改善（v4.29.2）
+ * - 相手手札（#opp-hand）直下まで盤面（.table）を引き上げ、上部ギャップを最小化
+ * - #turn-rights-hud は 3D台形左外の空きポケットへ収まるコンパクト設計
+ * - #card-preview は左上固定（右上切り替え廃止）で場カード・盤面をさらに最大化
+ * - .zone.backs を中央寄せ＋左右余白バランス配置
  * ※ モバイル（<=768px / 横画面<=500px）には一切適用しない
  * ========================================================================= */
 @media (min-width: 769px) and (min-height: 501px) {
@@ -3048,9 +3049,9 @@ body.choice-bar-open #turn-rights-hud {
     width: 916px;
     min-width: 916px;
     min-height: 176px;
-    gap: 64px;
-    padding: 5px 12px;
-    justify-content: flex-start;
+    gap: 56px;
+    padding: 5px 28px;
+    justify-content: center;
     --rested-scale: 0.71;
     --attach-w: 44px;
     --attach-h: 61px;
@@ -3128,10 +3129,12 @@ body.choice-bar-open #turn-rights-hud {
     transform: none;
     flex-direction: column;
     align-items: stretch;
-    gap: 3px;
-    padding: 4px 7px;
+    gap: 4px;
+    padding: 4px 6px;
     border-radius: 10px;
-    max-width: min(345px, calc(100vw - 360px));
+    width: 214px;
+    max-width: min(214px, calc(100vw - 360px));
+    white-space: normal;
     background: rgba(12, 14, 34, 0.9);
     border: 1px solid #3c427a;
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.52);
@@ -3140,8 +3143,10 @@ body.choice-bar-open #turn-rights-hud {
     display: none;
   }
   .rights-group {
-    gap: 3px;
-    flex-wrap: nowrap;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 3px;
   }
   .rights-player {
     font-size: 9.5px;
@@ -3156,17 +3161,20 @@ body.choice-bar-open #turn-rights-hud {
     margin-right: 1px;
   }
   .rights-pill {
-    font-size: 9.5px;
-    padding: 1px 5px;
-    gap: 2.5px;
+    font-size: 9px;
+    padding: 1px 4.5px;
+    gap: 2px;
+    white-space: nowrap;
   }
 
-  /* ステップトースト・選択バーは左上HUDを避けて右上空きスペースへ */
+  /* ステップトーストは最上段右（戻す・設定の左）にコンパクト配置し .table と非干渉 */
   #step-toast {
     left: auto;
-    right: 332px;
-    top: 54px;
-    max-width: min(260px, 24vw);
+    right: 492px;
+    top: 8px;
+    padding: 4px 12px;
+    font-size: 0.78em;
+    max-width: min(250px, calc(100vw - 970px));
   }
   #choice-bar {
     top: 52px;
@@ -3183,6 +3191,16 @@ body.choice-bar-open #turn-rights-hud {
     opacity: 1;
   }
 
+  /* ホバー拡大プレビューは常に左上固定（右上切り替え廃止・操作非阻害） */
+  #card-preview {
+    left: 10px;
+    right: auto;
+    top: var(--left-hud-bottom, 108px);
+    bottom: auto;
+    width: 214px;
+    pointer-events: none;
+  }
+
   /* 左側カットインは左上HUDの直下から表示 */
   #effect-cutin-lane {
     top: var(--left-hud-bottom, 102px);
@@ -3197,6 +3215,51 @@ body.choice-bar-open #turn-rights-hud {
   }
   #hand {
     padding: 0 6px 5px;
+  }
+}
+
+/* 1440×900 / 1366×768 クラス（幅<=1600px）: 左ポケット幅に収まる超コンパクト縦カード型ターン権HUD */
+@media (min-width: 769px) and (max-width: 1600px) and (min-height: 501px) {
+  #turn-rights-hud {
+    left: 6px;
+    width: 92px;
+    max-width: 92px;
+    padding: 3px 4px;
+    gap: 3px;
+    border-radius: 9px;
+  }
+  #turn-rights-hud .rights-label-full { display: none; }
+  #turn-rights-hud .rights-label-short { display: inline; }
+  .rights-group {
+    gap: 2px 3px;
+  }
+  .rights-player {
+    font-size: 9px;
+    padding: 0 4px;
+    min-width: 0;
+    margin-right: 0;
+  }
+  .rights-fp-badge {
+    font-size: 8.5px;
+    padding: 0 3px;
+    margin-right: 0;
+  }
+  .rights-pill {
+    font-size: 8.5px;
+    padding: 1px 3.5px;
+    gap: 2px;
+  }
+  .rights-dot {
+    width: 5px;
+    height: 5px;
+  }
+  .rights-used-mark {
+    font-size: 7.5px;
+    padding: 0 1.5px;
+  }
+  #card-preview {
+    left: 8px;
+    width: 196px;
   }
 }
 
@@ -3242,22 +3305,10 @@ body.choice-bar-open #turn-rights-hud {
     font-size: 10px;
   }
   #turn-rights-hud {
-    top: 41px;
-    left: 8px;
-    padding: 3px 6px;
+    top: 42px;
+    left: 6px;
+    padding: 3px 4px;
     gap: 2px;
-  }
-  .rights-pill {
-    font-size: 9px;
-    padding: 0.5px 4.5px;
-    gap: 2px;
-  }
-  .rights-player {
-    font-size: 9px;
-    padding: 0 4px;
-  }
-  .rights-fp-badge {
-    font-size: 8.5px;
   }
   #settings-button {
     top: 6px;
@@ -3273,7 +3324,8 @@ body.choice-bar-open #turn-rights-hud {
     padding: 0 12px;
   }
   #step-toast {
-    top: 46px;
+    top: 6px;
+    right: 486px;
   }
   #choice-bar {
     top: 44px;

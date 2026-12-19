@@ -509,7 +509,7 @@ export function setupModals() {
   });
 }
 
-/** カードプレビュー（ホバー）を配線する（画面端自動退避・効果要約表示・タッチ暴発抑止） */
+/** カードプレビュー（ホバー）を配線する（左上固定・効果要約表示・タッチ暴発抑止） */
 export function setupPreview() {
   const preview = document.getElementById('card-preview');
   const img = preview.querySelector('img');
@@ -523,21 +523,12 @@ export function setupPreview() {
     return true;
   }
 
-  function positionPreview(cursorX) {
-    const sideW = window.innerWidth > 768 ? 320 : 0;
-    const playW = window.innerWidth - sideW;
-    const placeRight = cursorX < playW * 0.48;
-    preview.style.top = placeRight ? '62px' : 'var(--left-hud-bottom, 108px)';
+  function positionPreview() {
+    preview.style.top = 'var(--left-hud-bottom, 108px)';
     preview.style.bottom = 'auto';
-    if (placeRight) {
-      preview.style.left = 'auto';
-      preview.style.right = `${sideW + 12}px`;
-      document.body.classList.remove('preview-left');
-    } else {
-      preview.style.left = '12px';
-      preview.style.right = 'auto';
-      document.body.classList.add('preview-left');
-    }
+    preview.style.left = '12px';
+    preview.style.right = 'auto';
+    document.body.classList.add('preview-left');
   }
 
   document.addEventListener('pointerdown', (e) => {
@@ -566,14 +557,14 @@ export function setupPreview() {
         summary.textContent = sumTxt;
         summary.hidden = !sumTxt;
       }
-      positionPreview(e.clientX);
+      positionPreview();
       preview.style.display = 'block';
     }
   });
-  document.addEventListener('mousemove', (e) => {
+  document.addEventListener('mousemove', () => {
     if (!shouldAllowHoverPreview()) { hidePreview(); return; }
     if (preview.style.display === 'block') {
-      positionPreview(e.clientX);
+      positionPreview();
     }
   });
   document.addEventListener('mouseout', (e) => {

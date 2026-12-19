@@ -453,14 +453,14 @@
       });
 
       // 6. Version & CSS iOS/touch contracts
-      await test('contracts: v4.29.1 across sw-version/sw.js/html, iOS font/100dvh/text-size-adjust & touch-callout', async () => {
+      await test('contracts: v4.29.2 across sw-version/sw.js/html, iOS font/100dvh/text-size-adjust & touch-callout', async () => {
         const swv = await (await fetch('sw-version.js')).text();
         const sw = await (await fetch('sw.js')).text();
         const htmlSrc = await (await fetch('battle_simulator_v2.html')).text();
         const cssSrc = await (await fetch('battle_simulator_v2/css/board.css')).text();
-        assert(swv.includes('const APP_VERSION = "4.29.1";'), 'sw-version.js must be 4.29.1');
-        assert(sw.split('\n')[1].includes('Version: 4.29.1'), 'sw.js line 2 must be 4.29.1');
-        assert(htmlSrc.includes('v4.29.1'), 'battle_simulator_v2.html must display v4.29.1');
+        assert(swv.includes('const APP_VERSION = "4.29.2";'), 'sw-version.js must be 4.29.2');
+        assert(sw.split('\n')[1].includes('Version: 4.29.2'), 'sw.js line 2 must be 4.29.2');
+        assert(htmlSrc.includes('v4.29.2'), 'battle_simulator_v2.html must display v4.29.2');
         assert(cssSrc.includes('-webkit-text-size-adjust: 100%'), 'board.css must set -webkit-text-size-adjust: 100%');
         assert(cssSrc.includes('text-size-adjust: 100%'), 'board.css must set text-size-adjust: 100%');
         assert(cssSrc.includes('height: 100dvh;'), 'board.css must set height: 100dvh on html/body');

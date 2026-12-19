@@ -2564,15 +2564,17 @@ function updateBoardScale() {
 
   const sidePanel = document.getElementById('side-panel');
   const sideW = sidePanel ? (sidePanel.getBoundingClientRect().width || 320) : 320;
-  const availW = Math.max(360, winW - sideW - 24);
+  const playW = Math.max(360, winW - sideW);
+  const availW = Math.max(360, playW - 16);
 
-  // PC: 相手手札は上端クリアに配置。ホーム・ステップバー・2段ターン権HUDは左上へまとめる。
+  // PC: 相手手札は上端クリアに配置。ホーム・ステップバーは最上段、2段ターン権HUDは台形左外の空きポケットへ収める。
   const oppTop = winH <= 860 ? 6 : 8;
   root.style.setProperty('--opp-hand-top', `${oppTop}px`);
   root.style.removeProperty('--rights-hud-top');
 
   let leftHudBottom = 88;
-  let topBound = 92;
+  let hudRect = null;
+  let topBound = 46;
   let bottomBound = winH - (winH <= 860 ? 142 : 168);
 
   if (isActive) {
@@ -2588,12 +2590,28 @@ function updateBoardScale() {
     if (measuredLeft > 0) leftHudBottom = measuredLeft;
     root.style.setProperty('--left-hud-bottom', `${Math.ceil(leftHudBottom + 8)}px`);
 
-    topBound = leftHudBottom;
-    const oppHand = document.getElementById('opp-hand');
-    if (oppHand) {
-      const r = oppHand.getBoundingClientRect();
-      if (r.height > 0) topBound = Math.max(topBound, r.bottom);
+    const rightsHudEl = document.getElementById('turn-rights-hud');
+    if (rightsHudEl) {
+      const st = getComputedStyle(rightsHudEl);
+      if (st.display !== 'none' && st.visibility !== 'hidden') {
+        const r = rightsHudEl.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) hudRect = r;
+      }
     }
+
+    // 盤面(.table)上端の予約領域は「最上段クローム（相手手札・ホーム・ステップバー）」のみ。
+    // 左下の #turn-rights-hud は 3D台形の外側ポケットに収めるため全幅の topBound には含めない。
+    topBound = 0;
+    for (const id of ['opp-hand', 'home-button', 'step-bar']) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      const st = getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden') continue;
+      const r = el.getBoundingClientRect();
+      if (r.height > 0 && r.width > 0) topBound = Math.max(topBound, r.bottom);
+    }
+    if (topBound <= 0) topBound = 46;
+
     for (const id of ['hand', 'hand-owner']) {
       const el = document.getElementById(id);
       if (!el) continue;
@@ -2604,52 +2622,97 @@ function updateBoardScale() {
     root.style.setProperty('--left-hud-bottom', '104px');
   }
 
-  const gapV = winH <= 820 ? 5 : 8;
-  const safeTop = topBound + gapV;
-  const safeBottom = bottomBound - gapV;
-  const availH = Math.max(200, safeBottom - safeTop);
-  const targetCenterY = (safeTop + safeBottom) / 2;
-
-  const sceneRect = sceneEl ? sceneEl.getBoundingClientRect() : { top: 0, height: winH };
+  // 3D台形（.table 1200x912, rotateX(30deg), perspective 1400, origin 50% 34%）の左上〜左下辺Xを厳密計算し、
+  // #turn-rights-hud が台形に食い込む狭いウィンドウ幅でのみ最小限 topBound を下げる安全装置。
+  const sceneRect = sceneEl ? sceneEl.getBoundingClientRect() : { top: 0, height: winH, width: playW };
+  const sceneW = sceneRect.width > 0 ? sceneRect.width : playW;
+  const sceneH = sceneRect.height > 0 ? sceneRect.height : winH;
   const sceneCenterY = (sceneRect.height > 0 ? sceneRect.top + sceneRect.height / 2 : winH / 2);
+  const projPersp = 1400;
+  const projOriginY = sceneRect.top + sceneH * 0.34;
+  const projOriginX = sceneW * 0.5;
+  const tiltRad = 30 * Math.PI / 180;
+  const cosTilt = Math.cos(tiltRad);
+  const sinTilt = Math.sin(tiltRad);
+  const projectLeftEdge = (scaleVal, liftVal) => {
+    const cy = sceneCenterY + liftVal;
+    const pt = (lx, ly) => {
+      const x = lx * scaleVal;
+      const y = ly * scaleVal * cosTilt;
+      const z = ly * scaleVal * sinTilt;
+      const p = projPersp / (projPersp - z);
+      return { x: projOriginX + x * p, y: projOriginY + (cy + y - projOriginY) * p };
+    };
+    const tl = pt(-600, -456);
+    const bl = pt(-600, 456);
+    return {
+      tl,
+      bl,
+      leftAtY(y) {
+        if (y <= tl.y) return tl.x;
+        if (y >= bl.y) return bl.x;
+        return tl.x + (bl.x - tl.x) * ((y - tl.y) / Math.max(1, bl.y - tl.y));
+      },
+    };
+  };
 
-  const maxScale = winW >= 1680 ? 1.12 : 1.05;
-  let scale = Math.max(0.32, Math.min(maxScale, availW / 1240, availH / 800));
-  let lift = Math.round(targetCenterY - sceneCenterY);
-  root.style.setProperty('--board-scale', String(Number(scale.toFixed(4))));
-  root.style.setProperty('--board-lift', `${lift}px`);
+  const gapV = winH <= 820 ? 6 : 8;
+  const maxScale = winW >= 1680 ? 1.15 : 1.05;
+  const fitForTopBound = (tBound) => {
+    const safeTop = tBound + gapV;
+    const safeBottom = bottomBound - gapV;
+    const availH = Math.max(200, safeBottom - safeTop);
+    const targetCenterY = (safeTop + safeBottom) / 2;
 
-  // 実レンダリング後の 3D 投影 BBox（getBoundingClientRect）で2パス精密フィット
-  if (isActive && tableEl) {
-    for (let pass = 0; pass < 2; pass++) {
-      let tr = tableEl.getBoundingClientRect();
-      if (!(tr.width > 0 && tr.height > 0)) break;
-      const fitW = availW / tr.width;
-      const fitH = availH / tr.height;
-      const factor = Math.min(fitW, fitH);
-      if (factor < 0.996 || (factor > 1.015 && scale < maxScale)) {
-        scale = Math.max(0.32, Math.min(maxScale, scale * factor * 0.988));
-        root.style.setProperty('--board-scale', String(Number(scale.toFixed(4))));
-        tr = tableEl.getBoundingClientRect();
+    let scale = Math.max(0.32, Math.min(maxScale, availW / 1240, availH / 800));
+    let lift = Math.round(targetCenterY - sceneCenterY);
+    root.style.setProperty('--board-scale', String(Number(scale.toFixed(4))));
+    root.style.setProperty('--board-lift', `${lift}px`);
+
+    if (isActive && tableEl) {
+      for (let pass = 0; pass < 5; pass++) {
+        let tr = tableEl.getBoundingClientRect();
+        if (!(tr.width > 0 && tr.height > 0)) break;
+        const fitW = availW / tr.width;
+        const fitH = availH / tr.height;
+        const factor = Math.min(fitW, fitH);
+        if (factor < 0.998 || (factor > 1.004 && scale < maxScale)) {
+          scale = Math.max(0.32, Math.min(maxScale, scale * factor * 0.996));
+          root.style.setProperty('--board-scale', String(Number(scale.toFixed(4))));
+          tr = tableEl.getBoundingClientRect();
+        }
+        // 相手手札直下（safeTop）へ自然に引き上げ、下部余白は手札オーナーピルのクリアランスに回す
+        const deltaTop = safeTop - tr.top;
+        if (Math.abs(deltaTop) > 0.5) {
+          lift += deltaTop;
+          root.style.setProperty('--board-lift', `${Math.round(lift)}px`);
+          tr = tableEl.getBoundingClientRect();
+        }
+        if (tr.bottom > safeBottom) {
+          lift -= (tr.bottom - safeBottom);
+          root.style.setProperty('--board-lift', `${Math.round(lift)}px`);
+          tr = tableEl.getBoundingClientRect();
+        }
+        if (tr.top < safeTop) {
+          lift += (safeTop - tr.top);
+          root.style.setProperty('--board-lift', `${Math.round(lift)}px`);
+          tr = tableEl.getBoundingClientRect();
+        }
+        if (tr.left >= 4 && tr.right <= playW - 4 && tr.top >= safeTop - 0.5 && tr.bottom <= safeBottom + 0.5 && Math.abs(tr.top - safeTop) <= 2.5) {
+          break;
+        }
       }
-      const deltaY = targetCenterY - (tr.top + tr.height / 2);
-      if (Math.abs(deltaY) > 0.5) {
-        lift += deltaY;
-        root.style.setProperty('--board-lift', `${Math.round(lift)}px`);
-        tr = tableEl.getBoundingClientRect();
-      }
-      if (tr.top < safeTop) {
-        lift += (safeTop - tr.top);
-        root.style.setProperty('--board-lift', `${Math.round(lift)}px`);
-        tr = tableEl.getBoundingClientRect();
-      } else if (tr.bottom > safeBottom) {
-        lift -= (tr.bottom - safeBottom);
-        root.style.setProperty('--board-lift', `${Math.round(lift)}px`);
-        tr = tableEl.getBoundingClientRect();
-      }
-      if (tr.left >= 6 && tr.right <= winW - sideW - 6 && tr.top >= safeTop - 0.5 && tr.bottom <= safeBottom + 0.5) {
-        break;
-      }
+    }
+    return { scale, lift, safeTop, safeBottom };
+  };
+
+  const res = fitForTopBound(topBound);
+  // 極端に狭いPC幅等で台形左辺と #turn-rights-hud が干渉する場合のみ topBound を調整して重なりを回避
+  if (isActive && hudRect && hudRect.bottom > res.safeTop) {
+    const edge = projectLeftEdge(res.scale, res.lift);
+    const minLeftAtHud = Math.min(edge.leftAtY(Math.max(res.safeTop, hudRect.top)), edge.leftAtY(hudRect.bottom));
+    if (hudRect.right > minLeftAtHud - 5 && hudRect.bottom < bottomBound - 220) {
+      fitForTopBound(hudRect.bottom);
     }
   }
 }

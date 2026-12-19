@@ -5,8 +5,8 @@
 //   - PAGE_VERSIONS は APP_VERSION から自動生成（手書きしない）
 //   ※ sw.js 本体のバージョンコメントも合わせて更新するとSW更新検知が最速（sw.js のバイト差分）
 
-const APP_VERSION = "4.29.1";
-const VERSION_DESCRIPTION = "PC版バトルシミュレーターv2 UI改善（左上HUD集約・相手手札上クリア・場カード大型化）（2026-12-20）";
+const APP_VERSION = "4.29.2";
+const VERSION_DESCRIPTION = "PC版バトルシミュレーターv2 UI最適化（相手手札下詰め・左上プレビュー固定・バック中央寄せ）（2026-12-20）";
 
 // ✅ 対象ページ一覧（バージョンは APP_VERSION に統一＝単一ソース。手書きの個別バージョンは持たない）
 const VERSIONED_PAGES = [
@@ -24,9 +24,9 @@ const UPDATE_DETAILS = {
   title: `v${APP_VERSION}`,
   description: VERSION_DESCRIPTION,
   changes: [
-    "PC版バトル画面でステップ表示とターン権ステータス（P1/P2縦2段カード型HUD）を左上空きスペースへ移動し、相手手札の上をクリア化",
-    "PC版盤面（.table）内部の余白最適化とカードサイズ大型化により、1366×768 / 1440×900 / 1920×1080 での視認性を大幅向上",
-    "スマホ版UI（縦/横画面）の確定レイアウト・3D奥行きは維持"
+    "PC版で相手手札直下まで盤面（.table）を引き上げ、上部ギャップを縮小して場カードをさらに拡大",
+    "PC版ホバー拡大プレビュー（#card-preview）を常に左上固定（右上切り替え廃止）にし操作非阻害化",
+    "バックポジション（.zone.backs）のカード配置を中央寄せ・左右余白バランス配置に修正"
   ]
 };
 
