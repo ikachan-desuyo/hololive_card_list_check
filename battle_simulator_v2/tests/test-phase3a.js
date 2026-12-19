@@ -398,10 +398,17 @@ export async function runPhase3ATests() {
     const totalBefore = totalCardsOf(p0);
     const ctx = new EffectContext(e, 0, {});
 
-    // distinctBy: 'name' で 2 枚選択 → 同名A の2枚目は候補から除外され、別名B のみ残る
+    // distinctBy: 'name' で 2 枚選択（1画面 chooseCards 一括選択: min:0 / max:2 / distinctBy:'name'）
     const picked = runGenSync(e, (c) => c.searchDeckToHand({
       match: { tag: 'X' }, count: 2, distinctBy: 'name',
     }), ctx, (req, opts) => {
+      if (req.kind === 'chooseCards') {
+        assertEq(req.min, 0, '4.1.2.3 min=0 が必須');
+        assertEq(req.max, 2, 'max=2');
+        assertEq(req.distinctBy, 'name', 'distinctBy: name');
+        assertEq(req.deckSearch, true, 'deckSearch: true');
+        return [a1, b1];
+      }
       assert(opts.some((o) => o.id === 'skip' && o.label === '見つからなかったことにする'), '4.1.2.3 skip が必須');
       if (opts.filter((o) => o.id !== 'skip').length === 1) {
         assertEq(opts[0].value.name, '別名B', 'distinctBy: name で同名Aが除外されること');

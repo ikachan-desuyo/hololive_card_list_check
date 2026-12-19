@@ -124,7 +124,7 @@ export function createFxController({
     }
   }
 
-  /** スキップ用のクリック配線を1回だけ行う */
+  /** スキップ用のクリック配線・アニメーション終了時の非表示クリアを1回だけ行う */
   function wireSkipListeners() {
     if (listenersWired) return;
     listenersWired = true;
@@ -133,6 +133,15 @@ export function createFxController({
       el?.addEventListener('click', (e) => {
         e.stopPropagation();
         skipInterstitial();
+      });
+      el?.addEventListener('animationend', () => {
+        el.classList.remove('show');
+      });
+    }
+    for (const id of ['turn-toast', 'step-toast']) {
+      const el = document.getElementById(id);
+      el?.addEventListener('animationend', () => {
+        el.classList.remove('show');
       });
     }
   }

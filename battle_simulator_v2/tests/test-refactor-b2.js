@@ -479,11 +479,15 @@ export async function runRefactorB2Tests() {
     ]) {
       const before = shuffleCount;
       const res = driveGen(fn(), (req) => {
+        if (req.kind === 'chooseCards') {
+          assertEq(req.min === 0 || !!req.allowEmpty, true, `${id} must be optional:true`);
+          return [];
+        }
         if (req.kind === 'chooseCard') assertEq(isOptionalReq(req), true, `${id} must be optional:true`);
         return null;
       });
       assert(shuffleCount > before, `${id} must shuffle deck on 0 candidates (Q751)`);
-      assert(res.yielded.some((q) => q.kind === 'chooseCard'), `${id} should still yield optional deckSearch`);
+      assert(res.yielded.some((q) => q.kind === 'chooseCard' || q.kind === 'chooseCards'), `${id} should still yield optional deckSearch`);
     }
 
     // cheerDeck 0候補でも Q751 シャッフル & optional:true

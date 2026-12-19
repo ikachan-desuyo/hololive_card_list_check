@@ -25,6 +25,7 @@ import { AI_DIFFICULTIES, createAIForDifficulty } from '../core/ai/lookahead.js'
 import { scoreOptions, bestOptionId } from '../core/ai/score.js';
 import { STEP_NAMES } from '../core/constants.js';
 import { isFrontlineMoveBlocked } from '../core/zones.js';
+import { distinctKeyOf, isMultiSelectionValid } from '../core/effects/runner.js';
 import { renderSide, renderHand, renderOppHand } from './board.js';
 import {
   loadCacheReplays, loadFileReplays, saveReplayToCache, deleteCacheReplay,
@@ -51,6 +52,7 @@ let resumingStart = false; // リロード後の自動再開中はビルド更�
 let replayTimer = null; // 再生中のタイマー（中断用）
 let isReplaying = false; // 観戦再生中か（設定UIの出し分けに使う）
 let boardViewIdx = 0; // 盤面で「手前(下=side-player)」に描くプレイヤー番号。オンラインP2は1（自分の盤面を手前に）。
+let setupFirstPlayer = 'random'; // セットアップ画面の先攻・後攻決定方式 ('random' | '0' | '1')。既定は公式通りランダム。
 let selectedClickSrc = null; // 左クリック行動メニューで選択中のカード src（移動先ハイライト用）
 let renderedLogCount = 0;
 let renderedFirstLog = '';
@@ -302,6 +304,13 @@ async function initSetupScreen() {
     if (!btn) return;
     selectDifficulty(btn.dataset.difficulty);
   });
+  // デッキ選択画面の先攻・後攻決定方式（既定はランダム）
+  document.getElementById('setup-first-player-buttons')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-first-player]');
+    if (!btn) return;
+    setupFirstPlayer = btn.dataset.firstPlayer;
+    refreshSettingsUI();
+  });
   refreshSettingsUI(); // 現在の設定をボタンに反映
 }
 
@@ -374,7 +383,9 @@ async function startGame(opts = {}) {
     engine = new Engine({
       decks: [deck1, deck2],
       seed,
-      firstPlayer: opts.first != null ? opts.first : undefined, // リプレイ/観戦の先攻は opts.first で指定する
+      firstPlayer: opts.first != null
+        ? opts.first
+        : ((setupFirstPlayer === '0' || setupFirstPlayer === '1') ? Number(setupFirstPlayer) : undefined), // リプレイ/観戦は opts.first、未指定時はセットアップ選択値（既定ランダム）
       names: ['プレイヤー1', 'プレイヤー2'],
       onChange: render,
       registry,
@@ -981,9 +992,18 @@ function renderTurnRightsHud(s) {
     tag.title = `${p.name}${s.turnPlayer === idx ? '（現在のターン）' : ''}`;
     group.appendChild(tag);
 
+    if (s.firstPlayer != null) {
+      const isFirst = s.firstPlayer === idx;
+      const fpBadge = document.createElement('span');
+      fpBadge.className = `rights-fp-badge ${isFirst ? 'is-first' : 'is-second'}`;
+      fpBadge.textContent = isFirst ? '【先攻】' : '【後攻】';
+      fpBadge.title = `${p.name} は${isFirst ? '先攻' : '後攻'}です`;
+      group.appendChild(fpBadge);
+    }
+
     const limitedCapVal = engine._limitedCap ? engine._limitedCap(idx) : 1;
     const limitedUsed = p.limitedPlayedThisTurn || 0;
-    const limitedFirstBlock = s.turn === 1 && idx === s.firstPlayer;
+    const limitedFirstBlock = s.firstPlayer != null && idx === s.firstPlayer && s.turn === 1;
     const hasNormalOshi = (p.oshi?.oshiSkills || []).some((sk) => !sk.sp);
     const hasSpOshi = (p.oshi?.oshiSkills || []).some((sk) => sk.sp);
     const oshiCapVal = engine._oshiSkillCap ? engine._oshiSkillCap(idx) : 1;
@@ -1176,9 +1196,12 @@ function render() {
   renderOppHand(document.getElementById('opp-hand'), s.players[1 - handPlayer].hand, online.isSpectator);
   updateHandLayout();
 
-  // 下の手札が誰のものかを明示（ホットシートの切替に気づける）＋先攻/後攻を常時表示（対局中いつでも確認できる）。
+  // 下の手札が誰のものかを明示（ホットシートの切替に気づける）＋【先攻】/【後攻】を常時表示（対局中いつでも確認できる）。
   const ownerTag = document.getElementById('hand-owner');
-  const fpTag = s.firstPlayer != null ? `　<span class="fp-badge">${s.firstPlayer === handPlayer ? '先攻' : '後攻'}</span>` : '';
+  const isHandFirst = s.firstPlayer != null && s.firstPlayer === handPlayer;
+  const fpTag = s.firstPlayer != null
+    ? `　<span class="fp-badge ${isHandFirst ? 'is-first' : 'is-second'}">${isHandFirst ? '【先攻】' : '【後攻】'}</span>`
+    : '';
   ownerTag.innerHTML = `🖐 ${escapeText(s.players[handPlayer].name)} の手札（${s.players[handPlayer].hand.length}枚）${fpTag}`;
   ownerTag.className = handPlayer === 0 ? 'p1' : 'p2';
 
@@ -1390,10 +1413,16 @@ function renderEffectChoiceModal(s) {
 
   // 複数選択（chooseCards）: トグルで複数選んで確定。選択状態はエンジン側 pending.multiSelect が保持。
   const ms = s.pending.multiSelect || null;
-  const countHint = ms ? `（${ms.selected.length}/${ms.min === ms.max ? ms.max : `${ms.min}〜${ms.max}`}枚選択）` : '';
+  const grid = document.getElementById('choice-grid');
+  const prevGridScrollTop = lastChoicePending === s.pending ? grid.scrollTop : 0;
+  const rangeLabel = ms
+    ? (ms.allowEmpty && ms.min > 0
+      ? `0 または ${ms.min === ms.max ? ms.max : `${ms.min}〜${ms.max}`}`
+      : (ms.min === ms.max ? `${ms.max}` : `${ms.min}〜${ms.max}`))
+    : '';
+  const countHint = ms ? `（${ms.selected.length}/${rangeLabel}枚選択）` : '';
   document.getElementById('choice-title').textContent =
     `${s.players[s.pending.player].name}: ${s.pending.request.title || '選択してください'}${countHint}`;
-  const grid = document.getElementById('choice-grid');
   grid.innerHTML = '';
   grid.classList.remove('is-option-list');
   const footer = document.getElementById('choice-footer');
@@ -1401,12 +1430,18 @@ function renderEffectChoiceModal(s) {
   footer.classList.remove('is-confirm');
   const contentBox = document.getElementById('choice-content');
 
-  // 確定ボタン。単一選択: カードを選んでから確定。複数選択: 枚数条件を満たしたら確定可。
+  // 確定ボタン。単一選択: カードを選んでから確定。複数選択: 枚数/重複/カスタム条件を満たしたら確定可。
   const confirmBtn = document.createElement('button');
   confirmBtn.id = 'choice-confirm';
+  const msById = ms ? new Map(s.pending.options.map((o) => [o.id, o.value])) : null;
+  const msUsedKeys = (ms && ms.distinctBy)
+    ? new Set(ms.selected.map((sid) => distinctKeyOf(msById.get(sid), ms.distinctBy)).filter((k) => k !== null && k !== undefined))
+    : null;
   if (ms) {
-    const okCount = ms.selected.length >= ms.min && ms.selected.length <= ms.max;
-    confirmBtn.textContent = `✔ 確定 (${ms.selected.length})`;
+    const okCount = isMultiSelectionValid(ms, s.pending.options);
+    confirmBtn.textContent = ms.allowEmpty && ms.selected.length === 0
+      ? `✔ 確定（選ばない）`
+      : `✔ 確定 (${ms.selected.length})`;
     confirmBtn.disabled = !okCount;
     confirmBtn.addEventListener('click', () => engine.apply('confirm'));
   } else {
@@ -1479,15 +1514,28 @@ function renderEffectChoiceModal(s) {
   } else {
     // --- 上段: 選択可能なカード枠（カード以外の選択肢はフッターのボタンへ） ---
     for (const opt of s.pending.options) {
-      if (opt.confirm) continue; // 複数選択の確定は専用ボタンで出す
+      if (opt.confirm || (ms && opt.id === 'skip')) continue; // 複数選択の確定・スキップは専用ボタンで出す
       if (opt.card) {
-        const selected = ms ? ms.selected.includes(opt.id) : (selectedChoiceId === opt.id);
+        const orderIdx = ms ? ms.selected.indexOf(opt.id) : -1;
+        const selected = ms ? orderIdx >= 0 : (selectedChoiceId === opt.id);
+        const candKey = (msUsedKeys && !selected) ? distinctKeyOf(opt.value, ms.distinctBy) : null;
+        const distinctBlocked = !!(msUsedKeys && !selected && candKey !== null && candKey !== undefined && msUsedKeys.has(candKey));
+        const maxBlocked = !!(ms && !selected && ms.selected.length >= ms.max);
         const c = document.createElement('div');
-        c.className = 'archive-grid-card selectable' + (selected ? ' selected' : '');
-        c.innerHTML = `<img src="${opt.card.imageUrl || ''}" alt="${escapeText(opt.card.name)}" loading="lazy">${buildCardMiniBadgesHtml(opt.card)}<div class="archive-card-name">${escapeText(opt.card.name)}</div>`;
+        c.className = 'archive-grid-card selectable'
+          + (selected ? ' selected' : '')
+          + (distinctBlocked ? ' is-distinct-blocked' : '')
+          + (maxBlocked ? ' is-max-blocked' : '');
+        const orderNums = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩'];
+        const orderBadge = (ms && selected)
+          ? `<span class="choice-select-order">${orderNums[orderIdx] || String(orderIdx + 1)}</span>`
+          : '';
+        c.innerHTML = `<div class="choice-card-img-wrap"><img src="${opt.card.imageUrl || ''}" alt="${escapeText(opt.card.name)}" loading="lazy">${orderBadge}</div>${buildCardMiniBadgesHtml(opt.card)}<div class="archive-card-name">${escapeText(opt.card.name)}</div>`;
+        if (distinctBlocked) c.title = '同じ条件のカードは選択できません';
         wireCardPreviewAndInspect(c, opt.card, '選択候補');
         c.addEventListener('click', () => {
           if (ms) {
+            if (distinctBlocked || maxBlocked) return;
             engine.apply(opt.id); // トグル（エンジンが選択状態を保持→再描画）
           } else {
             selectedChoiceId = opt.id;
@@ -1518,7 +1566,19 @@ function renderEffectChoiceModal(s) {
       }
     }
   }
+  if (ms && ms.selected.length > 0) {
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'choice-btn-secondary';
+    clearBtn.textContent = '↺ 選択解除';
+    clearBtn.addEventListener('click', () => {
+      const toRemove = [...ms.selected];
+      for (const id of toRemove) engine.apply(id);
+    });
+    footer.appendChild(clearBtn);
+  }
   if (ms || hasCards) footer.appendChild(confirmBtn);
+  if (prevGridScrollTop > 0) grid.scrollTop = prevGridScrollTop;
   // デッキサーチで選べる対象が無い場合の注記（デッキ確認のみ）
   if (isDeckSearch && !hasCards) {
     const note = document.createElement('div');
@@ -1550,9 +1610,12 @@ function renderStatus(s, handPlayer) {
   const status = document.getElementById('status');
   const stepName = s.step ? STEP_NAMES[s.step] : 'セットアップ';
   const pendingName = s.pending && s.pending.player != null ? s.players[s.pending.player].name : '';
+  const turnFp = s.firstPlayer != null
+    ? (s.firstPlayer === s.turnPlayer ? ' <span class="fp-badge is-first">【先攻】</span>' : ' <span class="fp-badge is-second">【後攻】</span>')
+    : '';
   status.innerHTML = `
     <div class="turn-banner">ターン${s.turn || '-'} ・ ${stepName}</div>
-    <div>ターンプレイヤー: ${s.players[s.turnPlayer]?.name || '-'}</div>
+    <div>ターンプレイヤー: ${escapeText(s.players[s.turnPlayer]?.name || '-')}${turnFp}</div>
     <div>${pendingName ? `🎯 ${escapeText(pendingName)} の操作` : ''}</div>
     <div style="color:#889">手札表示: ${escapeText(s.players[handPlayer].name)}</div>
   `;
@@ -2247,6 +2310,9 @@ function refreshSettingsUI() {
   for (const btn of document.querySelectorAll('#difficulty-buttons button, #setup-difficulty-buttons button')) {
     btn.classList.toggle('active', btn.dataset.difficulty === diff);
   }
+  for (const btn of document.querySelectorAll('#setup-first-player-buttons button')) {
+    btn.classList.toggle('active', btn.dataset.firstPlayer === setupFirstPlayer);
+  }
   const setupDiffSec = document.getElementById('setup-difficulty-section');
   if (setupDiffSec) setupDiffSec.classList.toggle('is-cpu-off', !anyCpu);
   const baseDesc = DIFFICULTY_DESCRIPTIONS[diff] || DIFFICULTY_DESCRIPTIONS[DEFAULT_AI_DIFFICULTY];
@@ -2361,7 +2427,7 @@ function updateBoardScale() {
   const sceneRect = sceneEl ? sceneEl.getBoundingClientRect() : { top: 0, height: winH };
   const sceneCenterY = (sceneRect.height > 0 ? sceneRect.top + sceneRect.height / 2 : winH / 2);
 
-  let scale = Math.max(0.32, Math.min(1, availW / 1120, availH / 760));
+  let scale = Math.max(0.32, Math.min(1, availW / 1240, availH / 840));
   let lift = Math.round(targetCenterY - sceneCenterY);
   root.style.setProperty('--board-scale', String(Number(scale.toFixed(4))));
   root.style.setProperty('--board-lift', `${lift}px`);

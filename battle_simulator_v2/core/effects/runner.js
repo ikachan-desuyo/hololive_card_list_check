@@ -191,11 +191,42 @@ export function runEffect(engine, effectDef, ctxOpts, after) {
   stepEffect(engine, gen, undefined, done, { ctx, costSnapshot: ctxOpts._costSnapshot });
 }
 
+/** distinctBy 用キー取得（プロパティ名文字列 or 関数） */
+export function distinctKeyOf(card, distinctBy) {
+  if (!card || !distinctBy) return null;
+  if (typeof distinctBy === 'function') return distinctBy(card);
+  return card[distinctBy];
+}
+
+/** 複数選択(chooseCards)の現在選択配列が枚数・重複・カスタム条件を満たしているか */
+export function isMultiSelectionValid(ms, options, selectedIds = ms?.selected || []) {
+  if (!ms) return false;
+  const byId = new Map((options || []).map((o) => [o.id, o.value]));
+  const picked = selectedIds.map((id) => byId.get(id)).filter((v) => v !== undefined);
+  if (picked.length !== selectedIds.length) return false;
+  if (picked.length === 0 && ms.allowEmpty) return true;
+  if (picked.length < ms.min || picked.length > ms.max) return false;
+  if (ms.distinctBy) {
+    const seen = new Set();
+    for (const c of picked) {
+      const k = distinctKeyOf(c, ms.distinctBy);
+      if (k !== null && k !== undefined && seen.has(k)) return false;
+      seen.add(k);
+    }
+  }
+  if (typeof ms.validateSelection === 'function' && !ms.validateSelection(picked)) return false;
+  return true;
+}
+
 /** 複数選択(chooseCards)の決定ポイントへの apply: トグルで選択を出し入れ、confirm で確定して配列で resume。 */
 export function applyMultiSelect(engine, pending, action) {
   const ms = pending.multiSelect;
+  if (action.id === 'skip' && (ms.min === 0 || ms.allowEmpty)) {
+    pending.resume([]);
+    return;
+  }
   if (action.confirm || action.id === 'confirm') {
-    if (ms.selected.length < ms.min || ms.selected.length > ms.max) {
+    if (!isMultiSelectionValid(ms, pending.options)) {
       engine.state.pending = pending;
       return;
     }
@@ -204,8 +235,20 @@ export function applyMultiSelect(engine, pending, action) {
     return;
   }
   const i = ms.selected.indexOf(action.id);
-  if (i >= 0) ms.selected.splice(i, 1);
-  else if (ms.selected.length < ms.max) ms.selected.push(action.id);
+  if (i >= 0) {
+    ms.selected.splice(i, 1);
+  } else if (ms.selected.length < ms.max) {
+    if (ms.distinctBy) {
+      const byId = new Map(pending.options.map((o) => [o.id, o.value]));
+      const candKey = distinctKeyOf(byId.get(action.id), ms.distinctBy);
+      const dup = candKey !== null && candKey !== undefined && ms.selected.some((sid) => distinctKeyOf(byId.get(sid), ms.distinctBy) === candKey);
+      if (dup) {
+        engine.state.pending = pending;
+        return;
+      }
+    }
+    ms.selected.push(action.id);
+  }
   engine.state.pending = pending;
 }
 
@@ -241,14 +284,35 @@ export function stepEffect(engine, gen, input, after, meta = {}) {
   if (request.kind === 'chooseCards') {
     const max = Math.min(request.max, options.length);
     const min = Math.min(request.min, options.length);
-    if (options.length === 0 || max === 0) { stepEffect(engine, gen, [], after, meta); return; }
-    if (min === options.length) { stepEffect(engine, gen, options.map((o) => o.value), after, meta); return; }
+    const hasConstraint = !!(request.allowEmpty || request.distinctBy || request.validateSelection);
+    const showDeckView = request.deckSearch && (request.displayCards || []).length > 0;
+    if ((options.length === 0 && !showDeckView) || (max === 0 && !showDeckView)) {
+      stepEffect(engine, gen, [], after, meta);
+      return;
+    }
+    if (options.length > 0 && min === options.length && !hasConstraint && !showDeckView) {
+      stepEffect(engine, gen, options.map((o) => o.value), after, meta);
+      return;
+    }
+    const extraOpts = [
+      ...(min === 0 || request.allowEmpty
+        ? [{ id: 'skip', label: request.skipLabel || (request.deckSearch ? '見つからなかったことにする' : '選ばない'), value: null }]
+        : []),
+      { id: 'confirm', label: '✔ 確定', confirm: true },
+    ];
     engine.state.pending = {
       type: 'effectChoice',
       player: request.player,
       request,
-      options: [...options, { id: 'confirm', label: '✔ 確定', confirm: true }],
-      multiSelect: { min, max, selected: [] },
+      options: [...options, ...extraOpts],
+      multiSelect: {
+        min,
+        max,
+        selected: [],
+        distinctBy: request.distinctBy || null,
+        validateSelection: typeof request.validateSelection === 'function' ? request.validateSelection : null,
+        allowEmpty: !!request.allowEmpty,
+      },
       resume: (cards) => stepEffect(engine, gen, cards, after, meta),
     };
     engine.onChange();

@@ -308,22 +308,26 @@
         const dummy = fakeCard({ number: 'D1', name: 'ダミー' });
         p.hand = [dummy, zain2];
         p.archive = [zain1];
-        // Discard BOTH hand cards even though only 1 座員 was in archive at start
+        // Discard BOTH hand cards in one chooseCards selection even though only 1 座員 was in archive at start
         let discCalls = 0;
         let sawMandatory = false;
         driveGen(reg.get('hBP05-034').bloomEffect.run(makeCtx(e, 0, { sourceHolomem: polka })), (req) => {
           const opts = req.buildOptions();
           if (req.title.includes('アーカイブする手札')) {
             discCalls++;
-            return opts.find((o) => o.value != null)?.value ?? null;
+            assert(req.kind === 'chooseCards', `expected chooseCards for hBP05-034 discard, got ${req.kind}`);
+            return opts.filter((o) => o.value != null && o.id !== 'skip' && o.id !== 'done').map((o) => o.value);
           }
           if (req.title.includes('手札に戻す〈座員〉')) {
-            if (!opts.some((o) => o.id === 'skip')) sawMandatory = true;
+            if (!req.allowEmpty && !opts.some((o) => o.id === 'skip')) sawMandatory = true;
+            if (req.kind === 'chooseCards') {
+              return opts.filter((o) => o.value != null && o.id !== 'skip' && o.id !== 'done').map((o) => o.value);
+            }
             return opts[0].value;
           }
           return opts[0]?.value ?? null;
         });
-        assert(discCalls === 2, `should allow discarding both cards even with 1 座員 initially in archive, got ${discCalls}`);
+        assert(discCalls === 1, `should pick both discarded cards in 1 chooseCards modal, got ${discCalls}`);
         assert(sawMandatory, 'recovering 〈座員〉 must be mandatory (Q450)');
         assert(p.hand.length === 2 && p.hand.includes(zain1) && p.hand.includes(zain2), 'both 〈座員〉 must be recovered');
       });
@@ -538,6 +542,9 @@
         driveGen(reg.get('hBP06-031').bloomEffect.run(makeCtx(e, 0, { sourceHolomem: l1 })), (req) => {
           if (req.kind === 'chooseHolomem') { chooseCount++; return req.buildOptions().find((o) => o.value.holomem === l2).value; }
           if (req.kind === 'confirm') return true;
+          if (req.kind === 'chooseCards') {
+            return req.buildOptions().filter((o) => o.value != null && o.id !== 'skip' && o.id !== 'done').slice(0, req.max ?? req.min ?? 1).map((o) => o.value);
+          }
           return req.buildOptions().find((o) => o.value != null)?.value ?? null;
         });
         assert(chooseCount === 1, `should ask destination Luna once, got ${chooseCount}`);

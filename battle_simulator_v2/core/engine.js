@@ -291,6 +291,27 @@ export class Engine {
   apply(actionId) {
     const s = this.state;
     if (!s.pending) throw new Error('決定ポイントがありません');
+    // 後方・一括互換: multiSelect 中に ID 配列が渡されたらまとめてトグル→確定する
+    if (s.pending.multiSelect && Array.isArray(actionId)) {
+      const pending = s.pending;
+      const ms = pending.multiSelect;
+      ms.selected = [];
+      for (const id of actionId) {
+        const opt = pending.options.find((o) => o.id === id && !o.confirm && o.id !== 'skip');
+        if (!opt) continue;
+        if (!ms.selected.includes(id) && ms.selected.length < ms.max) {
+          this._applyMultiSelect(pending, opt);
+        }
+      }
+      const confirmOpt = pending.options.find((o) => o.confirm || o.id === 'confirm');
+      if (!confirmOpt) throw new Error('確定オプションがありません');
+      s.appliedIds.push(...ms.selected, 'confirm');
+      s.pending = null;
+      this._execute(pending, confirmOpt);
+      this._autoResolve();
+      this.onChange();
+      return;
+    }
     const action = s.pending.options.find((o) => o.id === actionId);
     if (!action) throw new Error(`不正なアクション: ${actionId}`);
     s.appliedIds.push(actionId);

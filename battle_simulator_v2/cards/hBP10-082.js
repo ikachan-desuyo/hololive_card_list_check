@@ -5,13 +5,16 @@ export default {
     name: '虎と繋がりたい',
     *run(ctx) {
       if (!ctx.nameIs(ctx.player.oshi, '虎金妃笑虎')) return;
-      const paid = yield* ctx.payCost({
-        type: 'cheerDeckTop',
-        count: 1,
-        optional: true,
-        title: 'エールデッキの上から1枚をアーカイブして1枚引きますか？',
-      });
-      if (paid.paid) ctx.draw(1);
+      if (ctx.player.cheerDeck.length === 0) return;
+      // actions.js の payCost('cheerDeckTop') は optional を無視するため、明示 confirm で任意化する
+      const ok = yield ctx.confirm(
+        'エールデッキの上から1枚をアーカイブして1枚引きますか？',
+        'アーカイブする',
+        'しない',
+      );
+      if (!ok) return;
+      const archived = ctx.archiveCheerDeckTop(1);
+      if (archived.length >= 1) ctx.draw(1);
     },
   },
   ai: { roleTags: ['draw'], synergyWith: { names: ['虎金妃笑虎'], tags: ['FLOW', 'GLOW'] } },

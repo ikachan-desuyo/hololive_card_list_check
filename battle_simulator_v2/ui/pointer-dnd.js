@@ -153,6 +153,12 @@ export function createDnDController({ getEngine, onChoose }) {
     screen.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       if (e.target.closest?.('.inspect-btn')) return;
+      // 効果のホロメン選択/エール送り中や、別カードの移動先(.click-drop-ok)をクリックした時はD&Dを開始しない（1クリックで即確定）
+      if (e.target.closest?.('[data-choice-id]')) return;
+      const dropCandidate = e.target.closest?.('.click-drop-ok');
+      if (dropCandidate && !dropCandidate.classList.contains('click-selected')) return;
+      // 装着カード/エール単体のクリックをホストのドラッグ開始に奪われないようにする
+      if (e.target.closest?.('.mini-card')) return;
       const srcEl = e.target.closest?.('[data-src]');
       if (!srcEl || !srcEl.classList.contains('can-drag')) return;
       const src = srcEl.dataset.src;
@@ -171,7 +177,7 @@ export function createDnDController({ getEngine, onChoose }) {
       if (!dragState.started) {
         const dx = e.clientX - dragState.startX;
         const dy = e.clientY - dragState.startY;
-        if (dx * dx + dy * dy < 36) return; // 6px動くまではクリック扱い
+        if (dx * dx + dy * dy < 100) return; // 10px動くまではクリック扱い（少し指/マウスが揺れても1クリックを奪わない）
         // タッチの手札カードは、横優位のスワイプをドラッグにせずブラウザの横スクロール
         // に委ねる（手札の play は上方向ドラッグ。pointercancel 取りこぼし対策）。
         // 盤面の駒（touch-action:none で横スクロールが無い）は全方向ドラッグのまま。
@@ -189,6 +195,18 @@ export function createDnDController({ getEngine, onChoose }) {
       const st = dragState;
       dragState = null;
       if (st.started) {
+        const hit = dropTargetAt(e.clientX, e.clientY, st.dsts);
+        const dx = e.clientX - st.startX;
+        const dy = e.clientY - st.startY;
+        const releasedOnSelf = !hit && (
+          st.srcEl.contains(e.target) ||
+          document.elementsFromPoint(e.clientX, e.clientY).some((el) => st.srcEl.contains(el))
+        );
+        // 有効なドロップ先に乗らず、元カード上（または微小移動）で離した場合はクリック扱いにして1発目で反応させる
+        if (!hit && (releasedOnSelf || dx * dx + dy * dy < 324)) {
+          cleanupDrag(st);
+          return;
+        }
         dragEndedAt = Date.now();
         endDrag(st, e);
       }

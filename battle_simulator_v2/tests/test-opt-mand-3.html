@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>test-opt-mand-3: hBP06〜hBP08 後攻条件・複数一括選択・強制/任意 精査テスト</title>
+  <style>
+    body { font-family: 'Segoe UI', sans-serif; max-width: 1000px; margin: 2em auto; background: #1b1b2f; color: #eee; }
+    .pass { color: #6ee76e; }
+    .fail { color: #ff6b6b; font-weight: bold; }
+    #summary { font-size: 1.3em; margin: 1em 0; }
+    li { margin: 4px 0; }
+  </style>
+</head>
+<body>
+  <h1>test-opt-mand-3: hBP06〜hBP08 (313枚) 後攻条件・複数一括選択・強制/任意 精査テスト</h1>
+  <div id="summary">実行中...</div>
+  <ul id="results"></ul>
+  <script type="module">
+    import { CardKind, CardLibrary } from '../core/cards.js';
+    import { Engine } from '../core/engine.js';
+    import { EffectRegistry } from '../core/effects/registry.js';
+    import { EffectContext } from '../core/effects/context.js';
+    import { IMPLEMENTED } from '../cards/index.js';
+
+    const results = [];
+    const failed = [];
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg || 'Assertion failed');
+    }
+    function assertEq(actual, expected, msg) {
+      if (actual !== expected) {
+        throw new Error(`${msg ? msg + ': ' : ''}expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+      }
+    }
+    async function test(name, fn) {
+      try {
+        await fn();
+        results.push({ name, ok: true });
+      } catch (e) {
+        results.push({ name, ok: false, error: e?.message || String(e) });
+        failed.push(name);
+      }
+    }
+
+    function drive(gen, responder = () => undefined) {
+      let step = gen.next();
+      let guard = 0;
+      while (!step.done) {
+        if (++guard > 100) throw new Error('generator did not terminate');
+        const ans = responder(step.value, guard);
+        step = gen.next(ans);
+      }
+      return step.value;
+    }
+
+    function cheer(color = '白', id = null) {
+      return {
+        id: id || `cheer_${color}_${Math.random().toString(36).slice(2, 8)}`,
+        number: `CH-${color}`,
+        name: `${color}エール`,
+        kind: CardKind.CHEER,
+        color,
+      };
+    }
+
+    function mkCard(lib, number, overrides = {}) {
+      const base = lib.getByNumber(number);
+      assert(base, `card not found: ${number}`);
+      return { ...base, id: `${number}_${Math.random().toString(36).slice(2, 8)}`, ...overrides };
+    }
+
+    function mkHolomem(card, cheers = [], attachments = []) {
+      return {
+        uid: Math.random().toString(36).slice(2, 9),
+        stack: [card],
+        cheers: [...cheers],
+        attachments: [...attachments],
+        damage: 0,
+        rested: false,
+        faceDown: false,
+        placedTurn: 0,
+        bloomedTurn: -1,
+      };
+    }
+
+    function mkEngine(lib, registry, seed = 42) {
+      const dummyDeck = (prefix) => ({
+        oshi: mkCard(lib, 'hBP07-001'),
+        deck: Array.from({ length: 20 }, (_, i) => mkCard(lib, 'hBP07-008', { id: `${prefix}d_${i}` })),
+        cheerDeck: Array.from({ length: 20 }, (_, i) => cheer('白', `${prefix}c_${i}`)),
+        errors: [],
+      });
+      const e = new Engine({
+        decks: [dummyDeck('a_'), dummyDeck('b_')],
+        seed,
+        firstPlayer: 0,
+        registry,
+        stepPauses: false,
+        onChange: () => {},
+      });
+      const s = e.state;
+      s.phase = 'playing';
+      s.turn = 2;
+      s.turnPlayer = 1;
+      s.firstPlayer = 0;
+      s.step = 'main';
+      s.modifiers = [];
+      s.revealed = [];
+      s.pendingTriggers = [];
+      s.delayedTriggers = [];
+      s.perfUsed = { center: false, collab: false };
+      s.perfUsedBy = { center: null, collab: null };
+      s.reArtsPending = null;
+      s.extraTurnQueue = [];
+      for (let i = 0; i < 2; i++) {
+        const p = s.players[i];
+        p.name = `P${i}`;
+        p.turnCount = 1;
+        p.oshi = mkCard(lib, 'hBP07-001');
+        p.center = null;
+        p.collab = null;
+        p.back = [];
+        p.hand = [];
+        p.deck = Array.from({ length: 10 }, (_, j) => mkCard(lib, 'hBP07-008', { id: `p${i}_d_${j}` }));
+        p.cheerDeck = Array.from({ length: 10 }, (_, j) => cheer('白', `p${i}_c_${j}`));
+        p.archive = [];
+        p.holoPower = [];
+        p.life = Array.from({ length: 5 }, (_, j) => cheer('白', `p${i}_l_${j}`));
+        p.lifeDamage = 0;
+        p.supportsPlayedThisTurn = [];
+        p.downedCardsLastOppTurn = [];
+        p.artsUsedNamesThisTurn = [];
+        p.centerArtsUsedNamesThisTurn = [];
+        p.cheerArchivedThisTurn = false;
+        p.deckArchivedThisTurn = 0;
+        p.holomemReturnedToDeckThisTurn = false;
+      }
+      return e;
+    }
+
+    function hasSkip(req) {
+      return (req?.buildOptions?.() || []).some((o) => o.id === 'skip' || o.value === null);
+    }
+
+    function firstNonSkip(req) {
+      const opt = (req?.buildOptions?.() || []).find((o) => o.id !== 'skip' && o.value != null);
+      return opt?.value;
+    }
+
+    async function main() {
+      const rawData = await (await fetch('../../json_file/card_data.json')).json();
+      const lib = new CardLibrary(rawData);
+      const registry = new EffectRegistry();
+      const bp6Nums = Object.keys(IMPLEMENTED).filter((n) => n.startsWith('hBP06-'));
+      const bp7Nums = Object.keys(IMPLEMENTED).filter((n) => n.startsWith('hBP07-'));
+      const bp8Nums = Object.keys(IMPLEMENTED).filter((n) => n.startsWith('hBP08-'));
+      await registry.preload([...bp6Nums, ...bp7Nums, ...bp8Nums], lib);
+
+      const GOING_SECOND_CARDS = [
+        { num: 'hBP06-010' },
+        { num: 'hBP06-016' },
+        { num: 'hBP06-023' },
+        { num: 'hBP06-035' },
+        { num: 'hBP06-041' },
+        { num: 'hBP06-049' },
+        { num: 'hBP06-062' },
+        { num: 'hBP06-073', oshi: 'hBP06-008', badOshi: 'hBP06-001' },
+        { num: 'hBP07-008' },
+        { num: 'hBP07-015' },
+        { num: 'hBP07-023' },
+        { num: 'hBP07-032' },
+        { num: 'hBP07-036' },
+        { num: 'hBP07-046' },
+        { num: 'hBP07-050' },
+        { num: 'hBP07-059' },
+        { num: 'hBP07-063', oshi: 'hBP07-006', badOshi: 'hBP07-001' },
+        { num: 'hBP07-077' },
+        { num: 'hBP07-087' },
+        { num: 'hBP08-008' },
+        { num: 'hBP08-021' },
+        { num: 'hBP08-034' },
+        { num: 'hBP08-047' },
+        { num: 'hBP08-061', oshi: 'hBP08-005', badOshi: 'hBP07-001' },
+        { num: 'hBP08-068' },
+        { num: 'hBP08-077' },
+      ];
+
+      await test('All 313 hBP06/07/08 modules loaded', () => {
+        assertEq(bp6Nums.length, 99, 'hBP06 count');
+        assertEq(bp7Nums.length, 110, 'hBP07 count');
+        assertEq(bp8Nums.length, 104, 'hBP08 count');
+      });
+
+      await test('All 26 going-second cards block invalid turns and allow going-second T1', () => {
+        const badScenarios = [
+          { label: 'firstPlayer T1', firstPlayer: 0, playerIdx: 0, turnPlayer: 0, turn: 1, turnCount: 1 },
+          { label: 'firstPlayer T2', firstPlayer: 0, playerIdx: 0, turnPlayer: 0, turn: 3, turnCount: 2 },
+          { label: 'secondPlayer T2', firstPlayer: 0, playerIdx: 1, turnPlayer: 1, turn: 4, turnCount: 2 },
+        ];
+        for (const item of GOING_SECOND_CARDS) {
+          const def = registry.get(item.num);
+          assert(def?.collabEffect?.canUse && def?.collabEffect?.run, `${item.num} missing collabEffect`);
+          for (const sc of badScenarios) {
+            const e = mkEngine(lib, registry);
+            e.state.firstPlayer = sc.firstPlayer;
+            e.state.turnPlayer = sc.turnPlayer;
+            e.state.turn = sc.turn;
+            const p = e.state.players[sc.playerIdx];
+            const opp = e.state.players[1 - sc.playerIdx];
+            p.turnCount = sc.turnCount;
+            p.oshi = mkCard(lib, item.oshi || 'hBP06-001');
+            p.center = mkHolomem(mkCard(lib, 'hBP07-050'));
+            p.collab = mkHolomem(mkCard(lib, item.num));
+            p.hand = [mkCard(lib, 'hBP07-052')];
+            opp.center = mkHolomem(mkCard(lib, 'hBP07-008'), [cheer('白')]);
+            opp.holoPower = [cheer('白')];
+            const ctx = new EffectContext(e, sc.playerIdx, { sourceCard: p.collab.stack[0], sourceHolomem: p.collab });
+            assertEq(def.collabEffect.canUse(ctx), false, `${item.num} canUse must be false on ${sc.label}`);
+            drive(def.collabEffect.run(ctx), (req) => {
+              throw new Error(`${item.num} prompted on ${sc.label}: ${req?.kind} ${req?.title}`);
+            });
+          }
+
+          // Valid going-second T1
+          const eOk = mkEngine(lib, registry);
+          const pOk = eOk.state.players[1];
+          pOk.oshi = mkCard(lib, item.oshi || 'hBP06-001');
+          pOk.collab = mkHolomem(mkCard(lib, item.num));
+          const ctxOk = new EffectContext(eOk, 1, { sourceCard: pOk.collab.stack[0], sourceHolomem: pOk.collab });
+          assertEq(def.collabEffect.canUse(ctxOk), true, `${item.num} canUse must be true on going-second T1`);
+
+          if (item.badOshi) {
+            pOk.oshi = mkCard(lib, item.badOshi);
+            const ctxBadOshi = new EffectContext(eOk, 1, { sourceCard: pOk.collab.stack[0], sourceHolomem: pOk.collab });
+            assertEq(def.collabEffect.canUse(ctxBadOshi), false, `${item.num} must be false with bad oshi`);
+          }
+        }
+      });
+
+      await test('hBP06-004 (百鬼あやめ) 鬼閻魔 declares 1 or 2 BEFORE archiving/revealing', () => {
+        for (const pick of [1, 2]) {
+          const e = mkEngine(lib, registry);
+          const p = e.state.players[1];
+          p.cheerDeck = [cheer('赤', 'rc1'), cheer('赤', 'rc2'), cheer('白', 'wc3')];
+          p.deck = [mkCard(lib, 'hBP06-034'), mkCard(lib, 'hBP06-035'), mkCard(lib, 'hBP06-036')];
+          const def = registry.get('hBP06-004');
+          const ctx = new EffectContext(e, 1, { sourceCard: mkCard(lib, 'hBP06-004') });
+          let sawChoose = false;
+          drive(def.oshiSkill.run(ctx), (req) => {
+            if (req.kind === 'choose') {
+              sawChoose = true;
+              assertEq(p.cheerDeck.length, 3, 'cheerDeck must NOT be archived before choosing count');
+              assertEq(p.archive.length, 0, 'archive must be empty before choosing count');
+              return pick;
+            }
+            throw new Error(`Unexpected prompt: ${req.kind} ${req.title}`);
+          });
+          assert(sawChoose, 'must ask count choice');
+          assertEq(p.archive.length, pick, `archived ${pick}`);
+          assertEq(p.hand.length, pick, `drawn ${pick}`);
+        }
+        // Only 1 cheer left -> no prompt, archives 1 & draws 1
+        const e1 = mkEngine(lib, registry);
+        const p1 = e1.state.players[1];
+        p1.cheerDeck = [cheer('赤', 'only1')];
+        drive(registry.get('hBP06-004').oshiSkill.run(new EffectContext(e1, 1, {})), (req) => {
+          throw new Error(`Must not prompt when cheerDeck.length === 1: ${req.kind}`);
+        });
+        assertEq(p1.archive.length, 1, 'archived 1');
+        assertEq(p1.hand.length, 1, 'drawn 1');
+      });
+
+      await test('hBP06-008 (夏色まつり) おまつりわっしょーい！！！ enforces mandatory deck search (Q265)', () => {
+        const def = registry.get('hBP06-008');
+        // Roll 5 vs life 5 -> mandatory search AND mill 1 to holoPower (Q507/Q508)
+        const e = mkEngine(lib, registry);
+        const p = e.state.players[1];
+        p.life = Array.from({ length: 5 }, (_, i) => cheer('黄', `l${i}`));
+        const targetCard = mkCard(lib, 'hBP06-074', { id: 'picked_card' });
+        p.deck = [targetCard, mkCard(lib, 'hBP06-072'), mkCard(lib, 'hBP06-073')];
+        e._rollDieFor = () => 5;
+        let sawChoose = false;
+        drive(def.oshiSkill.run(new EffectContext(e, 1, { sourceCard: mkCard(lib, 'hBP06-008') })), (req) => {
+          if (req.kind === 'chooseCard') {
+            sawChoose = true;
+            assertEq(hasSkip(req), false, 'hBP06-008 deck search MUST NOT have skip option');
+            assertEq(req.deckSearch, true, 'must mark deckSearch: true');
+            return targetCard;
+          }
+          return undefined;
+        });
+        assert(sawChoose, 'should have prompted mandatory chooseCard');
+        assert(p.hand.includes(targetCard), 'target card should be added to hand');
+        assertEq(p.holoPower.length, 1, 'roll === life must also mill 1 to holoPower');
+        assertEq(p.deck.length, 1, 'deck reduced by 2');
+
+        // Roll 2 vs life 5 -> no chooseCard, only mill 1
+        const e2 = mkEngine(lib, registry);
+        const p2 = e2.state.players[1];
+        p2.life = Array.from({ length: 5 }, (_, i) => cheer('黄', `l2_${i}`));
+        e2._rollDieFor = () => 2;
+        drive(def.oshiSkill.run(new EffectContext(e2, 1, { sourceCard: mkCard(lib, 'hBP06-008') })), (req) => {
+          throw new Error(`Must not prompt on roll < life: ${req.kind}`);
+        });
+        assertEq(p2.holoPower.length, 1, 'milled 1');
+        assertEq(p2.hand.length, 0, 'drew 0');
+      });
+
+      await test('hBP06-066 (ロボ子さん) どり～む_コネクト.zero enforces mandatory deck-to-archive search (Q265)', () => {
+        const e = mkEngine(lib, registry);
+        const p = e.state.players[1];
+        p.center = mkHolomem(mkCard(lib, 'hBP06-066'));
+        p.collab = mkHolomem(mkCard(lib, 'hBP06-062'));
+        const archCard = mkCard(lib, 'hBP06-064', { id: 'arch_pick' });
+        p.deck = [archCard, mkCard(lib, 'hBP06-061')];
+        const ctx = new EffectContext(e, 1, {
+          sourceCard: p.center.stack[0],
+          sourceHolomem: p.center,
+          attackInfo: { sourceHolomem: p.collab },
+        });
+        let sawChoose = false;
+        drive(registry.get('hBP06-066').triggers.onAllyArtsUse(ctx), (req) => {
+          if (req.kind === 'chooseCard') {
+            sawChoose = true;
+            assertEq(hasSkip(req), false, 'hBP06-066 deck-to-archive MUST NOT be skippable');
+            assertEq(req.deckSearch, true, 'must mark deckSearch: true');
+            return archCard;
+          }
+          return undefined;
+        });
+        assert(sawChoose, 'must prompt chooseCard');
+        assert(p.archive.includes(archCard), 'chosen card moved to archive');
+        assertEq(p.deckArchivedThisTurn, 1, 'deckArchivedThisTurn incremented');
+      });
+
+      await test('hBP06-037 (百鬼あやめ) お参りデート uses chooseCards with exact count 2 (or 1 if only 1) + orderCardsFlow', () => {
+        const def = registry.get('hBP06-037');
+        // 3 red cheers -> confirm true -> chooseCards min=2, max=2 -> orderCardsFlow
+        const e = mkEngine(lib, registry);
+        const p = e.state.players[1];
+        const r1 = cheer('赤', 'r1');
+        const r2 = cheer('赤', 'r2');
+        const r3 = cheer('赤', 'r3');
+        p.archive = [r1, r2, r3, cheer('白', 'w1')];
+        p.cheerDeck = [cheer('白', 'top')];
+        let chooseCardsReq = null;
+        let sawOrder = false;
+        drive(def.bloomEffect.run(new EffectContext(e, 1, {})), (req) => {
+          if (req.kind === 'confirm') return true;
+          if (req.kind === 'chooseCards') {
+            chooseCardsReq = req;
+            return [r1, r3];
+          }
+          if (req.kind === 'chooseCard') {
+            sawOrder = true;
+            return r3; // put r3 first, then r1
+          }
+          return undefined;
+        });
+        assert(chooseCardsReq, 'must emit chooseCards');
+        assertEq(chooseCardsReq.min, 2, 'min must be 2 when >=2 red cheers');
+        assertEq(chooseCardsReq.max, 2, 'max must be 2');
+        assert(sawOrder, 'must run orderCardsFlow for 2 cheers');
+        assertEq(p.archive.length, 2, '2 cheers remain in archive (r2, w1)');
+        assertEq(p.cheerDeck.length, 3, '2 cheers added to cheerDeck bottom');
+        assertEq(p.cheerDeck[1].id, 'r3', 'order respected (r3 first)');
+        assertEq(p.cheerDeck[2].id, 'r1', 'order respected (r1 second)');
+
+        // Decline confirm -> 0 returned
+        const eDecline = mkEngine(lib, registry);
+        eDecline.state.players[1].archive = [cheer('赤', 'd1'), cheer('赤', 'd2')];
+        drive(def.bloomEffect.run(new EffectContext(eDecline, 1, {})), (req) => {
+          if (req.kind === 'confirm') return false;
+          throw new Error(`Should not prompt after declining: ${req.kind}`);
+        });
+        assertEq(eDecline.state.players[1].archive.length, 2, 'archive untouched on decline');
+
+        // Only 1 red cheer -> min=1, max=1
+        const eOne = mkEngine(lib, registry);
+        const onlyR = cheer('赤', 'onlyR');
+        eOne.state.players[1].archive = [onlyR];
+        let oneReq = null;
+        drive(def.bloomEffect.run(new EffectContext(eOne, 1, {})), (req) => {
+          if (req.kind === 'confirm') return true;
+          if (req.kind === 'chooseCards') { oneReq = req; return [onlyR]; }
+          return undefined;
+        });
+        assertEq(oneReq.min, 1, 'min=1 when only 1 red cheer');
+        assertEq(oneReq.max, 1, 'max=1 when only 1 red cheer');
+        assertEq(eOne.state.players[1].archive.length, 0, 'only red cheer returned');
+      });
+
+      await test('hBP06-036/037/038 confirm exactly once on optional cheerDeckTop archive', () => {
+        const cases = [
+          ['hBP06-036', (d) => d.arts['お風呂上がりの幸せな時間'].run],
+          ['hBP06-037', (d) => d.arts['ずっと元気でいられますように…'].run],
+          ['hBP06-038', (d) => d.collabEffect.run],
+          ['hBP06-038', (d) => d.arts['では参る！'].run],
+        ];
+        for (const [num, getRun] of cases) {
+          const e = mkEngine(lib, registry);
+          const p = e.state.players[1];
+          const opp = e.state.players[0];
+          p.cheerDeck = [cheer('赤', `${num}_c`)];
+          p.archive = [mkCard(lib, 'hBP06-035')];
+          opp.center = mkHolomem(mkCard(lib, 'hBP07-008'));
+          let confirmCount = 0;
+          drive(getRun(registry.get(num))(new EffectContext(e, 1, {})), (req) => {
+            if (req.kind === 'confirm') { confirmCount++; return true; }
+            return firstNonSkip(req);
+          });
+          assertEq(confirmCount, 1, `${num} must emit exactly 1 confirm`);
+          assertEq(p.cheerDeck.length, 0, `${num} archived cheerDeck top`);
+        }
+      });
+
+      await test('hBP08-057 (フワワ) 木漏れ日のブランコ uses single chooseCards for multi-cheer move', () => {
+        const e = mkEngine(lib, registry);
+        const p = e.state.players[1];
+        const c1 = cheer('赤', 'f1');
+        const c2 = cheer('青', 'f2');
+        const c3 = cheer('白', 'f3');
+        const fuwawa = mkHolomem(mkCard(lib, 'hBP08-057'), [c1, c2]);
+        const other = mkHolomem(mkCard(lib, 'hBP08-015'), [c3]);
+        const mokoko = mkHolomem(mkCard(lib, 'hBP08-034'), []);
+        p.center = mokoko;
+        p.collab = fuwawa;
+        p.back = [other];
+        const ctx = new EffectContext(e, 1, { sourceCard: fuwawa.stack[0], sourceHolomem: fuwawa });
+        let ccReq = null;
+        drive(registry.get('hBP08-057').collabEffect.run(ctx), (req) => {
+          if (req.kind === 'chooseHolomem') return firstNonSkip(req);
+          if (req.kind === 'chooseCards') { ccReq = req; return [c1, c3]; }
+          throw new Error(`Unexpected prompt: ${req.kind}`);
+        });
+        assert(ccReq, 'must emit chooseCards');
+        assertEq(ccReq.min, 0, 'min 0 (好きな枚数)');
+        assertEq(ccReq.max, 3, 'max 3 (all movable cheers)');
+        assertEq(mokoko.cheers.length, 2, '2 cheers moved to Mokoko in one shot');
+        assertEq(fuwawa.cheers.length, 1, 'c2 stayed on Fuwawa');
+        assertEq(other.cheers.length, 0, 'c3 moved from other');
+      });
+
+      await test('hBP08-059 (フワワ) ふわふわバウンダリースパナー uses single chooseCards for red cheers', () => {
+        const e = mkEngine(lib, registry);
+        const p = e.state.players[1];
+        const r1 = cheer('赤', 'red1');
+        const r2 = cheer('赤', 'red2');
+        const b1 = cheer('青', 'blue1');
+        const fuwawa = mkHolomem(mkCard(lib, 'hBP08-059'), [r1, r2, b1]);
+        const mokoko = mkHolomem(mkCard(lib, 'hBP08-034'), []);
+        p.center = fuwawa;
+        p.back = [mokoko];
+        const ctx = new EffectContext(e, 1, { sourceCard: fuwawa.stack[0], sourceHolomem: fuwawa });
+        let ccReq = null;
+        drive(registry.get('hBP08-059').arts['ふわふわバウンダリースパナー'].run(ctx), (req) => {
+          if (req.kind === 'confirm') return true;
+          if (req.kind === 'chooseHolomem') return firstNonSkip(req);
+          if (req.kind === 'chooseCards') { ccReq = req; return [r1, r2]; }
+          throw new Error(`Unexpected prompt: ${req.kind}`);
+        });
+        assert(ccReq, 'must emit chooseCards');
+        assertEq(ccReq.min, 0, 'min 0');
+        assertEq(ccReq.max, 2, 'only red cheers selectable');
+        assertEq(mokoko.cheers.length, 2, 'both red cheers moved to Mokoko');
+        assertEq(fuwawa.cheers.length, 1, 'blue cheer stayed');
+      });
+
+      await test('Mandatory vs Optional spot checks across hBP06/07/08', () => {
+        // hBP06-064 (Q530): after discarding 2 hand cards, recoverArchiveToHand is mandatory (no skip)
+        {
+          const e = mkEngine(lib, registry);
+          const p = e.state.players[1];
+          p.oshi = mkCard(lib, 'hBP06-007');
+          p.hand = [mkCard(lib, 'hBP06-061'), mkCard(lib, 'hBP06-062')];
+          p.archive = [mkCard(lib, 'hBP03-110'), mkCard(lib, 'hBP03-110')];
+          let recSkips = [];
+          drive(registry.get('hBP06-064').collabEffect.run(new EffectContext(e, 1, {})), (req) => {
+            if (req.kind === 'confirm') return true;
+            if (req.kind === 'chooseCards') {
+              if ((req.title || '').startsWith('手札に戻す〈ろぼさー〉')) {
+                recSkips.push(req.min < Math.min(2, p.archive.length));
+                return req.buildOptions().slice(0, req.min).map((o) => o.value);
+              }
+              return req.buildOptions().slice(0, req.max).map((o) => o.value);
+            }
+            if (req.kind === 'chooseCard') {
+              if ((req.title || '').startsWith('手札に戻す〈ろぼさー〉')) recSkips.push(hasSkip(req));
+              return firstNonSkip(req);
+            }
+            return firstNonSkip(req);
+          });
+          assert(recSkips.length >= 1, 'should prompt recovering roboser');
+          assert(recSkips.every((s) => s === false), 'hBP06-064 roboser recovery MUST be mandatory (Q530)');
+          assertEq(p.archive.filter((c) => c.name === 'ろぼさー').length, 0, 'both roboser cards recovered');
+        }
+
+        // hBP07-003 (Q582): 神札の導き mandatory (no skip)
+        {
+          const e = mkEngine(lib, registry);
+          e.state.players[1].deck = [mkCard(lib, 'hBP07-008'), mkCard(lib, 'hBP07-009')];
+          let sawSkip = null;
+          drive(registry.get('hBP07-003').oshiSkill.run(new EffectContext(e, 1, {})), (req) => {
+            if (req.kind === 'chooseCard' || req.kind === 'chooseCards') {
+              sawSkip = req.kind === 'chooseCards' ? req.min === 0 : hasSkip(req);
+              return req.kind === 'chooseCards' ? [req.buildOptions()[0].value] : firstNonSkip(req);
+            }
+            return firstNonSkip(req);
+          });
+          assertEq(sawSkip, false, 'hBP07-003 神札の導き MUST be mandatory (Q582)');
+        }
+
+        // hBP07-021: recoverArchiveToAttach mandatory (no skip)
+        {
+          const e = mkEngine(lib, registry);
+          const p = e.state.players[1];
+          p.center = mkHolomem(mkCard(lib, 'hBP07-015'));
+          p.archive = [mkCard(lib, 'hBP07-105')];
+          let sawSkip = null;
+          drive(registry.get('hBP07-021').bloomEffect.run(new EffectContext(e, 1, { sourceHolomem: p.center })), (req) => {
+            if (req.kind === 'chooseCard') { sawSkip = hasSkip(req); return firstNonSkip(req); }
+            return firstNonSkip(req);
+          });
+          assertEq(sawSkip, false, 'hBP07-021 attach MUST be mandatory');
+        }
+
+        // hBP07-044: recoverArchiveToHand optional (skip allowed)
+        {
+          const e = mkEngine(lib, registry);
+          const p = e.state.players[1];
+          p.archive = [mkCard(lib, 'hBP07-091')];
+          let sawSkip = null;
+          drive(registry.get('hBP07-044').arts['スタッフファーストです！'].run(new EffectContext(e, 1, {})), (req) => {
+            if (req.kind === 'chooseCard') { sawSkip = hasSkip(req); return null; }
+            return firstNonSkip(req);
+          });
+          assertEq(sawSkip, true, 'hBP07-044 staff recovery MUST be optional');
+        }
+
+        // hBP07-105 (BAZO): recoverArchiveToHand mandatory (no skip)
+        {
+          const e = mkEngine(lib, registry);
+          const p = e.state.players[1];
+          p.center = mkHolomem(mkCard(lib, 'hBP07-015'));
+          p.archive = [mkCard(lib, 'hBP07-108')];
+          let sawSkip = null;
+          drive(registry.get('hBP07-105').triggers.onArtsUse(new EffectContext(e, 1, { sourceHolomem: p.center })), (req) => {
+            if (req.kind === 'chooseCard') { sawSkip = hasSkip(req); return firstNonSkip(req); }
+            return firstNonSkip(req);
+          });
+          assertEq(sawSkip, false, 'hBP07-105 fan recovery MUST be mandatory');
+        }
+
+        // hBP08-039: single chooseCards for blue cheers
+        {
+          const e = mkEngine(lib, registry);
+          const p = e.state.players[1];
+          const b1 = cheer('青', 'b1');
+          const b2 = cheer('青', 'b2');
+          const mokoko = mkHolomem(mkCard(lib, 'hBP08-039'), [b1, b2]);
+          const fuwawa = mkHolomem(mkCard(lib, 'hBP08-055'), []);
+          p.center = mokoko;
+          p.back = [fuwawa];
+          let ccReq = null;
+          drive(registry.get('hBP08-039').arts['もこもこバウンティハンター'].run(new EffectContext(e, 1, { sourceHolomem: mokoko })), (req) => {
+            if (req.kind === 'confirm') return true;
+            if (req.kind === 'chooseCards') { ccReq = req; return [b1, b2]; }
+            return firstNonSkip(req);
+          });
+          assert(ccReq && ccReq.min === 0 && ccReq.max === 2, 'hBP08-039 must emit chooseCards(0..2)');
+          assertEq(fuwawa.cheers.length, 2, 'moved both blue cheers');
+        }
+
+        // hBP08-098: lookTopDeckAndPick upTo:false min:2 max:2
+        {
+          const e = mkEngine(lib, registry);
+          e.state.players[1].deck = [mkCard(lib, 'hBP08-015'), mkCard(lib, 'hBP08-016'), mkCard(lib, 'hBP08-018'), mkCard(lib, 'hBP08-019')];
+          let pickSkips = [];
+          drive(registry.get('hBP08-098').support.run(new EffectContext(e, 1, {})), (req) => {
+            if (req.kind === 'chooseCards') { pickSkips.push(req.min === 0); return req.buildOptions().slice(0, 2).map((o) => o.value); }
+            if (req.kind === 'chooseCard') { pickSkips.push(hasSkip(req)); return firstNonSkip(req); }
+            return firstNonSkip(req);
+          });
+          assert(pickSkips.length >= 1 && pickSkips.every((s) => s === false), 'hBP08-098 MUST be mandatory 2 picks');
+        }
+
+        // hBP08-106 (GuyRyS) & hBP08-109 (ルイ友): moveCheers mandatory (no skip)
+        for (const [num, hostNum, col] of [['hBP08-106', 'hBP08-008', '白'], ['hBP08-109', 'hBP08-061', '紫']]) {
+          const e = mkEngine(lib, registry);
+          e.state.turnPlayer = 0; // opponent turn
+          const p = e.state.players[1];
+          const h = mkHolomem(mkCard(lib, hostNum), [cheer(col, `ch_${num}`)]);
+          const other = mkHolomem(mkCard(lib, 'hBP08-015'), []);
+          p.center = h;
+          p.back = [other];
+          let sawSkip = null;
+          drive(registry.get(num).triggers.onDown(new EffectContext(e, 1, { sourceHolomem: h })), (req) => {
+            if (req.kind === 'chooseCard') { sawSkip = hasSkip(req); return firstNonSkip(req); }
+            return firstNonSkip(req);
+          });
+          assertEq(sawSkip, false, `${num} moveCheers MUST be mandatory`);
+          assertEq(other.cheers.length, 1, `${num} moved cheer to other`);
+        }
+      });
+
+      // Render results
+      const ul = document.getElementById('results');
+      for (const r of results) {
+        const li = document.createElement('li');
+        li.className = r.ok ? 'pass' : 'fail';
+        li.textContent = r.ok ? `PASS: ${r.name}` : `FAIL: ${r.name} — ${r.error}`;
+        ul.appendChild(li);
+      }
+      const summary = document.getElementById('summary');
+      const passed = results.length - failed.length;
+      summary.textContent = `${passed}/${results.length} PASS` + (failed.length ? ` (${failed.length} FAIL)` : ' (ALL PASS)');
+      summary.className = failed.length ? 'fail' : 'pass';
+      document.body.dataset.done = '1';
+      document.body.dataset.failed = String(failed.length);
+    }
+
+    main().catch((e) => {
+      document.getElementById('summary').textContent = `FATAL: ${e?.stack || e}`;
+      document.getElementById('summary').className = 'fail';
+      document.body.dataset.done = '1';
+      document.body.dataset.failed = '999';
+    });
+  </script>
+</body>
+</html>

@@ -6,7 +6,6 @@ export default {
     *run(ctx) {
       const key = 'hBP10-075:bloom:どんどん届けちゃいますよ？';
       if (ctx.oncePerTurnUsed(key)) return;
-      ctx.markOncePerTurn(key);
       if (ctx.opponent.cheerDeck.length === 0 || ctx.holomems('opp').length === 0) return;
       const ok = yield ctx.confirm('相手のエールデッキの上から1枚を相手のホロメンに送り、特殊ダメージ30を与えますか？', '送る', '送らない');
       if (!ok) return;
@@ -15,6 +14,7 @@ export default {
         title: 'エールを送り特殊ダメージ30を与える相手ホロメンを選択',
       });
       if (!entry) return;
+      ctx.markOncePerTurn(key);
       const sent = ctx.sendCheersFromCheerDeckTop(entry.holomem, { count: 1, side: 'opp' });
       if (sent.length > 0) yield* ctx.dealSpecialDamage(entry, 30);
     },

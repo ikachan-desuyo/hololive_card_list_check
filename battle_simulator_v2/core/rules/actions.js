@@ -289,7 +289,7 @@ export function mainActions(engine) {
     const ctx = supportDef ? new EffectContext(engine, idx, { sourceCard: c }) : null;
     if (c.limited) {
       const overCap = (p.limitedPlayedThisTurn || 0) >= limitedCap(engine, idx);
-      const isFirstTurnGoingFirst = s.turn === 1 && idx === s.firstPlayer;
+      const isFirstTurnGoingFirst = s.firstPlayer != null && idx === s.firstPlayer && s.turn === 1;
       const allowFirst = !!(isFirstTurnGoingFirst && (
         typeof supportDef?.allowFirstTurn === 'function'
           ? supportDef.allowFirstTurn(ctx)
@@ -835,18 +835,37 @@ export function executeMainAction(engine, action) {
         .sort((a, b) => (a === COLORLESS ? 1 : 0) - (b === COLORLESS ? 1 : 0));
       const backIndex = action.backIndex;
       const payAndSwap = function* (ctx) {
-        for (const color of cost) {
-          const candidates = color === COLORLESS
-            ? [...center.cheers]
-            : center.cheers.filter((c) => engine._cheerEffectiveColors(center, c, s.turnPlayer).has(color));
-          const pool = candidates.length > 0 ? candidates : [...center.cheers];
-          if (pool.length === 0) return;
-          const cheer = yield ctx.chooseCard({
-            cards: pool,
-            title: `バトンタッチ: アーカイブするエールを選択（コスト: ${color}）`,
+        const allWeightOne = center.cheers.every((ch) => (
+          ctx.engine.effects?.cheerCountMultiplier
+            ? (ctx.engine.effects.cheerCountMultiplier(center, s.turnPlayer, ch) || 1) === 1
+            : true
+        ));
+        if (cost.length > 1 && allWeightOne && center.cheers.length >= cost.length) {
+          const picked = yield ctx.chooseCards({
+            cards: [...center.cheers],
+            count: cost.length,
+            title: `バトンタッチ: アーカイブするエールを${cost.length}枚選択（コスト: ${cost.join('＋')}）`,
+            intent: 'discard',
+            validateSelection: (cheers) => ctx.engine._canPayCheers(cheers, cost, center, s.turnPlayer),
           });
-          if (!cheer) return;
-          yield* ctx.archiveCheer(center, cheer, { ability: false });
+          if (!picked || picked.length < cost.length) return;
+          for (const cheer of picked) {
+            yield* ctx.archiveCheer(center, cheer, { ability: false });
+          }
+        } else {
+          for (const color of cost) {
+            const candidates = color === COLORLESS
+              ? [...center.cheers]
+              : center.cheers.filter((c) => engine._cheerEffectiveColors(center, c, s.turnPlayer).has(color));
+            const pool = candidates.length > 0 ? candidates : [...center.cheers];
+            if (pool.length === 0) return;
+            const cheer = yield ctx.chooseCard({
+              cards: pool,
+              title: `バトンタッチ: アーカイブするエールを選択（コスト: ${color}）`,
+            });
+            if (!cheer) return;
+            yield* ctx.archiveCheer(center, cheer, { ability: false });
+          }
         }
         const back = p.back.splice(backIndex, 1)[0];
         const moved = p.center;

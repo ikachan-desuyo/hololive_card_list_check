@@ -242,6 +242,10 @@ export async function runTests() {
     p0.deck = [fakeCard({ kind: 'support', supportType: 'マスコット', name: 'M1' })];
     sawSkip = false;
     driveScript(defs['hSD14-001'].spOshiSkill.run(e._effectContext(0, {})), (req) => {
+      if (req.kind === 'chooseCards') {
+        sawSkip = req.min === 0 || !!req.allowEmpty;
+        return [];
+      }
       if (req.kind === 'chooseCard') sawSkip = req.buildOptions().some((o) => o.id === 'skip');
       return null;
     });

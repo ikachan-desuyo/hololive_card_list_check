@@ -774,7 +774,7 @@ export function compileSentence(s) {
     return { kind: 'archiveCheerTo', n: Number(m[4]), min: Number(m[3]), each: true, target, cheerFilter, optional: m[5] === 'れる' };
   }
   if ((m = /^自分のアーカイブのエール(\d+)～(\d+)枚をエールデッキに戻(す|せる)$/.exec(s))) {
-    return { kind: 'archiveCheerToCheerDeck', max: Number(m[2]), optional: m[3] === 'せる' };
+    return { kind: 'archiveCheerToCheerDeck', min: Number(m[1]), max: Number(m[2]), optional: m[3] === 'せる' };
   }
 
   // アーカイブからカードを手札に戻す
@@ -1182,6 +1182,7 @@ const RUNNERS = {
   *archiveCheerToCheerDeck(ctx, step) {
     yield* ctx.returnCheerToCheerDeckBottom({
       from: 'archive',
+      min: step.optional ? 0 : (step.min ?? 1),
       max: step.max,
       optional: step.optional,
     });
@@ -2020,8 +2021,9 @@ export function compileCard(card) {
         // ターン/推し条件のみのスキルや [ターンに1回] / DebutからBloomした時 は canUse でも事前ゲートし、
         // 条件外で《コラボエフェクト》ログや空トリガーが積まれないようにする。
         let slotCanUse = guard || null;
-        if (compiled.steps.length === 1 && compiled.steps[0].kind === 'conditional'
-            && STATIC_COND_KINDS.has(compiled.steps[0].cond.kind)) {
+        if (compiled.steps.length > 0 && compiled.steps[0].kind === 'conditional'
+            && STATIC_COND_KINDS.has(compiled.steps[0].cond.kind)
+            && compiled.steps.every((st) => st.kind === 'shuffleDeck' || st.kind === 'shuffleCheerDeck' || st === compiled.steps[0])) {
           const condMeta = compiled.steps[0].cond;
           slotCanUse = combineCanUse(slotCanUse, (ctx) => evalCondition(ctx, condMeta));
         }

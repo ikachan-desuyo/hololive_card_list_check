@@ -19,17 +19,27 @@ export default {
     *run(ctx) {
       const sentCount = new Map();
       const targets = [ctx.player.center, ctx.player.collab].filter(Boolean);
-      for (let i = 0; i < 3; i++) {
-        const cheers = ctx.player.archive.filter((c) => c.kind === 'cheer');
+      const cheers = ctx.player.archive.filter((c) => c.kind === 'cheer');
+      const maxCount = Math.min(3, targets.length * 2, cheers.length);
+      if (maxCount <= 0) return;
+      const picked = yield ctx.chooseCards({
+        cards: cheers,
+        count: maxCount,
+        title: `アーカイブから送るエールを選択（${maxCount}枚）`,
+        intent: 'gain',
+      });
+      if (!picked || picked.length === 0) return;
+      for (let i = 0; i < picked.length; i++) {
+        const cheer = picked[i];
         const dests = targets.filter((h) => (sentCount.get(h) || 0) < 2);
-        if (cheers.length === 0 || dests.length === 0) break;
-        const cheer = yield ctx.chooseCard({ cards: cheers, title: `アーカイブから送るエールを選択（残り${3 - i}枚）` });
-        if (!cheer) break;
-        const dest = yield ctx.chooseHolomem({
-          side: 'self',
-          filter: { only: dests },
-          title: 'エールを送るホロメンを選択（センター/コラボ・1人2枚まで）',
-        });
+        if (dests.length === 0) break;
+        const dest = dests.length === 1
+          ? { holomem: dests[0] }
+          : yield ctx.chooseHolomem({
+            side: 'self',
+            filter: { only: dests },
+            title: `${cheer.name} を送るホロメンを選択（センター/コラボ・1人2枚まで・${i + 1}/${picked.length}）`,
+          });
         if (!dest) break;
         ctx.removeFromArchive(cheer);
         ctx.attachCheer(cheer, dest.holomem);

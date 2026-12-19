@@ -6,13 +6,15 @@ export default {
     *run(ctx) {
       const key = 'hBP10-068:bloom:お金取るで？';
       if (ctx.oncePerTurnUsed(key)) return;
-      ctx.markOncePerTurn(key);
       const rec = yield* ctx.recoverArchiveToHand({
         match: { kind: 'holomen', allTags: ['FLOW', 'GLOW'] },
         count: 1,
         optional: true,
       });
-      if (rec.length > 0) ctx.draw(1, { side: 'opp' });
+      if (rec.length > 0) {
+        ctx.markOncePerTurn(key);
+        ctx.draw(1, { side: 'opp' });
+      }
     },
   },
   arts: {

@@ -119,6 +119,29 @@ function driveGen(gen, inputs = []) {
     let val = null;
     if (typeof inputs === 'function') {
       val = inputs(r.value, idx++);
+    } else if (r.value?.kind === 'chooseCards') {
+      if (idx < inputs.length) {
+        const next = inputs[idx++];
+        if (Array.isArray(next)) {
+          val = next;
+        } else {
+          const picked = [];
+          if (next != null) picked.push(next);
+          const maxPick = r.value.max ?? Infinity;
+          while (idx < inputs.length && picked.length < maxPick) {
+            const cand = inputs[idx++];
+            if (cand == null) break;
+            picked.push(cand);
+          }
+          val = picked;
+        }
+      } else if (r.value?.buildOptions) {
+        const opts = r.value.buildOptions().filter((o) => o.id !== 'skip' && o.id !== 'done');
+        const n = Math.max(r.value.min || 0, Math.min(opts.length, r.value.max || 1));
+        val = opts.slice(0, n).map((o) => o.value);
+      } else {
+        val = [];
+      }
     } else if (idx < inputs.length) {
       val = inputs[idx++];
     } else if (r.value?.buildOptions) {
@@ -380,7 +403,7 @@ export async function runEbSdTests() {
     const s11 = e._createHolomem(cloneCard(lib.getByNumber('hSD20-011'), 's11'), 0);
     s11.cheers = [makeCheer('青', 'b1'), makeCheer('青', 'b2')];
     const ctx11 = new EffectContext(e, 0, { sourceCard: s11.stack[0], sourceHolomem: s11 });
-    driveGen(reg.getArt('hSD20-011', '「ひらめき」担当').run(ctx11), [true, s11.cheers[0], s11.cheers[1], null]);
+    driveGen(reg.getArt('hSD20-011', '「ひらめき」担当').run(ctx11), [true, [s11.cheers[0], s11.cheers[1]]]);
     assertEq(ctx11.artBonus, 40, 'エール2枚アーカイブで+40');
     assertEq(s11.cheers.length, 0);
   });
@@ -495,7 +518,7 @@ export async function runEbSdTests() {
     const g1 = cloneCard(lib.getByNumber('hSD21-006'), 'gp1');
     const g2 = cloneCard(lib.getByNumber('hSD21-007'), 'gp2');
     p0.deck.unshift(g1, g2);
-    driveGen(reg.get('hSD21-003').collabEffect.run(new EffectContext(e, 0)), [g1, g2, g1]);
+    driveGen(reg.get('hSD21-003').collabEffect.run(new EffectContext(e, 0)), [[g1, g2], g1]);
     assert(p0.hand.includes(g1) && p0.archive.includes(g2), 'hSD21-003: 1枚手札・1枚アーカイブ');
 
     // hSD21-006: ダウン時エール1～2枚付け替え

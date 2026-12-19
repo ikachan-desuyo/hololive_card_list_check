@@ -267,12 +267,29 @@ export class EffectContext {
    *         const some  = yield ctx.chooseCards({ cards, min: 0, max: 3, title: '付け替えるエールを選択', intent: 'discard' });
    * intent は単一選択 chooseCard と同じ（'gain'｜'discard' 等。AIの選別に使う）。
    */
-  chooseCards({ cards, count = undefined, min = undefined, max = undefined, title, intent = undefined, deckSearch = undefined, displayCards = [] }) {
+  chooseCards({
+    cards,
+    count = undefined,
+    min = undefined,
+    max = undefined,
+    title,
+    intent = undefined,
+    deckSearch = undefined,
+    displayCards = [],
+    distinctBy = null,
+    validateSelection = null,
+    optional = false,
+    allowEmpty = undefined,
+    skipLabel = undefined,
+  }) {
     const n = cards.length;
     let lo = count != null ? count : (min != null ? min : 0);
     let hi = count != null ? count : (max != null ? max : n);
     lo = Math.max(0, Math.min(lo, n));
     hi = Math.max(lo, Math.min(hi, n));
+    // optional: true かつ min > 0 の時（例:「1～4枚戻せる」）は「0枚（戻さない）か min～max枚」を1画面で許可する
+    const effAllowEmpty = allowEmpty != null ? !!allowEmpty : (optional && lo > 0);
+    if (optional && min == null && count == null) lo = 0;
     // デッキサーチ（候補がデッキ由来）なら、単一選択 chooseCard と同様にデッキ全体を確認用に見せ、
     // 確認後シャッフルを保証する（複数選択でもデッキサーチのUX・ルールを維持する）。
     const deck = this.player.deck;
@@ -292,6 +309,10 @@ export class EffectContext {
       deckSearch: isDeckSearch,
       min: lo,
       max: hi,
+      distinctBy: distinctBy || null,
+      validateSelection: typeof validateSelection === 'function' ? validateSelection : null,
+      allowEmpty: effAllowEmpty,
+      skipLabel: skipLabel || (isDeckSearch ? '見つからなかったことにする' : '選ばない'),
       displayCards: displayCards.filter((c) => !cards.includes(c)),
       buildOptions: () => cards.map((c, i) => ({ id: `card_${i}`, label: c.name, card: c, value: c })),
     };

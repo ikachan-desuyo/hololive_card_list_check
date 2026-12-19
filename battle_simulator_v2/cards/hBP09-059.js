@@ -14,6 +14,7 @@ export default {
       if (!info || info.ownerIdx !== ctx.playerIdx) return;
       if (!ctx.nameIs(info.card, 'ムーナ・ホシノヴァ')) return;
       if (ctx.player.cheerDeck.length === 0) return;
+      if (ctx.findHolomems('self', { zone: 'back', excludeSelf: true, tag: 'ID1期生' }).length === 0) return;
       const key = 'hBP09-059:月の歌い手';
       yield* ctx.withOncePerTurn(key, function* () {
         const entry = yield ctx.chooseHolomem({

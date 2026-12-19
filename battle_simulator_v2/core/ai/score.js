@@ -15,6 +15,7 @@
 
 import { maxArtDmg, incomingDamageToCenter, unmetCost, cheerBudgetThisTurn, opponentExtraCheerProjection } from './evaluate.js';
 import { planLineBonus, planNeedsColor, gamePlanOf } from './gameplan.js';
+import { distinctKeyOf, isMultiSelectionValid } from '../effects/runner.js';
 
 /** 今のエールで撃てるアーツの最大実効火力（dmgBonus/枚数依存込み）。攻撃要員としての即戦力。 */
 function bestPayableEffDmg(engine, h, idx) {
@@ -702,14 +703,47 @@ function scoreEffect(engine, idx, pending, out) {
   if (kind === 'chooseCards') {
     const ms = pending.multiSelect || { min: 0, max: pending.options.length, selected: [] };
     const discard = req.intent === 'discard' || req.intent === 'sacrifice' || req.intent === 'returnToDeck';
+    const byId = new Map(pending.options.map((o) => [o.id, o.value]));
+    const pickedValues = ms.selected.map((id) => byId.get(id)).filter((v) => v !== undefined);
+    const usedKeys = ms.distinctBy
+      ? new Set(pickedValues.map((c) => distinctKeyOf(c, ms.distinctBy)).filter((k) => k !== null && k !== undefined))
+      : null;
+    const validNow = isMultiSelectionValid(ms, pending.options);
+    const needMore = !validNow && (ms.selected.length < ms.min || !!ms.validateSelection);
     const wantOf = (card) => {
       if (discard) return -cardGainValue(engine, idx, card, req.intent || 'discard') + cardDiscardBias(engine, idx, card);
       return cardGainValue(engine, idx, card, req.intent || 'gain');
     };
     for (const opt of pending.options) {
-      if (opt.confirm) { out[opt.id] = ms.selected.length >= ms.min ? 0 : -Infinity; continue; }
-      if (ms.selected.includes(opt.id) || ms.selected.length >= ms.max) { out[opt.id] = -Infinity; continue; }
-      out[opt.id] = wantOf(opt.card); // 正なら確定(0)より優先して選ぶ／満たしたら確定が勝つ
+      if (opt.id === 'skip') {
+        out[opt.id] = (ms.selected.length === 0 && (ms.min === 0 || ms.allowEmpty)) ? 0 : -Infinity;
+        continue;
+      }
+      if (opt.confirm) {
+        out[opt.id] = validNow ? 0 : -Infinity;
+        continue;
+      }
+      if (ms.selected.includes(opt.id) || ms.selected.length >= ms.max) {
+        out[opt.id] = -Infinity;
+        continue;
+      }
+      if (usedKeys) {
+        const k = distinctKeyOf(opt.value, ms.distinctBy);
+        if (k !== null && k !== undefined && usedKeys.has(k)) {
+          out[opt.id] = -Infinity;
+          continue;
+        }
+      }
+      if (typeof ms.validateSelection === 'function' && ms.selected.length + 1 === ms.max) {
+        if (!ms.validateSelection([...pickedValues, opt.value])) {
+          out[opt.id] = -Infinity;
+          continue;
+        }
+      }
+      const w = wantOf(opt.card);
+      // まだ必須条件（min や validateSelection）を満たしていない時は、負の価値のカードでも選べるよう最低スコアを底上げせず、
+      // 単純に最もマシな候補が選ばれるよう confirm(-Infinity) より大きく保つ
+      out[opt.id] = needMore ? w + 1000 : w;
     }
     return;
   }

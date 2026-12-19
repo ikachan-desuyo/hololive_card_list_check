@@ -37,13 +37,15 @@ export default {
       const chosen = [];
       for (const t of targets) {
         const pickCount = Math.min(2, t.holomem.cheers.length);
-        for (let i = 0; i < pickCount; i++) {
-          const avail = t.holomem.cheers.filter((c) => !chosen.some((x) => x.cheer === c));
-          if (avail.length === 0) break;
-          const cheer = avail.length === 1
-            ? avail[0]
-            : yield ctx.chooseCard({ cards: avail, title: `${t.top.name} から戻すエールを選択（${i + 1}/${pickCount}）` });
-          if (!cheer) break;
+        if (pickCount === 0) continue;
+        const picked = t.holomem.cheers.length <= pickCount
+          ? [...t.holomem.cheers]
+          : yield ctx.chooseCards({
+            cards: [...t.holomem.cheers],
+            count: pickCount,
+            title: `${t.top.name} から戻すエールを選択（${pickCount}枚）`,
+          });
+        for (const cheer of picked || []) {
           chosen.push({ cheer, holomem: t.holomem });
         }
       }

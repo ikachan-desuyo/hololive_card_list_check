@@ -7,6 +7,7 @@ export default {
     *run(ctx) {
       yield* ctx.searchCheerDeckAndSend({
         match: { kind: 'cheer' },
+        optional: false,
         title: 'エールデッキから送るエールを選択',
       });
     },

@@ -22,7 +22,7 @@ export default {
         const paid = yield* ctx.payCost({
           type: 'cheerDeckTop',
           count: 1,
-          optional: true,
+          optional: false,
           title: 'エールデッキの上から1枚をアーカイブしてデッキを1枚引きますか？',
         });
         if (paid.paid) {

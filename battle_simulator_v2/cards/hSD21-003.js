@@ -16,17 +16,17 @@ export default {
       const pool = [];
       ctx.player._deckViewedNeedsShuffle = true;
       try {
-        for (let i = 0; i < 2; i++) {
-          const cand = ctx.deckCards((c) => matchCard(ctx, c, { kind: 'holomen', hasGift: true, name: '熱千めら' }));
-          const card = yield ctx.chooseCard({
-            cards: cand,
-            title: `公開するギフトを持つ〈熱千めら〉を選択（${i + 1}/2）`,
-            optional: true,
-            skipLabel: '見つからなかったことにする',
-            deckSearch: true,
-            displayCards: [...ctx.player.deck],
-          });
-          if (!card) break;
+        const cand = ctx.deckCards((c) => matchCard(ctx, c, { kind: 'holomen', hasGift: true, name: '熱千めら' }));
+        const picked = yield ctx.chooseCards({
+          cards: cand,
+          min: 0,
+          max: 2,
+          title: '公開するギフトを持つ〈熱千めら〉を選択（最大2枚）',
+          deckSearch: true,
+          displayCards: [...ctx.player.deck],
+          intent: 'gain',
+        });
+        for (const card of picked || []) {
           ctx.removeFromDeck(card);
           ctx.flashReveal(card);
           ctx.player.revealed.push(card);

@@ -7,18 +7,20 @@ export default {
     zone: ['center'],
     *run(ctx) {
       if (!ctx.inSourceZone('center')) return;
+      if (ctx.player.hand.length === 0) return;
+      const toArchive = yield ctx.chooseCards({
+        cards: [...ctx.player.hand],
+        min: 0,
+        max: ctx.player.hand.length,
+        title: 'アーカイブする手札を選択（好きな枚数・任意）',
+        intent: 'discard',
+      });
+      if (!toArchive || toArchive.length === 0) return;
       let discarded = 0;
-      while (ctx.player.hand.length > 0) {
-        const card = yield ctx.chooseCard({
-          cards: [...ctx.player.hand],
-          title: `アーカイブする手札を選択（${discarded}枚アーカイブ済み・任意）`,
-          optional: true,
-          skipLabel: 'これ以上アーカイブしない',
-          intent: 'discard',
-        });
-        if (!card) break;
+      for (const card of toArchive) {
+        if (!ctx.player.hand.includes(card)) continue;
         yield* ctx.archiveHandCard(card);
-        discarded++;
+        if (!ctx.player.hand.includes(card)) discarded++;
       }
       if (discarded > 0) {
         yield* ctx.recoverArchiveToHand({

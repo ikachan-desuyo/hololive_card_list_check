@@ -124,67 +124,110 @@ function holomemEl(holomem, sideIdx, zone, index, hooks) {
   // 本体（一番上のカード）
   const main = cardEl(holomem.stack[0], { faceDown: holomem.faceDown }, hooks);
   main.classList.add('holomem-main');
-  main.style.zIndex = String(lower.length + 1);
+  main.style.zIndex = String(lower.length + 3);
   group.appendChild(main);
 
-  // 付いているエール（左下にコンパクトなファン状。はみ出し防止のため最大5枚＋超過+Nバッジ）
+  // 付いているエール（ホロメンの下側に横ファン表示: 色帯・イラスト・枚数をはっきり視認）
   const maxCheerShow = 5;
   const showCheers = holomem.cheers.slice(0, maxCheerShow);
-  showCheers.forEach((cheer, i) => {
-    const mini = el('div', 'mini-card cheer-mini', group);
-    if (cheer.imageUrl) {
-      const img = document.createElement('img');
-      img.src = cheer.imageUrl;
-      img.alt = cheer.name;
-      img.draggable = false;
-      mini.appendChild(img);
-    }
-    mini.style.left = `${-8 - i * 8}px`;
-    mini.style.bottom = `${-8 + i * 2}px`;
-    mini.style.transform = `rotate(${-6 - i * 4}deg)`;
-    mini.style.zIndex = String(-1 - i);
-    mini.dataset.preview = cheer.imageUrl || '';
-    mini.dataset.previewName = cheer.name;
-    if (hooks?.previewSummary) mini.dataset.previewSummary = hooks.previewSummary(cheer);
-  });
+  if (!holomem.faceDown && showCheers.length > 0) {
+    const cheerRow = el('div', 'cheer-fan', group);
+    cheerRow.style.zIndex = String(lower.length + 1);
+    const cheerCount = showCheers.length;
+    const step = cheerCount <= 1 ? 0 : Math.min(20, Math.round(78 / (cheerCount - 1)));
+    const totalW = 44 + step * Math.max(0, cheerCount - 1);
+    const startLeft = Math.round((92 - totalW) / 2);
+    showCheers.forEach((cheer, i) => {
+      const colorCls = CHEER_COLOR_CLASS[cheer.color] || 'color-colorless';
+      const mini = el('div', `mini-card cheer-mini ${colorCls}`, cheerRow);
+      if (cheer.imageUrl) {
+        const img = document.createElement('img');
+        img.src = cheer.imageUrl;
+        img.alt = cheer.name;
+        img.draggable = false;
+        mini.appendChild(img);
+      }
+      mini.style.left = `${startLeft + i * step}px`;
+      mini.style.zIndex = String(i + 1);
+      mini.dataset.preview = cheer.imageUrl || '';
+      mini.dataset.previewName = cheer.name;
+      if (cheer.number) mini.dataset.cardNumber = cheer.number;
+      if (hooks?.previewSummary) mini.dataset.previewSummary = hooks.previewSummary(cheer);
+      const cheerDetail = () => ({
+        title: `${cheer.name}（${holomem.stack[0].name} に装着中）`,
+        sections: [{ label: 'エール', cards: [cheer] }],
+      });
+      mini.addEventListener('contextmenu', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        hooks.onInspect(cheerDetail());
+      });
+      mini.addEventListener('click', (ev) => {
+        if (group.classList.contains('choice-target') || group.classList.contains('click-drop-ok')) return;
+        ev.stopPropagation();
+        hooks.onInspect(cheerDetail());
+      });
+    });
+  }
   if (holomem.cheers.length > maxCheerShow) {
     const more = el('div', 'badge cheers-more', group);
     more.textContent = `+${holomem.cheers.length - maxCheerShow}`;
     more.title = `エール合計 ${holomem.cheers.length}枚`;
-    more.style.zIndex = String(lower.length + 4);
+    more.style.zIndex = String(lower.length + 7);
   }
   if (!holomem.faceDown && holomem.cheers.length > 0) {
-    renderCheerSummary(holomem.cheers, group, lower.length + 5);
+    renderCheerSummary(holomem.cheers, group, lower.length + 7);
   }
 
-  // 付いているサポート（ツール/マスコット/ファン: 右下にコンパクトなファン状＋種別ミニアイコン＋4枚超+Nバッジ）
+  // 付いているサポート（ツール/マスコット/ファン: 右横にイラスト上部と種別アイコンがしっかり見えるサイズで並べて覗かせる）
   const maxAttachShow = 4;
-  holomem.attachments.slice(0, maxAttachShow).forEach((att, i) => {
-    const mini = el('div', 'mini-card attach-mini', group);
-    if (att.imageUrl) {
-      const img = document.createElement('img');
-      img.src = att.imageUrl;
-      img.alt = att.name;
-      img.draggable = false;
-      mini.appendChild(img);
-    }
-    const kindIcon = ATTACH_TYPE_ICON[att.supportType] || '📎';
-    const iconEl = el('span', 'attach-type-icon', mini);
-    iconEl.textContent = kindIcon;
-    iconEl.title = `${att.supportType || 'サポート'}: ${att.name}`;
-    mini.style.right = `${-8 - i * 8}px`;
-    mini.style.bottom = `${-8 + i * 2}px`;
-    mini.style.transform = `rotate(${6 + i * 4}deg)`;
-    mini.style.zIndex = String(-1 - i);
-    mini.dataset.preview = att.imageUrl || '';
-    mini.dataset.previewName = att.name;
-    if (hooks?.previewSummary) mini.dataset.previewSummary = hooks.previewSummary(att);
-  });
+  if (!holomem.faceDown && holomem.attachments.length > 0) {
+    const attachRow = el('div', 'attach-fan', group);
+    attachRow.style.zIndex = String(lower.length + 2);
+    holomem.attachments.slice(0, maxAttachShow).forEach((att, i) => {
+      const mini = el('div', 'mini-card attach-mini', attachRow);
+      if (att.imageUrl) {
+        const img = document.createElement('img');
+        img.src = att.imageUrl;
+        img.alt = att.name;
+        img.draggable = false;
+        mini.appendChild(img);
+      }
+      const kindIcon = ATTACH_TYPE_ICON[att.supportType] || '📎';
+      const iconEl = el('span', 'attach-type-icon', mini);
+      iconEl.textContent = kindIcon;
+      iconEl.title = `${att.supportType || 'サポート'}: ${att.name}`;
+      mini.style.left = `${i * 22}px`;
+      mini.style.top = `${i * 8}px`;
+      mini.style.zIndex = String(maxAttachShow - i);
+      mini.dataset.preview = att.imageUrl || '';
+      mini.dataset.previewName = att.name;
+      if (att.number) mini.dataset.cardNumber = att.number;
+      if (hooks?.previewSummary) mini.dataset.previewSummary = hooks.previewSummary(att);
+      const attDetail = () => ({
+        title: `${att.name}〔${att.supportType || 'サポート'}〕`,
+        sections: [
+          { label: `${att.supportType || 'サポート'}（${holomem.stack[0].name} に装着中）`, cards: [att] },
+        ],
+      });
+      mini.addEventListener('contextmenu', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        hooks.onInspect(attDetail());
+      });
+      mini.addEventListener('click', (ev) => {
+        // 選択モード（choice-target / click-drop-ok）中はホストのクリック選択を優先する
+        if (group.classList.contains('choice-target') || group.classList.contains('click-drop-ok')) return;
+        ev.stopPropagation();
+        hooks.onInspect(attDetail());
+      });
+    });
+  }
   if (holomem.attachments.length > maxAttachShow) {
     const moreAtt = el('div', 'badge attach-more', group);
     moreAtt.textContent = `+${holomem.attachments.length - maxAttachShow}`;
     moreAtt.title = `装着サポート合計 ${holomem.attachments.length}枚`;
-    moreAtt.style.zIndex = String(lower.length + 4);
+    moreAtt.style.zIndex = String(lower.length + 7);
   }
 
   // HPバッジ（残りHP/最大HP＋細いカラーHPゲージバー。無傷でも常に表示する）

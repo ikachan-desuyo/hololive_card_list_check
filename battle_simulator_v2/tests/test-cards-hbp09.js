@@ -122,6 +122,9 @@ function driveGen(gen, inputs = []) {
     let val = null;
     if (i < inputs.length) {
       val = inputs[i++];
+    } else if (req?.kind === 'chooseCards' && req?.buildOptions) {
+      const opts = req.buildOptions().filter((o) => o.id !== 'skip' && o.id !== 'done');
+      val = opts.slice(0, req.max ?? req.min ?? 1).map((o) => o.value);
     } else if (req?.buildOptions) {
       const opts = req.buildOptions();
       val = opts[0]?.value ?? null;

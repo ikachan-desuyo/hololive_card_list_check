@@ -7,6 +7,7 @@ export default {
     *run(ctx) {
       yield* ctx.recoverArchiveToAttach({
         match: { supportType: 'ツール' },
+        optional: true,
         title: 'ホロメンに付けるアーカイブのツールを選択（任意）',
       });
     },

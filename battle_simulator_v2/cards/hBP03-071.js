@@ -9,6 +9,8 @@ export default {
       *run(ctx) {
         const self = ctx.sourceHolomem;
         if (!self) return;
+        const ok = yield ctx.confirm('相手と勝敗が決まるまでじゃんけんをしますか？（勝った時、このターン赤特攻+30）');
+        if (!ok) return;
         let won = false;
         for (let round = 0; round < 30; round++) {
           const myHand = yield {

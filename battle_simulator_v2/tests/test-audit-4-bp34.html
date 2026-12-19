@@ -320,7 +320,14 @@
       e.state.players[0].center = towa;
       e.state.players[1].center = makeHolomem(e, cloneFromLib('hBP03-009'), { cheers: [] });
       const ctx54 = new EffectContext(e, 0, { sourceCard: towa.stack[0], sourceHolomem: towa });
-      runGen(reg.get('hBP03-054').arts['大爆発させちゃうぜ！'].run(ctx54), (req) => req.kind === 'confirm' ? true : req.buildOptions()[0].value);
+      runGen(reg.get('hBP03-054').arts['大爆発させちゃうぜ！'].run(ctx54), (req) => {
+        if (req.kind === 'confirm') return true;
+        if (req.kind === 'chooseCards') {
+          const opts = req.buildOptions().filter((o) => o.id !== 'skip' && o.id !== 'done');
+          return opts.slice(0, req.max ?? opts.length).map((o) => o.value);
+        }
+        return req.buildOptions()[0].value;
+      });
       assert(towa.cheers.length === 0, 'hBP03-054 paid 4 purple cheers even with 0 opp cheers');
     });
 

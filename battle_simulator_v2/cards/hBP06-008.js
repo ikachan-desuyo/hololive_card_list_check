@@ -1,5 +1,6 @@
 /** 夏色まつり (hBP06-008) 推しホロメン */
 import { nameIs } from '../core/effects/matchers.js';
+import { KnowledgeTracker } from '../core/knowledge.js';
 
 export default {
   number: 'hBP06-008',
@@ -23,7 +24,39 @@ export default {
       const value = yield* ctx.rollDice();
       const life = ctx.player.life.length;
       if (value >= life) {
-        yield* ctx.searchDeckToHand({ count: 1, title: 'デッキから手札に加えるカードを選択' });
+        const picked = [];
+        const p = ctx.player;
+        p._deckViewedNeedsShuffle = true;
+        try {
+          if (p.deck.length > 0) {
+            const card = yield ctx.chooseCard({
+              cards: ctx.deckCards(() => true),
+              title: 'デッキから手札に加えるカードを選択',
+              optional: false,
+              deckSearch: true,
+              displayCards: [...p.deck],
+              intent: 'gain',
+            });
+            if (card) {
+              ctx.removeFromDeck(card);
+              ctx.flashReveal(card);
+              ctx.addToHand(card, { reveal: true });
+              picked.push(card);
+            }
+          }
+        } finally {
+          ctx.shuffleDeck({ _skipKnowledge: true });
+          if (ctx.engine.state?.knowledge) {
+            KnowledgeTracker.notifyDeckSearch(ctx.engine.state.knowledge, {
+              ownerIdx: ctx.playerIdx,
+              picked,
+              dest: 'hand',
+              reveal: true,
+              remainingDeck: p.deck,
+              oppHandLength: p.hand.length,
+            });
+          }
+        }
       }
       if (value <= life) ctx.millToHoloPower(1);
     },

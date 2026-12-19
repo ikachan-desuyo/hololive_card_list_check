@@ -5,18 +5,20 @@ export default {
   oshiSkill: {
     name: '鬼閻魔',
     *run(ctx) {
-      const [first] = ctx.archiveCheerDeckTop(1);
-      if (!first) return;
-      ctx.flashReveal(first);
-      let archived = 1;
-      if (ctx.player.cheerDeck.length > 0 && (yield ctx.confirm('エールデッキの上からもう1枚アーカイブしますか？（合計2枚 → 2ドロー）', 'もう1枚アーカイブする', '1枚だけにする'))) {
-        const [second] = ctx.archiveCheerDeckTop(1);
-        if (second) {
-          ctx.flashReveal(second);
-          archived++;
-        }
-      }
-      ctx.draw(archived);
+      const max = Math.min(2, ctx.player.cheerDeck.length);
+      if (max === 0) return;
+      const declared = max === 1
+        ? 1
+        : yield {
+          kind: 'choose',
+          player: ctx.playerIdx,
+          title: 'エールデッキの上から何枚アーカイブしますか？（アーカイブ1枚につき1ドロー）',
+          buildOptions: () => Array.from({ length: max }, (_, i) => ({ id: `n_${i + 1}`, label: `${i + 1}枚`, value: i + 1 })),
+        };
+      if (!declared) return;
+      const archived = ctx.archiveCheerDeckTop(declared);
+      for (const c of archived) ctx.flashReveal(c);
+      if (archived.length > 0) ctx.draw(archived.length);
     },
   },
   spOshiSkill: {

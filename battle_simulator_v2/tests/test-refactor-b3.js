@@ -126,6 +126,7 @@ function optsOf(req) {
   return typeof req?.buildOptions === 'function' ? req.buildOptions() : [];
 }
 function isOptionalReq(req) {
+  if (req?.kind === 'chooseCards') return req.min === 0 || !!req.allowEmpty;
   return optsOf(req).some((o) => o.id === 'skip');
 }
 function cardsOfReq(req) {
@@ -386,14 +387,18 @@ export async function runRefactorB3Tests() {
     assertEq(shuffles, 1, 'hBP05-005 Q751 shuffle on 0 candidates');
     assert(r005.yielded.some((r) => r.kind === 'chooseCard'), 'hBP05-005 yielded chooseCard');
 
-    // hBP06-008: oshiSkill optional search + Q751 when dice >= life
+    // hBP06-008: oshiSkill unconditional mandatory search (optional: false) + Q751 when dice >= life
     shuffles = 0;
     const ctx008 = e._effectContext(0, {});
     ctx008.rollDice = function* () { return 6; };
-    driveGen(loadedDefs.get('hBP06-008').oshiSkill.run(ctx008), (req) => {
-      if (req.kind === 'chooseCard') assert(isOptionalReq(req), 'hBP06-008 must be optional');
+    const r008 = driveGen(loadedDefs.get('hBP06-008').oshiSkill.run(ctx008), (req) => {
+      if (req.kind === 'chooseCard') {
+        assert(!isOptionalReq(req), 'hBP06-008 unconditional search must be mandatory (optional: false)');
+        return cardsOfReq(req)[0];
+      }
       return undefined;
     });
+    assert(r008.yielded.some((r) => r.kind === 'chooseCard'), 'hBP06-008 yielded chooseCard');
     assertEq(shuffles, 1, 'hBP06-008 Q751 shuffle');
 
     // hBP06-001: Q1/Q204/Q755 — canUse撤去で空デッキでも宣言可、AIは aiSkip で判定
@@ -474,14 +479,33 @@ export async function runRefactorB3Tests() {
     assertEq(p0.holoPower.length, 2, 'hBP06-014 holoPower count preserved');
     assertEq(p0.hand.length, 1, 'hBP06-014 hand count preserved');
 
-    // hBP06-037 returnCheerToCheerDeckBottom optional
-    p0.archive = [makeCheer('赤', 'ar1')];
+    // hBP06-037 returnCheerToCheerDeckBottom: confirm to decline, or single chooseCards batch pick
+    const r37a = makeCheer('赤', 'ar1');
+    const r37b = makeCheer('赤', 'ar2');
+    p0.archive = [r37a, r37b];
     p0.cheerDeck = [];
+    let sawConfirm37 = false;
     driveGen(loadedDefs.get('hBP06-037').bloomEffect.run(e._effectContext(0, {})), (req) => {
-      assert(isOptionalReq(req), 'hBP06-037 must be optional');
-      return undefined;
+      assertEq(req.kind, 'confirm', 'hBP06-037 must ask confirm first');
+      sawConfirm37 = true;
+      return false;
     });
-    assertEq(p0.archive.length, 1, 'hBP06-037 skipped keeps cheer in archive');
+    assert(sawConfirm37, 'hBP06-037 yielded confirm');
+    assertEq(p0.archive.length, 2, 'hBP06-037 declined keeps cheers in archive');
+    let chooseCards37Count = 0;
+    driveGen(loadedDefs.get('hBP06-037').bloomEffect.run(e._effectContext(0, {})), (req) => {
+      if (req.kind === 'confirm') return true;
+      if (req.kind === 'chooseCards') {
+        chooseCards37Count++;
+        assertEq(req.min, 2, 'hBP06-037 chooseCards min');
+        assertEq(req.max, 2, 'hBP06-037 chooseCards max');
+        return cardsOfReq(req).slice(0, 2);
+      }
+      return defaultPick(req);
+    });
+    assertEq(chooseCards37Count, 1, 'hBP06-037 uses single chooseCards modal');
+    assertEq(p0.archive.length, 0, 'hBP06-037 moved 2 cheers from archive');
+    assertEq(p0.cheerDeck.length, 2, 'hBP06-037 returned 2 cheers to cheerDeck bottom');
 
     // hBP06-055 sendCheerFromArchive side: 'opp'
     const shion = cloneCard(lib, 'hBP06-006');

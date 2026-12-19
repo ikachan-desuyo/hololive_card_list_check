@@ -13,10 +13,9 @@ export default {
     *run(ctx) {
       const key = 'hBP10-056:bloom:8の段言ってみて';
       if (ctx.oncePerTurnUsed(key)) return;
+      if (effectiveBatonColorless(ctx.engine, ctx.opponent.center, 1 - ctx.playerIdx) < 3) return;
       ctx.markOncePerTurn(key);
-      if (effectiveBatonColorless(ctx.engine, ctx.opponent.center, 1 - ctx.playerIdx) >= 3) {
-        yield* ctx.dealSpecialDamageTo({ target: null, amount: 20 });
-      }
+      yield* ctx.dealSpecialDamageTo({ target: null, amount: 20 });
     },
   },
   ai: { roleTags: ['removal', 'disrupt'], synergyWith: { names: ['水宮枢'], tags: ['FLOW', 'GLOW'] } },

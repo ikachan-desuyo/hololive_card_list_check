@@ -34,6 +34,10 @@ function playerOf(ctx, side = 'self') {
   return { idx, player: ctx.engine.state.players[idx] };
 }
 
+function toList(v) {
+  return Array.isArray(v) ? v : (v != null ? [v] : []);
+}
+
 function resolveRange({ count = 1, min, max, upTo = false } = {}) {
   const hi = max != null ? max : count;
   const lo = min != null ? min : (upTo ? 0 : hi);
@@ -129,22 +133,45 @@ export function* searchDeckToHand(ctx, opts = {}) {
   const p = ctx.player;
   p._deckViewedNeedsShuffle = true;
   try {
-    for (let i = 0; i < max; i++) {
-      const candidates = deckCandidates(ctx, p, match, pickedKeys, distinctBy);
-      const card = yield ctx.chooseCard({
+    if (max > 1) {
+      const candidates = deckCandidates(ctx, p, match, null, null);
+      const chosen = yield ctx.chooseCards({
         cards: candidates,
-        title: max > 1 ? `${title}（${i + 1}/${max}）` : title,
-        optional: true,
-        skipLabel: i >= min ? skipLabel : '見つからなかったことにする',
+        min: 0,
+        max,
+        distinctBy,
         deckSearch: true,
         displayCards: [...p.deck],
+        title: `${title}（0〜${max}枚）`,
+        intent: 'gain',
+        skipLabel,
       });
-      if (!card) break;
-      ctx.removeFromDeck(card);
-      if (distinctBy) pickedKeys.add(cardDistinctKey(card, distinctBy));
-      if (reveal) ctx.flashReveal(card);
-      ctx.addToHand(card, { reveal, _skipKnowledge: true });
-      picked.push(card);
+      for (const card of toList(chosen)) {
+        if (!card) continue;
+        ctx.removeFromDeck(card);
+        if (distinctBy) pickedKeys.add(cardDistinctKey(card, distinctBy));
+        if (reveal) ctx.flashReveal(card);
+        ctx.addToHand(card, { reveal, _skipKnowledge: true });
+        picked.push(card);
+      }
+    } else {
+      for (let i = 0; i < max; i++) {
+        const candidates = deckCandidates(ctx, p, match, pickedKeys, distinctBy);
+        const card = yield ctx.chooseCard({
+          cards: candidates,
+          title,
+          optional: true,
+          skipLabel: i >= min ? skipLabel : '見つからなかったことにする',
+          deckSearch: true,
+          displayCards: [...p.deck],
+        });
+        if (!card) break;
+        ctx.removeFromDeck(card);
+        if (distinctBy) pickedKeys.add(cardDistinctKey(card, distinctBy));
+        if (reveal) ctx.flashReveal(card);
+        ctx.addToHand(card, { reveal, _skipKnowledge: true });
+        picked.push(card);
+      }
     }
   } finally {
     if (shuffle) {
@@ -237,27 +264,55 @@ export function* searchDeckToStage(ctx, opts = {}) {
   const p = ctx.player;
   p._deckViewedNeedsShuffle = true;
   try {
-    for (let i = 0; i < max; i++) {
-      if (ctx.engine._stageCount(p) >= limit) break;
+    const remainingSlots = Math.max(0, limit - ctx.engine._stageCount(p));
+    if (max > 1 && remainingSlots > 1) {
+      const takeMax = Math.min(max, remainingSlots);
       const candidates = deckCandidates(ctx, p, match);
-      const card = yield ctx.chooseCard({
+      const chosen = yield ctx.chooseCards({
         cards: candidates,
-        title: max > 1 ? `${title}（${i + 1}/${max}）` : title,
-        optional: true,
-        skipLabel,
+        min: 0,
+        max: takeMax,
         deckSearch: true,
         displayCards: [...p.deck],
+        title: `${title}（0〜${takeMax}枚）`,
+        intent: 'gain',
+        skipLabel,
       });
-      if (!card) break;
-      if (ctx.engine._stageCount(p) >= limit) break;
-      ctx.removeFromDeck(card);
-      if (reveal) ctx.flashReveal(card);
-      if (triggerEnter) {
-        const h = yield* ctx.putToBackWithTrigger(card);
-        if (h) { placed.push(h); pickedCards.push(card); }
-      } else if (ctx.putToBack(card)) {
-        placed.push(p.back[p.back.length - 1]);
-        pickedCards.push(card);
+      for (const card of toList(chosen)) {
+        if (!card || ctx.engine._stageCount(p) >= limit) break;
+        ctx.removeFromDeck(card);
+        if (reveal) ctx.flashReveal(card);
+        if (triggerEnter) {
+          const h = yield* ctx.putToBackWithTrigger(card);
+          if (h) { placed.push(h); pickedCards.push(card); }
+        } else if (ctx.putToBack(card)) {
+          placed.push(p.back[p.back.length - 1]);
+          pickedCards.push(card);
+        }
+      }
+    } else {
+      for (let i = 0; i < max; i++) {
+        if (ctx.engine._stageCount(p) >= limit) break;
+        const candidates = deckCandidates(ctx, p, match);
+        const card = yield ctx.chooseCard({
+          cards: candidates,
+          title: max > 1 ? `${title}（${i + 1}/${max}）` : title,
+          optional: true,
+          skipLabel,
+          deckSearch: true,
+          displayCards: [...p.deck],
+        });
+        if (!card) break;
+        if (ctx.engine._stageCount(p) >= limit) break;
+        ctx.removeFromDeck(card);
+        if (reveal) ctx.flashReveal(card);
+        if (triggerEnter) {
+          const h = yield* ctx.putToBackWithTrigger(card);
+          if (h) { placed.push(h); pickedCards.push(card); }
+        } else if (ctx.putToBack(card)) {
+          placed.push(p.back[p.back.length - 1]);
+          pickedCards.push(card);
+        }
       }
     }
   } finally {
@@ -351,22 +406,44 @@ export function* searchDeckToArchive(ctx, opts = {}) {
   const p = ctx.player;
   p._deckViewedNeedsShuffle = true;
   try {
-    for (let i = 0; i < max; i++) {
+    if (max > 1) {
       const candidates = deckCandidates(ctx, p, match);
-      const card = yield ctx.chooseCard({
+      const chosen = yield ctx.chooseCards({
         cards: candidates,
-        title: max > 1 ? `${title}（${i + 1}/${max}）` : title,
-        optional: true,
-        skipLabel,
+        min: 0,
+        max,
         deckSearch: true,
         displayCards: [...p.deck],
+        title: `${title}（0〜${max}枚）`,
+        intent: 'discard',
+        skipLabel,
       });
-      if (!card) break;
-      ctx.removeFromDeck(card);
-      if (reveal) ctx.flashReveal(card);
-      p.archive.push(card);
-      ctx.log(`${p.name}: ${card.name} をデッキからアーカイブ`);
-      archived.push(card);
+      for (const card of toList(chosen)) {
+        if (!card) continue;
+        ctx.removeFromDeck(card);
+        if (reveal) ctx.flashReveal(card);
+        p.archive.push(card);
+        ctx.log(`${p.name}: ${card.name} をデッキからアーカイブ`);
+        archived.push(card);
+      }
+    } else {
+      for (let i = 0; i < max; i++) {
+        const candidates = deckCandidates(ctx, p, match);
+        const card = yield ctx.chooseCard({
+          cards: candidates,
+          title,
+          optional: true,
+          skipLabel,
+          deckSearch: true,
+          displayCards: [...p.deck],
+        });
+        if (!card) break;
+        ctx.removeFromDeck(card);
+        if (reveal) ctx.flashReveal(card);
+        p.archive.push(card);
+        ctx.log(`${p.name}: ${card.name} をデッキからアーカイブ`);
+        archived.push(card);
+      }
     }
     if (archived.length > 0) ctx.recordDeckArchive(archived.length);
   } finally {
@@ -429,19 +506,41 @@ export function* lookTopDeckAndPick(ctx, opts = {}) {
     } else {
       const pickCount = opts.max != null ? opts.max : (opts.pick != null ? opts.pick : 1);
       const minPick = opts.min != null ? opts.min : (upTo ? 0 : pickCount);
-      for (let i = 0; i < pickCount; i++) {
+      if (pickCount > 1) {
         const candidates = pool.filter((c) => matchCard(ctx, c, match));
-        if (candidates.length === 0) break;
-        const card = yield ctx.chooseCard({
-          cards: candidates,
-          title,
-          optional: i >= minPick,
-          skipLabel,
-          displayCards: pool,
-        });
-        if (!card) break;
-        removeFromArray(pool, card);
-        picked.push(card);
+        if (candidates.length > 0) {
+          const effMax = Math.min(pickCount, candidates.length);
+          const effMin = upTo ? 0 : Math.min(minPick, candidates.length);
+          const chosen = yield ctx.chooseCards({
+            cards: candidates,
+            min: effMin,
+            max: effMax,
+            title: effMax > 1 ? `${title}（${effMin === effMax ? effMax : `${effMin}〜${effMax}`}枚）` : title,
+            displayCards: pool,
+            intent: 'gain',
+            skipLabel,
+          });
+          for (const card of toList(chosen)) {
+            if (!card) continue;
+            removeFromArray(pool, card);
+            picked.push(card);
+          }
+        }
+      } else {
+        for (let i = 0; i < pickCount; i++) {
+          const candidates = pool.filter((c) => matchCard(ctx, c, match));
+          if (candidates.length === 0) break;
+          const card = yield ctx.chooseCard({
+            cards: candidates,
+            title,
+            optional: i >= minPick,
+            skipLabel,
+            displayCards: pool,
+          });
+          if (!card) break;
+          removeFromArray(pool, card);
+          picked.push(card);
+        }
       }
     }
 
@@ -743,23 +842,47 @@ export function* lookHoloPowerAndPick(ctx, opts = {}) {
   const p = ctx.player;
   const picked = [];
   try {
-    for (let i = 0; i < max; i++) {
+    if (max > 1) {
       const candidates = p.holoPower.filter((c) => matchCard(ctx, c, match));
-      if (candidates.length === 0) break;
-      const card = yield ctx.chooseCard({
-        cards: candidates,
-        title: max > 1 ? `${title}（${i + 1}/${max}）` : title,
-        optional: i >= min,
-        skipLabel,
-        displayCards: [...p.holoPower],
-        deckSearch: false,
-      });
-      if (!card) break;
-      removeFromArray(p.holoPower, card);
-      if (reveal) ctx.flashReveal(card);
-      if (dest === 'hand') ctx.addToHand(card, { reveal, _skipKnowledge: true });
-      else if (dest === 'archive') p.archive.push(card);
-      picked.push(card);
+      if (candidates.length > 0) {
+        const chosen = yield ctx.chooseCards({
+          cards: candidates,
+          min: Math.min(min, candidates.length),
+          max: Math.min(max, candidates.length),
+          title: `${title}（${Math.min(min, candidates.length)}〜${Math.min(max, candidates.length)}枚）`,
+          displayCards: [...p.holoPower],
+          deckSearch: false,
+          intent: 'gain',
+          skipLabel,
+        });
+        for (const card of toList(chosen)) {
+          if (!card) continue;
+          removeFromArray(p.holoPower, card);
+          if (reveal) ctx.flashReveal(card);
+          if (dest === 'hand') ctx.addToHand(card, { reveal, _skipKnowledge: true });
+          else if (dest === 'archive') p.archive.push(card);
+          picked.push(card);
+        }
+      }
+    } else {
+      for (let i = 0; i < max; i++) {
+        const candidates = p.holoPower.filter((c) => matchCard(ctx, c, match));
+        if (candidates.length === 0) break;
+        const card = yield ctx.chooseCard({
+          cards: candidates,
+          title,
+          optional: i >= min,
+          skipLabel,
+          displayCards: [...p.holoPower],
+          deckSearch: false,
+        });
+        if (!card) break;
+        removeFromArray(p.holoPower, card);
+        if (reveal) ctx.flashReveal(card);
+        if (dest === 'hand') ctx.addToHand(card, { reveal, _skipKnowledge: true });
+        else if (dest === 'archive') p.archive.push(card);
+        picked.push(card);
+      }
     }
   } finally {
     if (shuffle) {
@@ -856,6 +979,7 @@ export function* searchCheerDeckAndSend(ctx, opts = {}) {
     title = 'エールデッキから送るエールを選択',
     skipLabel = '見つからなかったことにする',
   } = opts;
+  const allowSkip = opts.optional !== undefined ? opts.optional : true;
   const { min, max } = resolveRange(opts);
   const { idx, player } = playerOf(ctx, side);
   const sent = [];
@@ -873,7 +997,7 @@ export function* searchCheerDeckAndSend(ctx, opts = {}) {
       const cheer = yield ctx.chooseCard({
         cards: candidates,
         title: max > 1 ? `${title}（${i + 1}/${max}）` : title,
-        optional: true,
+        optional: allowSkip || i >= min,
         skipLabel: i >= min ? (i > 0 ? '終了する' : skipLabel) : skipLabel,
         displayCards: [...player.cheerDeck],
         deckSearch: false,
@@ -1024,13 +1148,37 @@ export function* returnCheerToCheerDeckBottom(ctx, opts = {}) {
         player.cheerDeck.push(c);
         returned.push(c);
       }
+    } else if (max > 1) {
+      const cheers = player.archive.filter((c) => matchCard(ctx, c, match));
+      if (cheers.length > 0) {
+        const effMin = optional ? 0 : Math.min(min, cheers.length);
+        const effMax = Math.min(max, cheers.length);
+        const req = ctx.chooseCards({
+          cards: cheers,
+          min: effMin,
+          max: effMax,
+          allowEmpty: optional,
+          title: `エールデッキに戻すエールを選択（${effMin === effMax ? effMax : `${effMin}〜${effMax}`}枚）`,
+          intent: 'discard',
+          skipLabel: '戻さない',
+        });
+        if (chooser === 'opp') req.player = 1 - ctx.playerIdx;
+        const chosen = yield req;
+        for (const c of toList(chosen)) {
+          if (!c) continue;
+          if (removeFromArray(player.archive, c)) {
+            player.cheerDeck.push(c);
+            returned.push(c);
+          }
+        }
+      }
     } else {
       for (let i = 0; i < max; i++) {
         const cheers = player.archive.filter((c) => matchCard(ctx, c, match));
         if (cheers.length === 0) break;
         const c = yield ctx.chooseCard({
           cards: cheers,
-          title: `エールデッキに戻すエールを選択（${i + 1}/${max}）`,
+          title: 'エールデッキに戻すエールを選択',
           optional: optional || i >= min,
           skipLabel: '終了する',
         });
@@ -1047,6 +1195,36 @@ export function* returnCheerToCheerDeckBottom(ctx, opts = {}) {
         const matched = e.holomem.cheers.filter((c) => matchCard(ctx, c, match));
         for (const c of matched) {
           removeFromArray(e.holomem.cheers, c);
+          player.cheerDeck.push(c);
+          returned.push(c);
+        }
+      }
+    } else if (max > 1) {
+      const pairs = [];
+      for (const e of entries) {
+        for (const c of e.holomem.cheers) {
+          if (matchCard(ctx, c, match)) pairs.push({ cheer: c, holomem: e.holomem });
+        }
+      }
+      if (pairs.length > 0) {
+        const effMin = optional ? 0 : Math.min(min, pairs.length);
+        const effMax = Math.min(max, pairs.length);
+        const req = ctx.chooseCards({
+          cards: pairs.map((pr) => pr.cheer),
+          min: effMin,
+          max: effMax,
+          allowEmpty: optional,
+          title: `エールデッキの下に戻すエールを選択（${effMin === effMax ? effMax : `${effMin}〜${effMax}`}枚）`,
+          intent: 'discard',
+          skipLabel: '戻さない',
+        });
+        if (chooser === 'opp') req.player = 1 - ctx.playerIdx;
+        const chosen = yield req;
+        for (const c of toList(chosen)) {
+          const idxPair = pairs.findIndex((pr) => pr.cheer === c);
+          if (idxPair < 0) continue;
+          const [pair] = pairs.splice(idxPair, 1);
+          removeFromArray(pair.holomem.cheers, c);
           player.cheerDeck.push(c);
           returned.push(c);
         }
@@ -1100,20 +1278,45 @@ export function* recoverFromArchiveToHand(ctx, opts = {}) {
   const { idx, player } = playerOf(ctx, side);
   const recovered = [];
 
-  for (let i = 0; i < max; i++) {
+  if (max > 1) {
     const candidates = player.archive.filter((c) => matchCard(ctx, c, match));
-    if (candidates.length === 0) break;
-    const card = yield ctx.chooseCard({
-      cards: candidates,
-      title: max > 1 ? `${title}（${i + 1}/${max}）` : title,
-      optional: optional || i >= min,
-      skipLabel,
-    });
-    if (!card) break;
-    removeFromArray(player.archive, card);
-    player.hand.push(card);
-    ctx.log(`${player.name}: ${card.name} をアーカイブから手札に戻した`);
-    recovered.push(card);
+    if (candidates.length > 0) {
+      const effMin = Math.min(min, candidates.length);
+      const effMax = Math.min(max, candidates.length);
+      const chosen = yield ctx.chooseCards({
+        cards: candidates,
+        min: effMin,
+        max: effMax,
+        allowEmpty: optional,
+        title: `${title}（${effMin === effMax ? effMax : `${effMin}〜${effMax}`}枚）`,
+        intent: 'gain',
+        skipLabel,
+      });
+      for (const card of toList(chosen)) {
+        if (!card) continue;
+        if (removeFromArray(player.archive, card)) {
+          player.hand.push(card);
+          ctx.log(`${player.name}: ${card.name} をアーカイブから手札に戻した`);
+          recovered.push(card);
+        }
+      }
+    }
+  } else {
+    for (let i = 0; i < max; i++) {
+      const candidates = player.archive.filter((c) => matchCard(ctx, c, match));
+      if (candidates.length === 0) break;
+      const card = yield ctx.chooseCard({
+        cards: candidates,
+        title,
+        optional: optional || i >= min,
+        skipLabel,
+      });
+      if (!card) break;
+      removeFromArray(player.archive, card);
+      player.hand.push(card);
+      ctx.log(`${player.name}: ${card.name} をアーカイブから手札に戻した`);
+      recovered.push(card);
+    }
   }
   if (recovered.length > 0) {
     notifyIf(ctx, KnowledgeTracker.notifyArchiveToHand, {
@@ -1173,24 +1376,52 @@ export function* recoverArchiveToStage(ctx, opts = {}) {
   const limit = Math.min(STAGE_LIMIT, maxStageCount);
   const placed = [];
   const p = ctx.player;
-  for (let i = 0; i < count; i++) {
-    if (ctx.engine._stageCount(p) >= limit) break;
+  const remainingSlots = Math.max(0, limit - ctx.engine._stageCount(p));
+  if (count > 1 && remainingSlots > 1) {
     const candidates = p.archive.filter((c) => matchCard(ctx, c, match));
-    if (candidates.length === 0) break;
-    const card = yield ctx.chooseCard({
-      cards: candidates,
-      title,
-      optional,
-      skipLabel: '出さない',
-    });
-    if (!card) break;
-    if (ctx.engine._stageCount(p) >= limit) break;
-    ctx.removeFromArchive(card);
-    if (triggerEnter) {
-      const h = yield* ctx.putToBackWithTrigger(card);
-      if (h) placed.push(h);
-    } else if (ctx.putToBack(card)) {
-      placed.push(p.back[p.back.length - 1]);
+    if (candidates.length > 0) {
+      const effMax = Math.min(count, remainingSlots, candidates.length);
+      const effMin = optional ? 0 : effMax;
+      const chosen = yield ctx.chooseCards({
+        cards: candidates,
+        min: effMin,
+        max: effMax,
+        allowEmpty: optional,
+        title: `${title}（${effMin === effMax ? effMax : `${effMin}〜${effMax}`}枚）`,
+        intent: 'gain',
+        skipLabel: '出さない',
+      });
+      for (const card of toList(chosen)) {
+        if (!card || ctx.engine._stageCount(p) >= limit) break;
+        ctx.removeFromArchive(card);
+        if (triggerEnter) {
+          const h = yield* ctx.putToBackWithTrigger(card);
+          if (h) placed.push(h);
+        } else if (ctx.putToBack(card)) {
+          placed.push(p.back[p.back.length - 1]);
+        }
+      }
+    }
+  } else {
+    for (let i = 0; i < count; i++) {
+      if (ctx.engine._stageCount(p) >= limit) break;
+      const candidates = p.archive.filter((c) => matchCard(ctx, c, match));
+      if (candidates.length === 0) break;
+      const card = yield ctx.chooseCard({
+        cards: candidates,
+        title,
+        optional,
+        skipLabel: '出さない',
+      });
+      if (!card) break;
+      if (ctx.engine._stageCount(p) >= limit) break;
+      ctx.removeFromArchive(card);
+      if (triggerEnter) {
+        const h = yield* ctx.putToBackWithTrigger(card);
+        if (h) placed.push(h);
+      } else if (ctx.putToBack(card)) {
+        placed.push(p.back[p.back.length - 1]);
+      }
     }
   }
   return placed;
@@ -1384,13 +1615,34 @@ export function* returnCardsToDeck(ctx, opts = {}) {
       removeFromArray(sourceArr, c);
       returned.push(c);
     }
+  } else if (max > 1) {
+    const candidates = sourceArr.filter((c) => matchCard(ctx, c, match));
+    if (candidates.length > 0) {
+      const effMin = Math.min(min, candidates.length);
+      const effMax = Math.min(max, candidates.length);
+      const req = ctx.chooseCards({
+        cards: candidates,
+        min: effMin,
+        max: effMax,
+        allowEmpty: optional,
+        title: `${title}（${effMin === effMax ? effMax : `${effMin}〜${effMax}`}枚）`,
+        intent: from === 'hand' ? 'discard' : 'gain',
+        skipLabel: '戻さない',
+      });
+      if (chooser === 'opp') req.player = 1 - ctx.playerIdx;
+      const chosen = yield req;
+      for (const card of toList(chosen)) {
+        if (!card) continue;
+        if (removeFromArray(sourceArr, card)) returned.push(card);
+      }
+    }
   } else {
     for (let i = 0; i < max; i++) {
       const candidates = sourceArr.filter((c) => matchCard(ctx, c, match));
       if (candidates.length === 0) break;
       const req = ctx.chooseCard({
         cards: candidates,
-        title: max > 1 ? `${title}（${i + 1}/${max}）` : title,
+        title,
         optional: optional || i >= min,
         skipLabel: '終了する',
         intent: from === 'hand' ? 'discard' : undefined,
@@ -1504,6 +1756,37 @@ export function* payCost(ctx, spec = {}) {
       if (!ok) return { paid: false, items: [], count: 0 };
     }
     const takeMax = all ? avail.length : max;
+    const hasHandReplace = ability
+      && p.holoPower.length > 0
+      && !!ctx.engine.registry?.get(p.oshi?.number)?.handArchiveCostReplace;
+    if (takeMax > 1 && !all && !hasHandReplace) {
+      const pool = p.hand.filter((c) => matchCard(ctx, c, match));
+      const effMin = Math.min(min, pool.length);
+      const effMax = Math.min(takeMax, pool.length);
+      const chosen = yield ctx.chooseCards({
+        cards: pool,
+        min: effMin,
+        max: effMax,
+        title: title || `アーカイブする手札を選択（${effMin === effMax ? effMax : `${effMin}〜${effMax}`}枚）`,
+        intent: 'discard',
+      });
+      for (const card of toList(chosen)) {
+        if (!card) continue;
+        if (ability) yield* ctx.archiveHandCard(card);
+        else {
+          ctx.removeFromHand(card);
+          p.archive.push(card);
+          if (card.kind === 'support') ctx.engine._enqueueSupportArchived?.(ctx.playerIdx, card);
+          notifyIf(ctx, KnowledgeTracker.notifyHandArchived, {
+            ownerIdx: ctx.playerIdx,
+            card,
+            oppHandLength: p.hand.length,
+          });
+        }
+        items.push(card);
+      }
+      return { paid: items.length >= min, items, count: items.length };
+    }
     for (let i = 0; i < takeMax; i++) {
       const pool = p.hand.filter((c) => matchCard(ctx, c, match));
       if (pool.length === 0) break;
@@ -1588,6 +1871,28 @@ export function* payCost(ctx, spec = {}) {
       }
       return { paid: counted >= min, items, count: counted };
     }
+    const allUniformWeight = initial.every((pr) => cheerWeight(pr.holomem, pr.cheer) === 1);
+    if (max > 1 && allUniformWeight && initial.length >= min && initialReps.length === 0) {
+      const effMin = Math.min(min, initial.length);
+      const effMax = Math.min(max, initial.length);
+      const chosen = yield ctx.chooseCards({
+        cards: initial.map((pr) => pr.cheer),
+        min: effMin,
+        max: effMax,
+        title: title || `アーカイブするエールを選択（${effMin === effMax ? effMax : `${effMin}〜${effMax}`}枚）`,
+        intent: 'discard',
+      });
+      const remPairs = [...initial];
+      for (const cheer of toList(chosen)) {
+        const pi = remPairs.findIndex((pr) => pr.cheer === cheer);
+        if (pi < 0) continue;
+        const [pair] = remPairs.splice(pi, 1);
+        yield* ctx.archiveCheer(pair.holomem, cheer, { ability });
+        items.push(cheer);
+        counted += 1;
+      }
+      return { paid: counted >= min, items, count: counted };
+    }
     for (let i = 0; i < max && counted < max; i++) {
       const pool = allPairs();
       const repPool = pool.length === 0 ? getReplacements() : [];
@@ -1638,6 +1943,27 @@ export function* payCost(ctx, spec = {}) {
       const ok = yield ctx.confirm(title || `重なっているホロメン${min}枚をアーカイブして発動しますか？`);
       if (!ok) return { paid: false, items: [], count: 0 };
     }
+    if (max > 1) {
+      const pool = lower();
+      const effMin = Math.min(min, pool.length);
+      const effMax = Math.min(max, pool.length);
+      const chosen = yield ctx.chooseCards({
+        cards: pool,
+        min: effMin,
+        max: effMax,
+        title: title || `アーカイブする重なっているホロメンを選択（${effMin === effMax ? effMax : `${effMin}〜${effMax}`}枚）`,
+        intent: 'discard',
+      });
+      for (const card of toList(chosen)) {
+        if (!card) continue;
+        if (removeFromArray(h.stack, card)) {
+          p.archive.push(card);
+          ctx.log(`${p.name}: ${card.name} をアーカイブした（コスト）`);
+          items.push(card);
+        }
+      }
+      return { paid: items.length >= min, items, count: items.length };
+    }
     for (let i = 0; i < max; i++) {
       const pool = lower();
       if (pool.length === 0) break;
@@ -1672,6 +1998,29 @@ export function* payCost(ctx, spec = {}) {
     if (optional && min > 0) {
       const ok = yield ctx.confirm(title || `装着カード${min}枚をアーカイブして発動しますか？`);
       if (!ok) return { paid: false, items: [], count: 0 };
+    }
+    if (max > 1) {
+      const pool = getPairs();
+      const effMin = Math.min(min, pool.length);
+      const effMax = Math.min(max, pool.length);
+      const chosen = yield ctx.chooseCards({
+        cards: pool.map((pr) => pr.card),
+        min: effMin,
+        max: effMax,
+        title: title || `アーカイブする装着カードを選択（${effMin === effMax ? effMax : `${effMin}〜${effMax}`}枚）`,
+        intent: 'discard',
+      });
+      const remPairs = [...pool];
+      for (const card of toList(chosen)) {
+        const pi = remPairs.findIndex((pr) => pr.card === card);
+        if (pi < 0) continue;
+        const [pair] = remPairs.splice(pi, 1);
+        removeFromArray(pair.holomem.attachments, card);
+        p.archive.push(card);
+        if (card.kind === 'support') ctx.engine._enqueueSupportArchived?.(ctx.playerIdx, card);
+        items.push(card);
+      }
+      return { paid: items.length >= min, items, count: items.length };
     }
     for (let i = 0; i < max; i++) {
       const pool = getPairs();
@@ -1715,6 +2064,10 @@ export function* payCost(ctx, spec = {}) {
 
   if (type === 'cheerDeckTop') {
     if (p.cheerDeck.length < min) return { paid: false, items: [], count: 0 };
+    if (optional && min > 0) {
+      const ok = yield ctx.confirm(title || `エールデッキの上から${min}枚をアーカイブして発動しますか？`);
+      if (!ok) return { paid: false, items: [], count: 0 };
+    }
     const archived = archiveCheerDeckTop(ctx, max);
     return { paid: archived.length >= min, items: archived, count: archived.length };
   }

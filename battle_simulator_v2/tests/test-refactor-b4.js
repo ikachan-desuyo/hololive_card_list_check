@@ -98,6 +98,10 @@ function isOptional(req) {
 }
 function firstVal(req) {
   const opts = optsOf(req);
+  if (req?.kind === 'chooseCards') {
+    const nonSkip = opts.filter((o) => o.id !== 'skip' && o.id !== 'done');
+    return nonSkip.slice(0, req.max ?? req.min ?? 1).map((o) => o.value);
+  }
   const nonSkip = opts.find((o) => o.id !== 'skip');
   return nonSkip ? nonSkip.value : opts[0]?.value;
 }
@@ -266,13 +270,17 @@ export async function runRefactorB4Tests() {
       p0.collab = ctx.sourceHolomem;
       e.state.turnPlayer = 1;
       const res = driveGen(runFn(ctx), (req) => {
+        if (req.kind === 'chooseCards') {
+          assertEq(req.min === 0 || !!req.allowEmpty, true, `${num}: chooseCards must be optional (4.1.2.3)`);
+          return [];
+        }
         if (req.kind === 'chooseCard') {
           assertEq(isOptional(req), true, `${num}: chooseCard must be optional (4.1.2.3)`);
           return null;
         }
         return firstVal(req);
       });
-      assert(res.yielded.some((q) => q.kind === 'chooseCard'), `${num}: must yield chooseCard`);
+      assert(res.yielded.some((q) => q.kind === 'chooseCard' || q.kind === 'chooseCards'), `${num}: must yield chooseCard`);
       assertEq(p0._deckViewedNeedsShuffle, false, `${num}: must shuffle even on 0/skip (Q751)`);
     }
   });

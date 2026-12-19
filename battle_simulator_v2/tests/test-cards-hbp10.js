@@ -111,6 +111,16 @@ function drivePending(e, pickFn = null, max = 40) {
     const p = e.state.pending;
     if (p.type === 'main' || p.type === 'performance') break;
     const id = pickFn ? pickFn(p) : null;
+    if (!id && p.multiSelect) {
+      const ms = p.multiSelect;
+      const target = Math.min(ms.max, Math.max(ms.min, ms.max));
+      if (ms.selected.length < target) {
+        const nextOpt = p.options.find((o) => !o.confirm && o.id !== 'skip' && o.id !== 'done' && !ms.selected.includes(o.id));
+        if (nextOpt) { e.apply(nextOpt.id); continue; }
+      }
+      e.apply('confirm');
+      continue;
+    }
     e.apply(id || p.options[0].id);
   }
 }
@@ -125,6 +135,9 @@ function driveGen(gen, pickFn = null) {
       val = pickFn(req);
     } else if (req?.kind === 'confirm') {
       val = true;
+    } else if (req?.kind === 'chooseCards' && req?.buildOptions) {
+      const opts = req.buildOptions().filter((o) => o.value != null && o.id !== 'skip' && o.id !== 'done');
+      val = opts.slice(0, req.max ?? req.min ?? 1).map((o) => o.value);
     } else if (req?.buildOptions) {
       const opts = req.buildOptions();
       const nonSkip = opts.find((o) => o.value != null && o.id !== 'skip' && o.id !== 'done');
@@ -321,8 +334,20 @@ export async function runHbp10Tests() {
     p0.deck.push(cardOf('hBP10-100', 't1'), cardOf('hBP10-100', 't2'), cardOf('hBP10-101', 't3'));
     const picks = [];
     driveGen(reg.get('hBP10-003').oshiSkill.run(new EffectContext(e, 0, { sourceCard: p0.oshi })), (req) => {
-      const opts = req.buildOptions().filter((o) => o.value && o.id !== 'skip');
+      const opts = req.buildOptions().filter((o) => o.value && o.id !== 'skip' && o.id !== 'done');
       picks.push(opts.length);
+      if (req.kind === 'chooseCards') {
+        const seen = new Set();
+        const chosen = [];
+        for (const o of opts) {
+          const key = req.distinctBy === 'name' ? o.value.name : o.value;
+          if (req.distinctBy && seen.has(key)) continue;
+          seen.add(key);
+          chosen.push(o.value);
+          if (chosen.length >= (req.max ?? 2)) break;
+        }
+        return chosen;
+      }
       return opts[0]?.value ?? null;
     });
     assertEq(p0.hand.length, 2, '異なるカード名の恐竜ツール2枚を手札へ');

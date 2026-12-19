@@ -20,17 +20,28 @@ export default {
         const backs = ctx.findHolomems('self', { zone: 'back' });
         if (!self || self.cheers.length < 2 || backs.length < 2) return;
         if (!(yield ctx.confirm('エール2枚をバックホロメン2人に1枚ずつ付け替えて、このアーツ+30しますか？'))) return;
-        const c1 = yield ctx.chooseCard({ cards: [...self.cheers], title: '付け替えるエール（1枚目）' });
-        const t1 = c1 && (yield ctx.chooseHolomem({ side: 'self', filter: { zone: 'back' }, title: '1枚目の送り先バックホロメン' }));
+        const picked = self.cheers.length === 2
+          ? [...self.cheers]
+          : yield ctx.chooseCards({
+            cards: [...self.cheers],
+            count: 2,
+            title: 'バック2人に1枚ずつ付け替えるエール2枚を選択',
+          });
+        if (!picked || picked.length < 2) return;
+        const [c1, c2] = picked;
+        const t1 = yield ctx.chooseHolomem({
+          side: 'self',
+          filter: { zone: 'back' },
+          title: `${c1.name}（1枚目）の送り先バックホロメンを選択`,
+        });
         if (!t1) return;
-        ctx.moveCheer(c1, self, t1.holomem);
-        const c2 = yield ctx.chooseCard({ cards: self.cheers.filter((c) => c !== c1), title: '付け替えるエール（2枚目）' });
-        const t2 = c2 && (yield ctx.chooseHolomem({
+        const t2 = yield ctx.chooseHolomem({
           side: 'self',
           filter: (e) => e.pos.zone === 'back' && e.holomem !== t1.holomem,
-          title: '2枚目の送り先バックホロメン（1枚目とは別）',
-        }));
+          title: `${c2.name}（2枚目）の送り先バックホロメンを選択（1枚目とは別）`,
+        });
         if (!t2) return;
+        ctx.moveCheer(c1, self, t1.holomem);
         ctx.moveCheer(c2, self, t2.holomem);
         ctx.addArtBonus(30, '御後がよろしいようで: エール2枚を別々のバックへ付け替え');
       },

@@ -34,6 +34,7 @@ export default {
       yield* ctx.archiveCheer(fromEntry.holomem, cheer);
       yield* ctx.searchCheerDeckAndSend({
         match: { kind: 'cheer' },
+        optional: false,
         title: 'エールデッキから送るエールを選択',
       });
     },

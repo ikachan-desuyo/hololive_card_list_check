@@ -10,7 +10,7 @@ export default {
       const paid = yield* ctx.payCost({
         type: 'cheerDeckTop',
         count: 1,
-        optional: true,
+        optional: false,
         title: 'エールデッキの上から1枚をアーカイブして、アーカイブの〈百鬼あやめ〉1枚を手札に戻しますか？',
       });
       if (!paid.paid) return;
@@ -30,7 +30,7 @@ export default {
         const paid = yield* ctx.payCost({
           type: 'cheerDeckTop',
           count: 1,
-          optional: true,
+          optional: false,
           title: 'エールデッキの上から1枚をアーカイブして、相手のセンター/コラボに特殊ダメージ20を与えますか？',
         });
         if (!paid.paid) return;

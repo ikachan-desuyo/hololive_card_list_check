@@ -1,17 +1,36 @@
 /** 百鬼あやめ (hBP06-037) 赤・1st */
+import { KnowledgeTracker } from '../core/knowledge.js';
+
 export default {
   number: 'hBP06-037',
   ai: { roleTags: ['recycle', 'removal'] },
   bloomEffect: {
     name: 'お参りデート',
     *run(ctx) {
-      yield* ctx.returnCheerToCheerDeckBottom({
-        from: 'archive',
-        match: { kind: 'cheer', color: '赤' },
-        min: 0,
-        max: 2,
-        optional: true,
+      const redCheers = ctx.player.archive.filter((c) => c.kind === 'cheer' && ctx.engine._hasColorCard(c, '赤'));
+      if (redCheers.length === 0) return;
+      const take = Math.min(2, redCheers.length);
+      if (!(yield ctx.confirm(`アーカイブの赤エール${take}枚を好きな順でエールデッキの下に戻しますか？`))) return;
+      const picked = yield ctx.chooseCards({
+        cards: redCheers,
+        count: take,
+        title: `エールデッキの下に戻す赤エールを選択（${take}枚）`,
       });
+      if (!picked || picked.length === 0) return;
+      const ordered = picked.length > 1
+        ? yield* ctx.orderCardsFlow(picked, 'エールデッキの下に戻す順番')
+        : picked;
+      for (const c of ordered) {
+        ctx.removeFromArchive(c);
+        ctx.player.cheerDeck.push(c);
+      }
+      ctx.log(`${ctx.player.name}: エール${ordered.length}枚をエールデッキの下に戻した`);
+      if (ctx.engine.state?.knowledge) {
+        KnowledgeTracker.notifyCheerToCheerDeckBottom(ctx.engine.state.knowledge, {
+          ownerIdx: ctx.playerIdx,
+          cards: ordered,
+        });
+      }
     },
   },
   arts: {
@@ -22,7 +41,7 @@ export default {
         const paid = yield* ctx.payCost({
           type: 'cheerDeckTop',
           count: 1,
-          optional: true,
+          optional: false,
           title: 'エールデッキの上から1枚をアーカイブして特殊ダメージ30を与えますか？',
         });
         if (!paid.paid) return;

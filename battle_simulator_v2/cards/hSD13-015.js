@@ -6,7 +6,7 @@ export default {
     *run(ctx) {
       const ret = yield* ctx.returnCheerToCheerDeckBottom({ from: 'stage', count: 1, optional: true });
       if (ret.length === 0) return;
-      yield* ctx.searchCheerDeckAndSend({ count: 1, title: 'エールデッキから送るエールを選択' });
+      yield* ctx.searchCheerDeckAndSend({ count: 1, optional: false, title: 'エールデッキから送るエールを選択' });
     },
   },
   arts: {

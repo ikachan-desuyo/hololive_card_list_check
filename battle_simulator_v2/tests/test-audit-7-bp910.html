@@ -118,7 +118,11 @@
         if (handler) ans = handler(req);
         if (ans === undefined) {
           if (req.kind === 'confirm') ans = true;
-          else if (req.kind === 'chooseCard' || req.kind === 'chooseHolomem' || req.kind === 'chooseMode' || req.kind === 'chooseOrder') {
+          else if (req.kind === 'chooseCards') {
+            const opts = req.buildOptions ? req.buildOptions() : (req.options || []);
+            const nonSkip = opts.filter((o) => o.id !== 'skip' && o.id !== 'done' && o.value !== null && o.value !== undefined);
+            ans = nonSkip.slice(0, req.max ?? req.min ?? 1).map((o) => o.value);
+          } else if (req.kind === 'chooseCard' || req.kind === 'chooseHolomem' || req.kind === 'chooseMode' || req.kind === 'chooseOrder') {
             const opts = req.buildOptions ? req.buildOptions() : (req.options || []);
             const nonSkip = opts.find((o) => o.id !== 'skip' && o.value !== null && o.value !== undefined);
             ans = (nonSkip || opts[0])?.value;

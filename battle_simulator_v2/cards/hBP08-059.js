@@ -38,13 +38,15 @@ export default {
           title: '赤エールの付け替え先〈モココ・アビスガード〉を選択',
         });
         if (!target) return;
-        yield* ctx.moveCheers({
-          from: { self: true },
-          to: { only: target.holomem },
-          match: (c) => ctx.cheerEffectiveColors(self, c).has('赤'),
-          min: 0, max: self.cheers.length, singleTarget: true, optional: true,
-          title: '付け替える赤エールを選択（好きな枚数・任意）',
+        const redCheers = self.cheers.filter((c) => ctx.cheerEffectiveColors(self, c).has('赤'));
+        if (redCheers.length === 0) return;
+        const picked = yield ctx.chooseCards({
+          cards: redCheers,
+          min: 0,
+          max: redCheers.length,
+          title: '付け替える赤エールを選択（好きな枚数）',
         });
+        for (const c of picked || []) ctx.moveCheer(c, self, target.holomem);
       },
     },
   },

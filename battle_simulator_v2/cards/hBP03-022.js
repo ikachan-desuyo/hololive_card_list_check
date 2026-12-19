@@ -7,6 +7,7 @@ export default {
       if (ctx.state.turnPlayer === ctx.playerIdx) return;
       if (!ctx.inSourceZone('center', 'collab')) return;
       if (ctx.state.modifiers.some((m) => m.kind === 'lifeImmuneOpponentAbility' && m.ownerIdx === ctx.playerIdx)) return;
+      if (!(yield ctx.confirm('「異国の世界の姿」: このターンの間、自分のライフは相手の能力で減らなくしますか？'))) return;
       ctx.addTurnModifier({
         kind: 'lifeImmuneOpponentAbility',
         ownerIdx: ctx.playerIdx,

@@ -296,8 +296,11 @@
         const lui = addHolomem(e, 0, 'center', mkCard(lib, 'hBP01-061'));
         e.state.players[0].archive = [mkCard(lib, 'hBP01-056')];
         drive(registry.get('hBP01-061').bloomEffect.run(e._effectContext(0, { sourceHolomem: lui })), (req) => {
-          assert(req.buildOptions().some((o) => o.value === null), '組織の司令塔で0枚選択可');
-          return null;
+          const canSkip = req.kind === 'chooseCards'
+            ? (req.min === 0 || !!req.allowEmpty)
+            : req.buildOptions().some((o) => o.value === null);
+          assert(canSkip, '組織の司令塔で0枚選択可');
+          return req.kind === 'chooseCards' ? [] : null;
         });
         assertEq(e.state.players[0].archive.length, 1, '戻さない選択が機能');
 

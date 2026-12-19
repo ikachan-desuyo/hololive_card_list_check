@@ -11,17 +11,32 @@ export default {
   collabEffect: {
     name: '木漏れ日のブランコ',
     *run(ctx) {
-      if (ctx.findHolomems('self', { name: 'モココ・アビスガード' }).length > 0) {
+      const mokokos = ctx.findHolomems('self', { name: 'モココ・アビスガード' });
+      const canMoveTo = (m) => ctx.holomems('self').some((e) => e.holomem !== m.holomem && e.holomem.cheers.length > 0);
+      if (mokokos.some(canMoveTo)) {
         const dest = yield ctx.chooseHolomem({
           side: 'self', optional: true,
-          filter: (e) => ctx.nameIs(e.top, 'モココ・アビスガード'),
+          filter: (e) => ctx.nameIs(e.top, 'モココ・アビスガード') && canMoveTo(e),
           title: 'エールの付け替え先〈モココ・アビスガード〉を選択',
         });
         if (dest) {
-          yield* ctx.moveCheers({
-            to: { only: dest.holomem }, min: 0, max: 99, singleTarget: true, optional: true,
-            title: `〈${dest.top.name}〉へ付け替えるエールを選択（好きな枚数・任意）`,
-          });
+          const pairs = [];
+          for (const src of ctx.holomems('self')) {
+            if (src.holomem === dest.holomem) continue;
+            for (const cheer of src.holomem.cheers) pairs.push({ cheer, from: src.holomem });
+          }
+          if (pairs.length > 0) {
+            const picked = yield ctx.chooseCards({
+              cards: pairs.map((pr) => pr.cheer),
+              min: 0,
+              max: pairs.length,
+              title: `〈${dest.top.name}〉へ付け替えるエールを選択（好きな枚数・任意）`,
+            });
+            for (const cheer of picked || []) {
+              const pair = pairs.find((pr) => pr.cheer === cheer);
+              if (pair) ctx.moveCheer(cheer, pair.from, dest.holomem);
+            }
+          }
         }
       }
       const cheerCount = ctx.holomems('self').reduce((s, e) => s + getEffectiveCheerCount(ctx, e.holomem), 0);

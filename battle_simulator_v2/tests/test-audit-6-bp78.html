@@ -105,6 +105,10 @@
     function isOptional(req) { return optsOf(req).some((o) => o.id === 'skip'); }
     function firstVal(req) {
       const opts = optsOf(req);
+      if (req?.kind === 'chooseCards') {
+        const nonSkip = opts.filter((o) => o.id !== 'skip' && o.id !== 'done');
+        return nonSkip.slice(0, req.max ?? req.min ?? 1).map((o) => o.value);
+      }
       const nonSkip = opts.find((o) => o.id !== 'skip');
       return nonSkip ? nonSkip.value : opts[0]?.value;
     }

@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>ユーザー指摘6点 総合検証テスト (port 18835)</title>
+  <style>
+    body { font-family: 'Segoe UI', 'Meiryo', sans-serif; background: #111428; color: #eef; padding: 16px; }
+    h1 { font-size: 1.2em; color: #7dd3fc; }
+    #summary { font-weight: bold; margin: 10px 0; padding: 8px 12px; border-radius: 8px; background: #1c2244; }
+    .pass { color: #4ade80; }
+    .fail { color: #f87171; }
+    .row { font-size: 0.9em; padding: 3px 6px; border-bottom: 1px solid #232a52; }
+    #sandbox { position: fixed; left: -9999px; top: -9999px; width: 1200px; height: 900px; }
+  </style>
+  <link rel="stylesheet" href="../css/board.css">
+</head>
+<body>
+  <h1>ユーザー指摘6点 総合検証テスト</h1>
+  <div id="summary">実行中...</div>
+  <div id="results"></div>
+  <div id="sandbox"></div>
+
+  <script type="module">
+    import { CardLibrary } from '../core/cards.js';
+    import { Engine } from '../core/engine.js';
+    import { EffectRegistry } from '../core/effects/registry.js';
+    import { EffectContext } from '../core/effects/context.js';
+    import { compileCard } from '../core/effects/text-compiler.js';
+    import { HeuristicAI } from '../core/ai/heuristic.js';
+    import { isMultiSelectionValid } from '../core/effects/runner.js';
+    import { renderSide } from '../ui/board.js';
+
+    const resultsEl = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+    let passed = 0;
+    let failed = 0;
+    const rows = [];
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg || 'Assertion failed');
+    }
+    function assertEq(a, b, msg) {
+      if (a !== b) throw new Error(`${msg || 'assertEq'}: expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`);
+    }
+    async function test(name, fn) {
+      try {
+        await fn();
+        passed++;
+        rows.push({ name, ok: true });
+        const div = document.createElement('div');
+        div.className = 'row pass';
+        div.textContent = `PASS: ${name}`;
+        resultsEl.appendChild(div);
+      } catch (e) {
+        failed++;
+        rows.push({ name, ok: false, err: e.message });
+        const div = document.createElement('div');
+        div.className = 'row fail';
+        div.textContent = `FAIL: ${name} -> ${e.message}`;
+        resultsEl.appendChild(div);
+        console.error(name, e);
+      }
+    }
+
+    const lib = await CardLibrary.load('../../json_file/card_data.json');
+    const reg = new EffectRegistry();
+    const preloadNums = [
+      'hEB01-001', 'hEB01-002', 'hEB01-005', 'hEB01-006', 'hEB01-009', 'hEB01-012', 'hEB01-017',
+      'hEB01-018', 'hEB01-019', 'hEB01-022', 'hEB01-023', 'hEB01-026', 'hEB01-030', 'hEB01-032',
+      'hEB01-033', 'hEB01-034', 'hPR-002',
+      'hSD01-001', 'hSD01-003', 'hSD01-017', 'hSD02-001',
+      'hBP09-026', 'hBP09-039', 'hSD20-003', 'hBP10-034', 'hBP10-060',
+    ];
+    await reg.preload(preloadNums, lib);
+
+    const cloneCard = (c, uid) => ({ ...c, uid: uid || undefined, tags: [...(c.tags || [])], arts: (c.arts || []).map((a) => ({ ...a })), keywords: (c.keywords || []).map((k) => ({ ...k })) });
+    const debut = lib.getByNumber('hSD01-003');
+    const soraOshi = lib.getByNumber('hSD01-001');
+    const nonSoraOshi = lib.getByNumber('hSD02-001');
+    const redCheer = lib.getByNumber('hY03-001') || [...lib.cards.values()].find((c) => c.kind === 'cheer' && c.color === '赤');
+    const whiteCheer = lib.getByNumber('hY01-001') || [...lib.cards.values()].find((c) => c.kind === 'cheer' && c.color === '白');
+    const blueCheer = [...lib.cards.values()].find((c) => c.kind === 'cheer' && c.color === '青');
+    const toolCard = lib.getByNumber('hEB01-033');
+    const toolCard2 = lib.getByNumber('hEB01-034');
+
+    function mkEngine({ oshi = soraOshi, firstPlayer = 0, stepPauses = false, confirmOptionalEffects = true } = {}) {
+      const mkDeck = () => ({
+        oshi: cloneCard(oshi),
+        deck: Array.from({ length: 40 }, (_, i) => cloneCard(debut, `d_${i}`)),
+        cheerDeck: Array.from({ length: 20 }, (_, i) => cloneCard(whiteCheer, `c_${i}`)),
+      });
+      const e = new Engine({
+        decks: [mkDeck(), mkDeck()],
+        seed: 42,
+        firstPlayer,
+        registry: reg,
+        stepPauses,
+        confirmOptionalEffects,
+        cardLibrary: lib,
+      });
+      return e;
+    }
+
+    // ============ 1. 後攻初回・先攻1T目制限 ============
+    await test('1-1. セットアップ〜先攻1Tメイン: firstPlayer / turnPlayer / turnCount 整合', () => {
+      for (const first of [0, 1]) {
+        const mkDeck = () => ({
+          oshi: cloneCard(nonSoraOshi),
+          deck: Array.from({ length: 40 }, () => cloneCard(debut)),
+          cheerDeck: Array.from({ length: 20 }, () => cloneCard(whiteCheer)),
+        });
+        const e = new Engine({ decks: [mkDeck(), mkDeck()], seed: 7, registry: reg, stepPauses: false });
+        e.start();
+        e.apply(`first_${first}`);
+        while (e.state.phase === 'setup' && e.state.pending) {
+          const p = e.state.pending;
+          if (p.type === 'redraw') e.apply('no');
+          else if (p.type === 'placementBack') e.apply('done');
+          else e.apply(p.options[0].id);
+        }
+        if (e.state.pending?.type === 'attachCheer') e.apply(e.state.pending.options[0].id);
+        assertEq(e.state.firstPlayer, first, 'firstPlayer');
+        assertEq(e.state.turn, 1, 'turn');
+        assertEq(e.state.turnPlayer, first, 'turnPlayer');
+        assertEq(e.state.players[first].turnCount, 1, 'first turnCount');
+        assertEq(e.state.players[1 - first].turnCount, 0, 'second turnCount');
+        assertEq(new EffectContext(e, first).isFirstTurnGoingSecond(), false, 'isFirstTurnGoingSecond false for first');
+      }
+    });
+
+    await test('1-2. hEB01-032(STAR STAR☆T): そら推しなら先攻1T可、他推しなら先攻1T不可、後攻1Tは両方可', () => {
+      const c32 = lib.getByNumber('hEB01-032');
+      const eSora = mkEngine({ oshi: soraOshi, firstPlayer: 0 });
+      eSora.state.phase = 'playing'; eSora.state.turn = 1; eSora.state.turnPlayer = 0; eSora.state.players[0].turnCount = 1;
+      eSora.state.players[0].hand = [cloneCard(c32, 's32')];
+      assert(eSora._mainActions().some((a) => a.kind === 'support'), 'sora T1 first allowed');
+
+      const eOther = mkEngine({ oshi: nonSoraOshi, firstPlayer: 0 });
+      eOther.state.phase = 'playing'; eOther.state.turn = 1; eOther.state.turnPlayer = 0; eOther.state.players[0].turnCount = 1;
+      eOther.state.players[0].hand = [cloneCard(c32, 'o32')];
+      assert(!eOther._mainActions().some((a) => a.kind === 'support'), 'non-sora T1 first blocked');
+
+      eOther.state.turn = 2; eOther.state.turnPlayer = 1; eOther.state.players[1].turnCount = 1;
+      eOther.state.players[1].hand = [cloneCard(c32, 'o32_2')];
+      assert(eOther._mainActions().some((a) => a.kind === 'support'), 'non-sora T1 second allowed');
+    });
+
+    await test('1-3. 通常LIMITED(hEB01-030)は先攻1T不可・後攻1T可', () => {
+      const c30 = lib.getByNumber('hEB01-030');
+      const e = mkEngine({ oshi: soraOshi, firstPlayer: 0 });
+      e.state.phase = 'playing'; e.state.turn = 1; e.state.turnPlayer = 0; e.state.players[0].turnCount = 1;
+      e.state.players[0].hand = [cloneCard(c30, 'l30')];
+      assert(!e._mainActions().some((a) => a.kind === 'support'), 'hEB01-030 blocked T1 first');
+      e.state.turn = 2; e.state.turnPlayer = 1; e.state.players[1].turnCount = 1;
+      e.state.players[1].hand = [cloneCard(c30, 'l30_2')];
+      assert(e._mainActions().some((a) => a.kind === 'support'), 'hEB01-030 allowed T1 second');
+    });
+
+    await test('1-4. 自動コンパイル後攻初回7枚＋hEB01-005: 先攻1Tコラボで絶対発動しない', () => {
+      const list = ['hEB01-005', 'hEB01-012', 'hEB01-019', 'hBP09-026', 'hBP09-039', 'hSD20-003', 'hBP10-034', 'hBP10-060'];
+      for (const num of list) {
+        const card = lib.getByNumber(num);
+        const def = reg.get(num);
+        assert(def?.collabEffect?.canUse, `${num} should have collabEffect.canUse`);
+        const e = mkEngine({ oshi: soraOshi, firstPlayer: 0 });
+        e.state.phase = 'playing'; e.state.turn = 1; e.state.turnPlayer = 0; e.state.players[0].turnCount = 1;
+        e.state.players[0].center = e._createHolomem(cloneCard(debut), 0);
+        e.state.players[0].back = [e._createHolomem(cloneCard(card), 0)];
+        e._queueMainPending();
+        const logs0 = e.state.logs.length;
+        e.apply('collab_0');
+        assert(!e.state.logs.slice(logs0).some((l) => l.includes('《コラボエフェクト》')), `${num} fired on T1 first!`);
+
+        e.state.turn = 2; e.state.turnPlayer = 1; e.state.players[1].turnCount = 1;
+        assertEq(def.collabEffect.canUse(new EffectContext(e, 1, { sourceCard: card })), true, `${num} canUse T1 second`);
+      }
+    });
+
+    await test('1-5. text-compiler: 後攻初回条件＋シャッフル付スキルに canUse が付く', () => {
+      const syn = {
+        number: 'TEST-001',
+        kind: 'holomen',
+        keywords: [{ subtype: 'コラボエフェクト', name: 'テスト', text: '自分が後攻で最初のターンなら、自分のデッキを1枚引く。そしてデッキをシャッフルする。' }],
+        arts: [],
+        oshiSkills: [],
+      };
+      const def = compileCard(syn);
+      assert(def?.collabEffect?.canUse, 'compiled collabEffect.canUse missing');
+      const e = mkEngine({ firstPlayer: 0 });
+      e.state.phase = 'playing'; e.state.turn = 1; e.state.turnPlayer = 0; e.state.players[0].turnCount = 1;
+      assertEq(def.collabEffect.canUse(new EffectContext(e, 0)), false, 'syn blocked T1 first');
+      e.state.turn = 2; e.state.turnPlayer = 1; e.state.players[1].turnCount = 1;
+      assertEq(def.collabEffect.canUse(new EffectContext(e, 1)), true, 'syn allowed T1 second');
+    });
+
+    // ============ 3 & 4. エール/ツール視認表示・バッジ被りなし・相手180° ============
+    await test('3-1/4-1. 装着サポート右横表示・エール下ファン表示・相手180°・個別右クリック詳細', () => {
+      const sb = document.getElementById('sandbox');
+      sb.innerHTML = '<div class="scene"><div class="table"><div class="side opponent" id="t-opp"></div><div class="side player" id="t-self"></div></div></div>';
+      const e = mkEngine({ firstPlayer: 0 });
+      const p0 = e.state.players[0];
+      p0.center = e._createHolomem(cloneCard(debut), 0);
+      p0.center.cheers = [cloneCard(redCheer, 'cr1'), cloneCard(blueCheer, 'cb1'), cloneCard(whiteCheer, 'cw1')];
+      p0.center.attachments = [cloneCard(toolCard, 't1'), cloneCard(toolCard2, 't2')];
+      let inspected = null;
+      const hooks = {
+        onInspect: (d) => { inspected = d; },
+        onArchive: () => {},
+        previewSummary: (c) => c.name,
+        effectiveHp: (h) => h.stack[0].hp,
+      };
+      renderSide(document.getElementById('t-self'), p0, 0, hooks);
+      renderSide(document.getElementById('t-opp'), e.state.players[1], 1, hooks);
+
+      const atts = document.querySelectorAll('#t-self .attach-mini');
+      const cheers = document.querySelectorAll('#t-self .cheer-mini');
+      assertEq(atts.length, 2, '2 attachment cards rendered');
+      assertEq(cheers.length, 3, '3 cheer cards rendered');
+      assert(atts[0].getBoundingClientRect().width >= 35, 'attachment visible width');
+      assert(cheers[0].getBoundingClientRect().height >= 40, 'cheer visible height');
+      atts[1].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      assert(inspected && inspected.title.includes(toolCard2.name), 'right-click attachment opens that attachment inspector');
+      const oppTransform = getComputedStyle(document.getElementById('t-opp')).transform;
+      assert(oppTransform && oppTransform !== 'none', 'opponent side stays rotated 180deg');
+      const hpBadge = document.querySelector('#t-self .badge.damage');
+      assert(hpBadge && parseFloat(getComputedStyle(hpBadge).top) <= -18, 'HP badge placed above card top edge');
+      const statusRule = getComputedStyle(document.querySelector('#t-self .holomem-group'));
+      assert(statusRule, 'holomem-group styled');
+      sb.innerHTML = '';
+    });
+
+    // ============ 5. 複数一括選択基盤 (chooseCards) ============
+    await test('5-1. searchDeckToHand (max:2, distinctBy:name) は1画面 chooseCards で重複禁止', () => {
+      const e = mkEngine({ firstPlayer: 0 });
+      const p0 = e.state.players[0];
+      const other = lib.getByNumber('hSD01-017') || lib.getByNumber('hEB01-033');
+      p0.deck = [cloneCard(debut, 'a1'), cloneCard(debut, 'a2'), cloneCard(other, 'b1')];
+      let res = null;
+      e._runEffect({
+        *run(ctx) { res = yield* ctx.searchDeckToHand({ match: null, max: 2, distinctBy: 'name' }); },
+      }, { playerIdx: 0 }, () => {});
+      const pd = e.state.pending;
+      assert(pd?.multiSelect && pd.request.kind === 'chooseCards', 'should be single chooseCards');
+      assertEq(pd.multiSelect.distinctBy, 'name', 'distinctBy propagated');
+      e.apply('card_0'); // debut a1
+      e.apply('card_1'); // debut a2 (same name -> blocked!)
+      assertEq(pd.multiSelect.selected.length, 1, 'duplicate name blocked');
+      e.apply('card_2'); // other b1
+      assertEq(pd.multiSelect.selected.length, 2, 'different name allowed');
+      e.apply('confirm');
+      assertEq(res.length, 2, 'picked 2 distinct cards');
+    });
+
+    await test('5-2. searchDeckToStage / searchDeckToArchive / lookTopDeckAndPick / lookHoloPowerAndPick は1画面 chooseCards', () => {
+      const e = mkEngine({ firstPlayer: 0 });
+      const p0 = e.state.players[0];
+      p0.center = e._createHolomem(cloneCard(debut), 0);
+      p0.deck = [cloneCard(debut, 's1'), cloneCard(debut, 's2'), cloneCard(debut, 's3'), cloneCard(debut, 's4')];
+      p0.holoPower = [cloneCard(debut, 'h1'), cloneCard(debut, 'h2'), cloneCard(debut, 'h3')];
+
+      // searchDeckToStage
+      e._runEffect({ *run(ctx) { yield* ctx.searchDeckToStage({ match: { kind: 'holomen' }, max: 3 }); } }, { playerIdx: 0 }, () => {});
+      assert(e.state.pending?.multiSelect, 'searchDeckToStage multiSelect');
+      e.apply(['card_0', 'card_1']);
+      assertEq(p0.back.length, 2, '2 placed to back via array batch apply');
+
+      // searchDeckToArchive
+      p0.deck = [cloneCard(debut, 'ar1'), cloneCard(debut, 'ar2'), cloneCard(debut, 'ar3')];
+      e._runEffect({ *run(ctx) { yield* ctx.searchDeckToArchive({ match: null, max: 2 }); } }, { playerIdx: 0 }, () => {});
+      assert(e.state.pending?.multiSelect, 'searchDeckToArchive multiSelect');
+      e.apply(['card_0', 'card_1']);
+      assertEq(p0.archive.length, 2, '2 archived');
+
+      // lookTopDeckAndPick (hPR-002 style)
+      p0.deck = [cloneCard(debut, 'lk1'), cloneCard(debut, 'lk2'), cloneCard(debut, 'lk3'), cloneCard(debut, 'lk4')];
+      let picked = null;
+      e._runEffect({ *run(ctx) { picked = yield* ctx.lookTopDeckAndPick({ count: 4, min: 0, max: 4, upTo: true, orderRest: false }); } }, { playerIdx: 0 }, () => {});
+      assert(e.state.pending?.multiSelect, 'lookTopDeckAndPick multiSelect');
+      e.apply(['card_0', 'card_2']);
+      assertEq(picked.picked.length, 2, '2 looked cards picked at once');
+
+      // lookHoloPowerAndPick
+      let hp = null;
+      e._runEffect({ *run(ctx) { hp = yield* ctx.lookHoloPowerAndPick({ min: 0, max: 2 }); } }, { playerIdx: 0 }, () => {});
+      assert(e.state.pending?.multiSelect, 'lookHoloPowerAndPick multiSelect');
+      e.apply(['card_0', 'card_1']);
+      assertEq(hp.length, 2, '2 holopower cards picked at once');
+    });
+
+    await test('5-3. recoverFromArchiveToHand / recoverArchiveToStage / returnCardsToDeck / returnCheerToCheerDeckBottom / payCost は1画面 chooseCards', () => {
+      const e = mkEngine({ firstPlayer: 0 });
+      const p0 = e.state.players[0];
+      p0.center = e._createHolomem(cloneCard(debut), 0);
+      p0.center.stack.push(cloneCard(debut, 'st1'), cloneCard(debut, 'st2'), cloneCard(debut, 'st3'));
+      p0.center.cheers = [cloneCard(redCheer, 'ch1'), cloneCard(whiteCheer, 'ch2'), cloneCard(blueCheer, 'ch3')];
+      p0.center.attachments = [cloneCard(toolCard, 'at1'), cloneCard(toolCard2, 'at2'), cloneCard(toolCard, 'at3')];
+      p0.archive = [cloneCard(debut, 'a1'), cloneCard(debut, 'a2'), cloneCard(debut, 'a3')];
+      p0.hand = [cloneCard(debut, 'ha1'), cloneCard(debut, 'ha2'), cloneCard(debut, 'ha3')];
+
+      // recoverFromArchiveToHand (optional: true, min: 1, max: 2 -> allowEmpty: true)
+      let rec = null;
+      e._runEffect({ *run(ctx) { rec = yield* ctx.recoverFromArchiveToHand({ min: 1, max: 2, optional: true }); } }, { playerIdx: 0 }, () => {});
+      assert(e.state.pending?.multiSelect?.allowEmpty === true, 'recover allowEmpty true');
+      assert(isMultiSelectionValid(e.state.pending.multiSelect, e.state.pending.options, []), '0 valid when optional');
+      e.apply(['card_0', 'card_1']);
+      assertEq(rec.length, 2, 'recovered 2 at once');
+
+      // recoverArchiveToStage
+      p0.archive = [cloneCard(debut, 'rs1'), cloneCard(debut, 'rs2'), cloneCard(debut, 'rs3')];
+      e._runEffect({ *run(ctx) { yield* ctx.recoverArchiveToStage({ count: 2, optional: true }); } }, { playerIdx: 0 }, () => {});
+      assert(e.state.pending?.multiSelect, 'recoverArchiveToStage multiSelect');
+      e.apply(['card_0', 'card_1']);
+      assertEq(p0.back.length, 2, '2 recovered to stage');
+
+      // returnCardsToDeck (hEB01-009 style min:1 max:3)
+      p0.archive = [cloneCard(debut, 'rd1'), cloneCard(debut, 'rd2'), cloneCard(debut, 'rd3')];
+      e._runEffect({ *run(ctx) { yield* ctx.returnCardsToDeck({ from: 'archive', min: 1, max: 3, dest: 'shuffle', order: false }); } }, { playerIdx: 0 }, () => {});
+      assert(e.state.pending?.multiSelect, 'returnCardsToDeck multiSelect');
+      e.apply(['card_0', 'card_2']);
+      assertEq(p0.archive.length, 1, '2 returned at once');
+
+      // returnCheerToCheerDeckBottom (stage)
+      e._runEffect({ *run(ctx) { yield* ctx.returnCheerToCheerDeckBottom({ from: 'stage', min: 2, max: 2 }); } }, { playerIdx: 0 }, () => {});
+      assert(e.state.pending?.multiSelect, 'returnCheerToCheerDeckBottom stage multiSelect');
+      e.apply(['card_0', 'card_1']);
+      assertEq(p0.center.cheers.length, 1, '2 cheers returned');
+
+      // payCost hand / stackedLower / attachment
+      e._runEffect({ *run(ctx) { yield* ctx.payCost({ type: 'hand', count: 2, ability: false }); } }, { playerIdx: 0 }, () => {});
+      assert(e.state.pending?.multiSelect, 'payCost hand multiSelect');
+      e.apply(['card_0', 'card_1']);
+
+      p0.center.cheers = [cloneCard(redCheer, 'ch1a'), cloneCard(whiteCheer, 'ch2a'), cloneCard(blueCheer, 'ch3a')];
+      e._runEffect({ *run(ctx) { yield* ctx.payCost({ type: 'selfCheer', count: 2 }); } }, { playerIdx: 0, sourceHolomem: p0.center }, () => {});
+      assert(e.state.pending?.multiSelect, 'payCost selfCheer multiSelect');
+      e.apply(['card_0', 'card_1']);
+      assertEq(p0.center.cheers.length, 1, '2 self cheers paid');
+
+      p0.center.cheers = [cloneCard(redCheer, 'ch1b'), cloneCard(whiteCheer, 'ch2b'), cloneCard(blueCheer, 'ch3b')];
+      e._runEffect({ *run(ctx) { yield* ctx.payCost({ type: 'stageCheer', count: 2 }); } }, { playerIdx: 0, sourceHolomem: p0.center }, () => {});
+      assert(e.state.pending?.multiSelect, 'payCost stageCheer multiSelect');
+      e.apply(['card_0', 'card_1']);
+      assertEq(p0.center.cheers.length, 1, '2 stage cheers paid');
+
+      e._runEffect({ *run(ctx) { yield* ctx.payCost({ type: 'stackedLower', count: 2 }); } }, { playerIdx: 0, sourceHolomem: p0.center }, () => {});
+      assert(e.state.pending?.multiSelect, 'payCost stackedLower multiSelect');
+      e.apply(['card_0', 'card_1']);
+      assertEq(p0.center.stack.length, 2, '2 stackedLower paid');
+
+      e._runEffect({ *run(ctx) { yield* ctx.payCost({ type: 'attachment', count: 2 }); } }, { playerIdx: 0 }, () => {});
+      assert(e.state.pending?.multiSelect, 'payCost attachment multiSelect');
+      e.apply(['card_0', 'card_1']);
+      assertEq(p0.center.attachments.length, 1, '2 attachments paid');
+    });
+
+    await test('5-4. バトンタッチ複数エール支払い: validateSelection で色条件検証＋AIが妥当組合せで確定', () => {
+      const e = mkEngine({ firstPlayer: 0 });
+      const p0 = e.state.players[0];
+      const costCard = cloneCard(debut, 'bt0');
+      costCard.batonTouch = ['赤', '無色'];
+      p0.center = e._createHolomem(costCard, 0);
+      p0.center.cheers = [cloneCard(redCheer, 'br1'), cloneCard(whiteCheer, 'bw1'), cloneCard(blueCheer, 'bb1')];
+      p0.back = [e._createHolomem(cloneCard(debut, 'bk0'), 0)];
+      e.state.phase = 'playing'; e.state.turn = 2; e.state.turnPlayer = 0; p0.turnCount = 2;
+      e._queueMainPending();
+      e.apply('baton_0');
+      const pd = e.state.pending;
+      assert(pd?.multiSelect && typeof pd.multiSelect.validateSelection === 'function', 'baton uses chooseCards + validateSelection');
+      // Try invalid pair: white + blue (no red!)
+      e.apply('card_1');
+      e.apply('card_2');
+      e.apply('confirm');
+      assert(e.state.pending === pd, 'invalid baton selection rejected');
+      // Deselect invalid, let AI pick valid pair
+      e.apply('card_1');
+      e.apply('card_2');
+      const ai = new HeuristicAI(0);
+      let guard = 0;
+      while (e.state.pending?.multiSelect && guard++ < 10) {
+        e.apply(ai.choose(e));
+      }
+      assertEq(p0.usedBatonTouchThisTurn, true, 'AI completed valid baton touch');
+      assertEq(p0.center.stack[0].uid, 'bk0', 'back moved to center');
+    });
+
+    await test('5-5. searchDeckToHand 候補0件でも deckSearch 確認モーダルを開く (4.1.2.3)', () => {
+      const e = mkEngine({ firstPlayer: 0 });
+      e.state.players[0].deck = [cloneCard(debut, 'n1')];
+      e._runEffect({
+        *run(ctx) { yield* ctx.searchDeckToHand({ match: { name: '存在しないカード' }, max: 2 }); },
+      }, { playerIdx: 0 }, () => {});
+      assert(e.state.pending?.multiSelect && e.state.pending.request.deckSearch, 'deck view opened even with 0 hits');
+      e.apply('confirm');
+      assertEq(e.state.pending, null, 'confirm 0 completes cleanly');
+    });
+
+    // ============ 6. 任意効果確認デフォルトON・強制/任意区分 ============
+    await test('6-1. confirmOptionalEffects 既定ON・activation confirm のみOFF時自動発動', () => {
+      const eDefault = mkEngine();
+      assertEq(eDefault.confirmOptionalEffects, true, 'default confirmOptionalEffects is true');
+      let got1 = null;
+      eDefault._runEffect({ *run(ctx) { got1 = yield ctx.confirm('任意発動?'); } }, { playerIdx: 0 }, () => {});
+      assert(eDefault.state.pending?.request?.kind === 'confirm', 'default ON pauses for optional effect');
+      eDefault.apply('no');
+      assertEq(got1, false, 'player declined');
+
+      const eAuto = mkEngine({ confirmOptionalEffects: false });
+      let got2 = null;
+      eAuto._runEffect({ *run(ctx) { got2 = yield ctx.confirm('任意発動?'); } }, { playerIdx: 0 }, () => {});
+      assertEq(got2, true, 'OFF auto-activates activation confirm');
+      eAuto._runEffect({ *run(ctx) { yield ctx.confirm('振る?', '振る', '振らない'); } }, { playerIdx: 0 }, () => {});
+      assert(eAuto.state.pending?.request?.kind === 'confirm', 'non-activation confirm still pauses');
+    });
+
+    await test('6-2. text-compiler: archiveCheerToCheerDeck が必須範囲の min を保持する', () => {
+      const syn = {
+        number: 'TEST-002',
+        kind: 'holomen',
+        keywords: [{ subtype: 'ブルームエフェクト', name: 'テスト', text: '自分のアーカイブのエール2～3枚をエールデッキに戻す。' }],
+        arts: [],
+        oshiSkills: [],
+      };
+      const def = compileCard(syn);
+      const e = mkEngine({ firstPlayer: 0 });
+      e.state.players[0].archive = [cloneCard(redCheer, 'c1'), cloneCard(whiteCheer, 'c2'), cloneCard(blueCheer, 'c3')];
+      e._runEffect({ run: def.bloomEffect.run }, { playerIdx: 0 }, () => {});
+      assertEq(e.state.pending?.multiSelect?.min, 2, 'mandatory min=2 preserved');
+      assertEq(e.state.pending?.multiSelect?.max, 3, 'max=3 preserved');
+    });
+
+    summaryEl.textContent = `${passed} passed / ${failed} failed`;
+    summaryEl.className = failed === 0 ? 'pass' : 'fail';
+    window.__TEST_RESULT__ = { passed, failed, rows };
+    console.log(`USER-FEEDBACK-6PTS: ${passed} passed / ${failed} failed`);
+  </script>
+</body>
+</html>
