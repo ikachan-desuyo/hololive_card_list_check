@@ -16,6 +16,7 @@ import { STEP_NAMES } from '../constants.js';
 import { EffectContext } from '../effects/context.js';
 import { arbitrateDamageReplacements } from '../effects/replacements.js';
 import { runPerformanceStepEndLoop, consumeDelayedTriggers } from './turns.js';
+import { isFirstTurnGoingFirst } from './actions.js';
 
 function checkZoneGuard(def, zone) {
   return !def?.zone || !Array.isArray(def.zone) || def.zone.length === 0 || def.zone.includes(zone);
@@ -212,7 +213,7 @@ export function performanceStep(engine) {
   const s = engine.state;
   const p = s.players[s.turnPlayer];
   // 7.6.1: 先攻の第1ターンはスキップ（hBP10-096 forcePerformanceStep 時は突入）
-  if (s.turn === 1 && s.turnPlayer === s.firstPlayer && !p.forcePerformanceStep) {
+  if (isFirstTurnGoingFirst(engine, s.turnPlayer) && !p.forcePerformanceStep) {
     engine.log(`【${STEP_NAMES.performance}】先攻1ターン目のためスキップ`);
     engine._endStep();
     return;

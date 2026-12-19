@@ -32,7 +32,8 @@ import {
   exportCacheReplaysText, importReplaysText, replayLabel, buildReplayFromEngine,
 } from './replays.js';
 import { checkBuildUpdatesAsync } from './build-watch.js';
-import { loadDeckSources, resolveDeckMap, loadAndRenderDeckPreview } from './deck-loader.js';
+import { loadDeckSources, resolveDeckMap, loadAndRenderDeckPreview, registerTempDeck, isTempDeckKey } from './deck-loader.js';
+import { openDeckImageModal } from '../../js/deck_image_modal.js';
 import { createOnlineController } from './online-ui.js';
 import { optionDnD, createDnDController } from './pointer-dnd.js';
 import {
@@ -256,6 +257,26 @@ function buildHolomemModifiers(holomem, sideIdx, zone) {
 
 // ============ デッキ選択画面 ============
 
+function attachImportedDeckToPlayer(playerNum, deckMap, meta) {
+  const selectId = playerNum === 2 ? 'deck-p2' : 'deck-p1';
+  const select = document.getElementById(selectId);
+  if (!select) return false;
+  const totalCount = Object.values(deckMap || {}).reduce((s, n) => s + (Math.max(0, Number(n) || 0)), 0);
+  if (totalCount === 0) return false;
+  const baseName = (meta?.deckName || (meta?.oshi?.name ? `${meta.oshi.name} デッキ` : `P${playerNum}画像デッキ`)).trim();
+  const label = `📷 画像: ${baseName} (${totalCount}枚)`;
+  const key = registerTempDeck(label, deckMap);
+  const opt = document.createElement('option');
+  opt.value = key;
+  opt.textContent = label;
+  select.appendChild(opt);
+  select.value = key;
+  select.dispatchEvent(new Event('change'));
+  const errBox = document.getElementById('setup-error');
+  if (errBox) errBox.textContent = '';
+  return true;
+}
+
 async function initSetupScreen() {
   const sources = await loadDeckSources();
   const settings = getSettings();
@@ -287,7 +308,18 @@ async function initSetupScreen() {
     select.addEventListener('change', refreshPreview);
     refreshPreview();
   }
-  document.getElementById('start-button').addEventListener('click', startGame);
+  for (const playerNum of [1, 2]) {
+    const btn = document.getElementById(`import-image-p${playerNum}`);
+    btn?.addEventListener('click', () => {
+      openDeckImageModal({
+        theme: 'dark',
+        title: `📷 プレイヤー${playerNum} デッキ画像読込`,
+        showDeckNameInput: true,
+        onImport: (deckMap, meta) => attachImportedDeckToPlayer(playerNum, deckMap, meta),
+      });
+    });
+  }
+  document.getElementById('start-button').addEventListener('click', () => startGame());
 
   // デッキ選択画面のCPU設定（設定パネルと同じ settings.aiPlayers を読み書き＝自動的に同期）
   document.getElementById('setup-ai-buttons').addEventListener('click', (e) => {
@@ -368,8 +400,13 @@ async function startGame(opts = {}) {
         }
       });
     }
-    // 正常に組めたデッキを「前回使用」として記憶（次回の初期選択に使う）。リプレイ再生では記憶しない（設定を汚さない）。
-    if (!opts.isReplay && !opts.online && key1 && key2) saveSettings({ lastDeckP1: key1, lastDeckP2: key2 });
+    // 正常に組めたデッキを「前回使用」として記憶（一時画像デッキはリロードで消えるため除外）。リプレイ再生では記憶しない。
+    if (!opts.isReplay && !opts.online && key1 && key2) {
+      const savePatch = {};
+      if (!isTempDeckKey(key1)) savePatch.lastDeckP1 = key1;
+      if (!isTempDeckKey(key2)) savePatch.lastDeckP2 = key2;
+      if (Object.keys(savePatch).length > 0) saveSettings(savePatch);
+    }
     currentDeckMaps = [map1, map2];
     currentDeckKeys = [key1 || null, key2 || null];
     const seedInput = document.getElementById('seed-input').value;
@@ -1014,7 +1051,12 @@ function renderTurnRightsHud(s) {
 
     const limitedCapVal = engine._limitedCap ? engine._limitedCap(idx) : 1;
     const limitedUsed = p.limitedPlayedThisTurn || 0;
-    const limitedFirstBlock = s.firstPlayer != null && idx === s.firstPlayer && s.turn === 1;
+    const isSetupPreFirst = s.phase === 'setup' && s.firstPlayer == null;
+    const isFirstTurnBlock = engine._isFirstTurnGoingFirst
+      ? engine._isFirstTurnGoingFirst(idx)
+      : (s.firstPlayer != null ? idx === s.firstPlayer && s.turn === 1 : (s.turn === 1 && idx === s.turnPlayer));
+    const limitedFirstBlock = isFirstTurnBlock || (s.phase === 'setup' && s.firstPlayer != null && idx === s.firstPlayer);
+    const isGoingSecondPreTurn = (s.phase === 'setup' || s.turn === 1) && s.firstPlayer != null && idx !== s.firstPlayer;
     const hasNormalOshi = (p.oshi?.oshiSkills || []).some((sk) => !sk.sp);
     const hasSpOshi = (p.oshi?.oshiSkills || []).some((sk) => sk.sp);
     const oshiCapVal = engine._oshiSkillCap ? engine._oshiSkillCap(idx) : 1;
@@ -1025,10 +1067,14 @@ function renderTurnRightsHud(s) {
         key: 'limited',
         label: 'LIMITED',
         short: 'LIM',
-        state: limitedUsed >= limitedCapVal ? 'used' : (limitedFirstBlock ? 'na' : 'ready'),
-        title: limitedFirstBlock
-          ? '先攻1ターン目は原則LIMITED使用不可'
-          : `LIMITEDサポート: 残り ${Math.max(0, limitedCapVal - limitedUsed)}/${limitedCapVal}`,
+        state: limitedUsed >= limitedCapVal ? 'used' : ((limitedFirstBlock || isSetupPreFirst) ? 'na' : 'ready'),
+        title: isSetupPreFirst
+          ? '先攻/後攻決定前（先攻1ターン目は原則LIMITED使用不可）'
+          : limitedFirstBlock
+            ? '先攻1ターン目は原則LIMITED使用不可（例外カード除く）'
+            : isGoingSecondPreTurn
+              ? `後攻1ターン目から使用可（残り ${Math.max(0, limitedCapVal - limitedUsed)}/${limitedCapVal}）`
+              : `LIMITEDサポート: 残り ${Math.max(0, limitedCapVal - limitedUsed)}/${limitedCapVal}`,
       },
       {
         key: 'collab',
@@ -1161,7 +1207,7 @@ function updateHandLayout() {
     handEl.classList.remove('is-accordion', 'is-overflow');
     return;
   }
-  const cardW = cards[0].offsetWidth || (window.innerHeight <= 860 ? 84 : 104);
+  const cardW = cards[0].offsetWidth || (window.innerHeight <= 860 ? 76 : 90);
   const availW = Math.max(260, Math.min(window.innerWidth - 320 - 36, window.innerWidth * 0.78));
   const naturalW = n * cardW + (n - 1) * 8;
   if (naturalW <= availW) {
@@ -2520,35 +2566,29 @@ function updateBoardScale() {
   const sideW = sidePanel ? (sidePanel.getBoundingClientRect().width || 320) : 320;
   const availW = Math.max(360, winW - sideW - 24);
 
-  // 上部クローム（#step-bar + #turn-rights-hud）の実高さを計測し、HUDと #opp-hand の位置を動的算出
-  let chromeBottom = 10;
-  if (isActive) {
-    const stepBarEl = document.getElementById('step-bar');
-    if (stepBarEl) {
-      const sr = stepBarEl.getBoundingClientRect();
-      if (sr.height > 0) {
-        const hudTop = Math.ceil(sr.bottom + 4);
-        root.style.setProperty('--rights-hud-top', `${hudTop}px`);
-        chromeBottom = Math.max(chromeBottom, sr.bottom);
-      }
-    }
-    const hudEl = document.getElementById('turn-rights-hud');
-    if (hudEl) {
-      const hr = hudEl.getBoundingClientRect();
-      if (hr.height > 0) chromeBottom = Math.max(chromeBottom, hr.bottom);
-    }
-    const oppTop = Math.ceil(chromeBottom + 6);
-    root.style.setProperty('--opp-hand-top', `${oppTop}px`);
-  } else {
-    chromeBottom = 68;
-    root.style.setProperty('--rights-hud-top', '38px');
-    root.style.setProperty('--opp-hand-top', '70px');
-  }
+  // PC: 相手手札は上端クリアに配置。ホーム・ステップバー・2段ターン権HUDは左上へまとめる。
+  const oppTop = winH <= 860 ? 6 : 8;
+  root.style.setProperty('--opp-hand-top', `${oppTop}px`);
+  root.style.removeProperty('--rights-hud-top');
 
-  let topBound = chromeBottom + 6;
-  let bottomBound = winH - (winH <= 860 ? 156 : 186);
+  let leftHudBottom = 88;
+  let topBound = 92;
+  let bottomBound = winH - (winH <= 860 ? 142 : 168);
 
   if (isActive) {
+    let measuredLeft = 0;
+    for (const id of ['home-button', 'step-bar', 'turn-rights-hud']) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      const st = getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden') continue;
+      const r = el.getBoundingClientRect();
+      if (r.height > 0 && r.width > 0) measuredLeft = Math.max(measuredLeft, r.bottom);
+    }
+    if (measuredLeft > 0) leftHudBottom = measuredLeft;
+    root.style.setProperty('--left-hud-bottom', `${Math.ceil(leftHudBottom + 8)}px`);
+
+    topBound = leftHudBottom;
     const oppHand = document.getElementById('opp-hand');
     if (oppHand) {
       const r = oppHand.getBoundingClientRect();
@@ -2561,10 +2601,10 @@ function updateBoardScale() {
       if (r.height > 0) bottomBound = Math.min(bottomBound, r.top);
     }
   } else {
-    topBound = 114;
+    root.style.setProperty('--left-hud-bottom', '104px');
   }
 
-  const gapV = winH <= 820 ? 10 : 12;
+  const gapV = winH <= 820 ? 5 : 8;
   const safeTop = topBound + gapV;
   const safeBottom = bottomBound - gapV;
   const availH = Math.max(200, safeBottom - safeTop);
@@ -2573,20 +2613,22 @@ function updateBoardScale() {
   const sceneRect = sceneEl ? sceneEl.getBoundingClientRect() : { top: 0, height: winH };
   const sceneCenterY = (sceneRect.height > 0 ? sceneRect.top + sceneRect.height / 2 : winH / 2);
 
-  let scale = Math.max(0.32, Math.min(1, availW / 1240, availH / 840));
+  const maxScale = winW >= 1680 ? 1.12 : 1.05;
+  let scale = Math.max(0.32, Math.min(maxScale, availW / 1240, availH / 800));
   let lift = Math.round(targetCenterY - sceneCenterY);
   root.style.setProperty('--board-scale', String(Number(scale.toFixed(4))));
   root.style.setProperty('--board-lift', `${lift}px`);
 
   // 実レンダリング後の 3D 投影 BBox（getBoundingClientRect）で2パス精密フィット
   if (isActive && tableEl) {
-    let tr = tableEl.getBoundingClientRect();
-    if (tr.width > 0 && tr.height > 0) {
+    for (let pass = 0; pass < 2; pass++) {
+      let tr = tableEl.getBoundingClientRect();
+      if (!(tr.width > 0 && tr.height > 0)) break;
       const fitW = availW / tr.width;
       const fitH = availH / tr.height;
       const factor = Math.min(fitW, fitH);
-      if (factor < 0.995 || (factor > 1.02 && scale < 1)) {
-        scale = Math.max(0.32, Math.min(1, scale * factor * 0.985));
+      if (factor < 0.996 || (factor > 1.015 && scale < maxScale)) {
+        scale = Math.max(0.32, Math.min(maxScale, scale * factor * 0.988));
         root.style.setProperty('--board-scale', String(Number(scale.toFixed(4))));
         tr = tableEl.getBoundingClientRect();
       }
@@ -2596,13 +2638,17 @@ function updateBoardScale() {
         root.style.setProperty('--board-lift', `${Math.round(lift)}px`);
         tr = tableEl.getBoundingClientRect();
       }
-      // 念のため上端/下端のはみ出しを最終クランプ
       if (tr.top < safeTop) {
         lift += (safeTop - tr.top);
         root.style.setProperty('--board-lift', `${Math.round(lift)}px`);
+        tr = tableEl.getBoundingClientRect();
       } else if (tr.bottom > safeBottom) {
         lift -= (tr.bottom - safeBottom);
         root.style.setProperty('--board-lift', `${Math.round(lift)}px`);
+        tr = tableEl.getBoundingClientRect();
+      }
+      if (tr.left >= 6 && tr.right <= winW - sideW - 6 && tr.top >= safeTop - 0.5 && tr.bottom <= safeBottom + 0.5) {
+        break;
       }
     }
   }

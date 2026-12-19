@@ -153,6 +153,38 @@ button, input, select, textarea {
 .setup-col { min-width: 0; display: flex; flex-direction: column; }
 .setup-col-sub { gap: 14px; }
 .setup-deck-block { margin-bottom: 4px; }
+.setup-deck-select-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+.setup-deck-select-row select {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto !important;
+}
+#setup-screen .setup-image-import-btn {
+  margin-top: 0;
+  width: auto;
+  flex: 0 0 auto;
+  padding: 6px 11px;
+  font-size: 0.82em;
+  font-weight: 600;
+  white-space: nowrap;
+  background: #232a58;
+  border: 1px solid #4e599e;
+  color: #e6edff;
+  border-radius: 6px;
+}
+#setup-screen .setup-image-import-btn:hover {
+  border-color: var(--accent);
+  background: #2d3670;
+}
+@media (max-width: 359px) {
+  .setup-deck-select-row { flex-wrap: wrap; }
+  .setup-deck-select-row select { flex: 1 1 100%; }
+  #setup-screen .setup-image-import-btn { flex: 1 1 100%; }
+}
 .setup-section-label { margin-top: 12px; }
 #setup-screen label { display: block; margin: 8px 0 4px; color: #b8c2ea; font-size: 0.88em; }
 #setup-screen select, #setup-screen input {
@@ -2360,6 +2392,7 @@ body.choice-bar-open #turn-rights-hud {
     padding: 9px 11px;
   }
   #setup-screen button { min-height: 44px; }
+  #setup-screen .setup-image-import-btn { min-height: 44px; font-size: 0.82em; padding: 8px 10px; }
   #setup-ai-buttons button,
   #setup-difficulty-buttons button,
   #setup-first-player-buttons button { min-height: 44px; }
@@ -2932,6 +2965,322 @@ body.choice-bar-open #turn-rights-hud {
   #choice-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }
 
+/* =========================================================================
+ * PCデスクトップ専用レイアウト改善（v4.29.1）
+ * - 相手手札（#opp-hand）上を完全クリアにし、上端近くへ配置
+ * - ホームボタン / ステップ進行バー / 縦2段カード型ターン権HUD を左上空きスペースに集約
+ * - 盤面（.table）内部の無駄余白を詰め、場カード・エール・装着サポートを大幅拡大
+ * ※ モバイル（<=768px / 横画面<=500px）には一切適用しない
+ * ========================================================================= */
+@media (min-width: 769px) and (min-height: 501px) {
+  :root {
+    --card-w: 118px;
+    --card-h: 164px;
+    --mini-w: 48px;
+    --mini-h: 67px;
+    --attach-w: 54px;
+    --attach-h: 75px;
+    --hand-card-w: 100px;
+    --hand-card-h: 140px;
+    --hand-bottom: 10px;
+    --left-hud-bottom: 102px;
+  }
+
+  /* 3Dシーン・テーブル（1200×912、自然な奥行きと大きな表示面積を両立） */
+  .scene {
+    perspective: 1400px;
+    perspective-origin: 50% 34%;
+  }
+  .table {
+    width: 1200px;
+    height: 912px;
+    transform: translateY(var(--board-lift, 0px)) translate(-50%, -50%) rotateX(30deg) scale(var(--board-scale, 0.85));
+  }
+
+  /* ゾーン配置（118×164 カードを無駄な余白なく配置しつつ、お休み・装着・HPピルの非重複を保証） */
+  .zone {
+    padding: 5px;
+    min-width: calc(var(--card-w) + 12px);
+    min-height: calc(var(--card-h) + 12px);
+  }
+  .zone .zone-label {
+    font-size: 11px;
+  }
+  .zone.life {
+    left: 10px;
+    top: 34px;
+    min-width: 120px;
+    min-height: 204px;
+  }
+  .life-slot {
+    width: 104px;
+    height: 74px;
+    margin-top: -50px;
+  }
+  .life-slot .life-inner {
+    width: 74px;
+    height: 104px;
+  }
+  .zone.revealed { left: 138px; top: 18px; }
+  .zone.collab   { left: 256px; top: 18px; }
+  .zone.center   { left: 535px; top: 18px; }
+  .zone.oshi     { left: 814px; top: 18px; }
+  .zone.holopower {
+    left: 950px;
+    top: 10px;
+    min-width: 110px;
+    min-height: 86px;
+  }
+  .pile.landscape {
+    width: 98px;
+    height: 70px;
+  }
+  .pile.landscape .pile-rot {
+    width: 70px;
+    height: 98px;
+  }
+  .zone.deck      { left: 1064px; top: 64px; }
+  .zone.cheerdeck { left: 10px;   top: 258px; }
+  .zone.archive   { left: 1064px; top: 258px; }
+  .zone.backs {
+    left: 142px;
+    top: 244px;
+    width: 916px;
+    min-width: 916px;
+    min-height: 176px;
+    gap: 64px;
+    padding: 5px 12px;
+    justify-content: flex-start;
+    --rested-scale: 0.71;
+    --attach-w: 44px;
+    --attach-h: 61px;
+  }
+  .zone.backs .attach-fan {
+    left: calc(100% - 14px);
+    top: 12px;
+  }
+  .zone.backs .attach-mini {
+    left: calc(var(--attach-idx, 0) * 18px) !important;
+  }
+  .zone.backs .holomem-group.rested .cheer-fan { bottom: -16px; }
+  .zone.backs .holomem-group.rested > .cheer-summary { bottom: -33px; }
+
+  /* 118px カード幅に合わせてエールファンを中央揃え＋視認性を維持したコンパクト突出量 */
+  .cheer-fan {
+    bottom: -20px;
+  }
+  .mini-card.cheer-mini {
+    --cheer-step: min(20px, calc((var(--card-w) - var(--mini-w) - 2px) / max(1, var(--cheer-count, 1) - 1)));
+    --cheer-total: calc(var(--mini-w) + var(--cheer-step) * max(0, var(--cheer-count, 1) - 1));
+    left: calc((var(--card-w) - var(--cheer-total)) / 2 + var(--cheer-idx, 0) * var(--cheer-step)) !important;
+  }
+  .cheer-summary {
+    bottom: -36px;
+  }
+  .badge.damage {
+    top: -19px;
+  }
+  .badge.cheers-more {
+    bottom: -24px;
+    right: -12px;
+  }
+  .status-badges {
+    top: 48px;
+    left: -24px;
+  }
+
+  /* 相手手札: 上部中央・上に何も置かないすっきり配置 */
+  #opp-hand {
+    top: var(--opp-hand-top, 8px);
+    left: 50%;
+    transform: translateX(calc(-50% - 160px));
+  }
+  #opp-hand .mini-back,
+  #opp-hand .mini-face {
+    width: 28px;
+    height: 39px;
+  }
+
+  /* 左上HUDクラスタ: ホームボタン + ステップバー（上段） / P1・P2 縦2段ターン権カード（下段） */
+  #home-button {
+    top: 8px;
+    left: 10px;
+    width: 34px;
+    height: 34px;
+    font-size: 1.05em;
+  }
+  #step-bar {
+    top: 13px;
+    left: 50px;
+    transform: none;
+    gap: 3px;
+    max-width: 310px;
+  }
+  .step-chip {
+    padding: 2px 7px;
+    font-size: 10.5px;
+    border-radius: 10px;
+    white-space: nowrap;
+  }
+  #turn-rights-hud {
+    top: 46px;
+    left: 10px;
+    transform: none;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 3px;
+    padding: 4px 7px;
+    border-radius: 10px;
+    max-width: min(345px, calc(100vw - 360px));
+    background: rgba(12, 14, 34, 0.9);
+    border: 1px solid #3c427a;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.52);
+  }
+  .rights-sep {
+    display: none;
+  }
+  .rights-group {
+    gap: 3px;
+    flex-wrap: nowrap;
+  }
+  .rights-player {
+    font-size: 9.5px;
+    padding: 0 5px;
+    margin-right: 1px;
+    min-width: 32px;
+    text-align: center;
+  }
+  .rights-fp-badge {
+    font-size: 9px;
+    padding: 0 2px;
+    margin-right: 1px;
+  }
+  .rights-pill {
+    font-size: 9.5px;
+    padding: 1px 5px;
+    gap: 2.5px;
+  }
+
+  /* ステップトースト・選択バーは左上HUDを避けて右上空きスペースへ */
+  #step-toast {
+    left: auto;
+    right: 332px;
+    top: 54px;
+    max-width: min(260px, 24vw);
+  }
+  #choice-bar {
+    top: 52px;
+    left: auto;
+    right: 332px;
+    transform: none;
+    max-width: min(440px, calc(100vw - 680px));
+    min-height: 38px;
+    padding: 4px 11px;
+    font-size: 0.82em;
+  }
+  body.choice-bar-open #step-bar,
+  body.choice-bar-open #turn-rights-hud {
+    opacity: 1;
+  }
+
+  /* 左側カットインは左上HUDの直下から表示 */
+  #effect-cutin-lane {
+    top: var(--left-hud-bottom, 102px);
+    left: 10px;
+  }
+
+  /* 手札オーナーピルを少しタイトに整えて盤面の高さを確保 */
+  #hand-owner {
+    bottom: calc(var(--hand-bottom, 10px) + var(--hand-card-h, 140px) + 3px);
+    font-size: 0.84em;
+    padding: 2px 12px;
+  }
+  #hand {
+    padding: 0 6px 5px;
+  }
+}
+
+/* 1440×900 クラス（高さ<=920px）: 手札をバランス良く整え場カードとの視認比を最適化 */
+@media (min-width: 769px) and (min-height: 501px) and (max-height: 920px) {
+  :root {
+    --hand-card-w: 90px;
+    --hand-card-h: 126px;
+    --hand-bottom: 8px;
+  }
+}
+
+/* 1366×768 クラス（高さ<=820px）: コンパクト上下クロームで場カード表示面積を最大化 */
+@media (min-width: 769px) and (min-height: 501px) and (max-height: 820px) {
+  :root {
+    --hand-card-w: 76px;
+    --hand-card-h: 106px;
+    --hand-bottom: 6px;
+  }
+  #opp-hand .mini-back,
+  #opp-hand .mini-face {
+    width: 24px;
+    height: 34px;
+  }
+  #hand-owner {
+    font-size: 0.78em;
+    padding: 1px 10px;
+  }
+  #home-button {
+    top: 6px;
+    left: 8px;
+    width: 32px;
+    height: 32px;
+    font-size: 1em;
+  }
+  #step-bar {
+    top: 10px;
+    left: 45px;
+    gap: 2px;
+  }
+  .step-chip {
+    padding: 1.5px 6px;
+    font-size: 10px;
+  }
+  #turn-rights-hud {
+    top: 41px;
+    left: 8px;
+    padding: 3px 6px;
+    gap: 2px;
+  }
+  .rights-pill {
+    font-size: 9px;
+    padding: 0.5px 4.5px;
+    gap: 2px;
+  }
+  .rights-player {
+    font-size: 9px;
+    padding: 0 4px;
+  }
+  .rights-fp-badge {
+    font-size: 8.5px;
+  }
+  #settings-button {
+    top: 6px;
+    width: 34px;
+    height: 34px;
+    font-size: 1.15em;
+  }
+  #undo-button {
+    top: 6px;
+    right: 374px;
+    height: 34px;
+    font-size: 0.88em;
+    padding: 0 12px;
+  }
+  #step-toast {
+    top: 46px;
+  }
+  #choice-bar {
+    top: 44px;
+    min-height: 36px;
+  }
+}
+
 /* タッチ主体の環境ではサイズに関わらずホバー拡大プレビューを抑止 */
 @media (hover: none), (pointer: coarse) {
   #card-preview { display: none !important; }
@@ -3171,9 +3520,12 @@ body.choice-bar-open #turn-rights-hud {
 }
 body.preview-left #effect-cutin-lane { opacity: 0.12; }
 @media (max-width: 1440px) and (min-width: 769px) {
-  #effect-cutin-lane { width: 204px; top: 56px; left: 10px; }
+  #effect-cutin-lane { width: 204px; top: var(--left-hud-bottom, 102px); left: 10px; }
   .effect-cutin { padding: 5px 8px; gap: 7px; }
   .cutin-thumb { width: 32px; height: 45px; }
+}
+@media (min-width: 769px) and (min-height: 501px) {
+  #effect-cutin-lane { top: var(--left-hud-bottom, 102px); left: 10px; }
 }
 .effect-cutin {
   display: flex;

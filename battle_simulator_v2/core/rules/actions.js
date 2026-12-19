@@ -130,6 +130,18 @@ export function oshiSkillCap(engine, ownerIdx) {
   return cap;
 }
 
+/** 先攻プレイヤーの最初のターンか (8.6.2 / 7.6.1) */
+export function isFirstTurnGoingFirst(engine, playerIdx) {
+  const s = engine.state;
+  const p = s.players[playerIdx];
+  if (!p) return false;
+  if (s.turn === 1) {
+    if (s.firstPlayer != null) return playerIdx === s.firstPlayer;
+    return playerIdx === s.turnPlayer && (p.turnCount ?? 0) <= 1;
+  }
+  return false;
+}
+
 /** LIMITEDサポート上限（Q732 / Math.max で非重複） */
 export function limitedCap(engine, ownerIdx) {
   let cap = 1;
@@ -142,11 +154,31 @@ export function limitedCap(engine, ownerIdx) {
   return cap;
 }
 
+/** サポートカード使用可否の共通判定（8.6 / 8.6.2: mainActions と executeMainAction で共有） */
+export function canPlaySupportCard(engine, playerIdx, card, { supportDef = undefined, ctx = undefined } = {}) {
+  const p = engine.state.players[playerIdx];
+  if (!p || !card || card.kind !== CardKind.SUPPORT) return false;
+  const resolvedDef = supportDef !== undefined ? supportDef : engine.registry.get(card.number)?.support;
+  const resolvedCtx = ctx !== undefined ? ctx : (resolvedDef ? new EffectContext(engine, playerIdx, { sourceCard: card }) : null);
+  if (card.limited) {
+    const overCap = (p.limitedPlayedThisTurn || 0) >= limitedCap(engine, playerIdx);
+    const firstTurnBlocked = isFirstTurnGoingFirst(engine, playerIdx);
+    const allowFirst = !!(firstTurnBlocked && (
+      typeof resolvedDef?.allowFirstTurn === 'function'
+        ? resolvedDef.allowFirstTurn(resolvedCtx)
+        : resolvedDef?.allowFirstTurn
+    ));
+    if (overCap || (firstTurnBlocked && !allowFirst)) return false;
+  }
+  if (resolvedDef?.canUse && !resolvedDef.canUse(resolvedCtx)) return false;
+  return true;
+}
+
 /** サポート付け上限 (5.17.3) */
 export function canAttachSupport(engine, h, card) {
   const rule = engine.registry.get(card.number)?.attachRule;
   if (rule) {
-    if (rule.canAttach && !rule.canAttach(h)) return false;
+    if (rule.canAttach && !rule.canAttach(h, engine)) return false;
     if (rule.unlimited) return true;
   }
   const hostRule = engine.registry.get(topCard(h).number)?.hostAttachRule;
@@ -287,17 +319,7 @@ export function mainActions(engine) {
     if (c.kind !== CardKind.SUPPORT) return;
     const supportDef = engine.registry.get(c.number)?.support;
     const ctx = supportDef ? new EffectContext(engine, idx, { sourceCard: c }) : null;
-    if (c.limited) {
-      const overCap = (p.limitedPlayedThisTurn || 0) >= limitedCap(engine, idx);
-      const isFirstTurnGoingFirst = s.firstPlayer != null && idx === s.firstPlayer && s.turn === 1;
-      const allowFirst = !!(isFirstTurnGoingFirst && (
-        typeof supportDef?.allowFirstTurn === 'function'
-          ? supportDef.allowFirstTurn(ctx)
-          : supportDef?.allowFirstTurn
-      ));
-      if (overCap || (isFirstTurnGoingFirst && !allowFirst)) return;
-    }
-    if (supportDef?.canUse && !supportDef.canUse(ctx)) return;
+    if (!canPlaySupportCard(engine, idx, c, { supportDef, ctx })) return;
     const attachType = ['ツール', 'マスコット', 'ファン'].includes(c.supportType);
     if (attachType) {
       for (const pos of engine._stagePositions(p)) {
@@ -368,7 +390,7 @@ export function mainActions(engine) {
     const cost = engine._effectiveBatonCost(p.center, topCard(p.center).batonTouch || [], idx);
     if (engine._canPayCheers(p.center.cheers, cost, p.center, idx)) {
       p.back.forEach((h, i) => {
-        if (!h.rested) {
+        if (!h.rested && !h.faceDown) {
           const pos = { zone: 'back', index: i };
           actions.push({
             id: `baton_${i}`,
@@ -396,7 +418,16 @@ export function executeMainAction(engine, action) {
       engine._dispatchStepBoundary('onMainStepEnd', () => engine._performanceStep());
       return;
     case 'place': {
-      const card = p.hand.splice(action.handIndex, 1)[0];
+      const card = p.hand[action.handIndex];
+      if (!card || card.kind !== CardKind.HOLOMEN || (card.bloomLevel !== 'Debut' && card.bloomLevel !== 'Spot')) {
+        engine.log(`⚠️ ルール違反の配置要求を拒否 (8.2)`);
+        break;
+      }
+      if (engine._stageCount(p) >= STAGE_LIMIT) {
+        engine.log(`⚠️ ステージ上限(${STAGE_LIMIT})のため配置を拒否 (4.6.2.1)`);
+        break;
+      }
+      p.hand.splice(action.handIndex, 1);
       const placed = engine._createHolomem(card, s.turn);
       p.back.push(placed);
       if (s.knowledge) {
@@ -469,12 +500,19 @@ export function executeMainAction(engine, action) {
       break;
     }
     case 'collab': {
+      const target = p.back[action.backIndex];
+      if (p.collab || p.usedCollabThisTurn || !target || target.rested || target.faceDown) {
+        engine.log(`⚠️ ルール違反のコラボ要求を拒否 (8.4)`);
+        break;
+      }
       const h = p.back.splice(action.backIndex, 1)[0];
       p.collab = h;
       p.usedCollabThisTurn = true;
+      let pushedHoloPower = false;
       if (p.deck.length > 0) {
         const hpCard = p.deck.shift();
         pushHoloPower(p, hpCard);
+        pushedHoloPower = true;
         if (s.knowledge) {
           KnowledgeTracker.notifyHoloPowerPush(s.knowledge, {
             ownerIdx: s.turnPlayer,
@@ -484,7 +522,7 @@ export function executeMainAction(engine, action) {
           });
         }
       }
-      engine.log(`${p.name}: ${topCard(h).name} がコラボ（ホロパワー+1）`);
+      engine.log(`${p.name}: ${topCard(h).name} がコラボ${pushedHoloPower ? '（ホロパワー+1）' : '（デッキ0枚のためホロパワーなし）'}`);
       const abilityName = (card) => {
         const kw = (card.keywords || []).find((k) => k.name && k.subtype !== 'コラボエフェクト');
         return kw ? `「${kw.name}」` : 'コラボ時の能力';
@@ -645,6 +683,11 @@ export function executeMainAction(engine, action) {
       return;
     }
     case 'support': {
+      const cand = p.hand[action.handIndex];
+      if (!canPlaySupportCard(engine, s.turnPlayer, cand)) {
+        engine.log(`⚠️ ルール違反のサポート使用を拒否 (8.6 / 8.6.2)`);
+        break;
+      }
       const card = p.hand.splice(action.handIndex, 1)[0];
       if (s.knowledge) {
         KnowledgeTracker.notifyHandPlayed(s.knowledge, { ownerIdx: s.turnPlayer, card, oppHandLength: p.hand.length });
@@ -711,6 +754,12 @@ export function executeMainAction(engine, action) {
       break;
     }
     case 'supportAttach': {
+      const cand = p.hand[action.handIndex];
+      const targetH = engine._holomemAt(p, action.pos);
+      if (!canPlaySupportCard(engine, s.turnPlayer, cand) || !targetH || !canAttachSupport(engine, targetH, cand)) {
+        engine.log(`⚠️ ルール違反のサポート装着を拒否 (8.6 / 5.17.3)`);
+        break;
+      }
       const card = p.hand.splice(action.handIndex, 1)[0];
       if (s.knowledge) {
         KnowledgeTracker.notifyHandPlayed(s.knowledge, { ownerIdx: s.turnPlayer, card, oppHandLength: p.hand.length });
@@ -831,8 +880,17 @@ export function executeMainAction(engine, action) {
     }
     case 'baton': {
       const center = p.center;
-      const cost = engine._effectiveBatonCost(center, topCard(center).batonTouch || [], s.turnPlayer)
-        .sort((a, b) => (a === COLORLESS ? 1 : 0) - (b === COLORLESS ? 1 : 0));
+      const backTarget = p.back[action.backIndex];
+      const cost = center
+        ? engine._effectiveBatonCost(center, topCard(center).batonTouch || [], s.turnPlayer)
+          .sort((a, b) => (a === COLORLESS ? 1 : 0) - (b === COLORLESS ? 1 : 0))
+        : [];
+      if (!center || center.rested || isFrontlineMoveBlocked(s, center, s.turnPlayer)
+          || p.usedBatonTouchThisTurn || !backTarget || backTarget.rested || backTarget.faceDown
+          || !engine._canPayCheers(center.cheers, cost, center, s.turnPlayer)) {
+        engine.log(`⚠️ ルール違反のバトンタッチ要求を拒否 (8.7)`);
+        break;
+      }
       const backIndex = action.backIndex;
       const payAndSwap = function* (ctx) {
         const allWeightOne = center.cheers.every((ch) => (

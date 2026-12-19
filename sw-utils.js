@@ -96,6 +96,7 @@ async function updateCache() {
     const cache = await caches.open(CACHE_NAME);
     await cache.addAll([
       './json_file/card_data.json',
+      './json_file/card_fingerprints.json',
       './json_file/release_dates.json'
     ]);
     console.log('Cache updated with latest data');

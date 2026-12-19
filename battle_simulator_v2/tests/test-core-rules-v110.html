@@ -1,0 +1,769 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>総合ルール ver.1.10.1 基本ルール12項目 回帰テスト</title>
+  <style>
+    body { font-family: 'Segoe UI', 'Meiryo', sans-serif; background: #111428; color: #eef; padding: 16px; max-width: 1080px; margin: 0 auto; }
+    h1 { font-size: 1.25em; color: #7dd3fc; }
+    #summary { font-weight: bold; font-size: 1.1em; margin: 10px 0; padding: 8px 12px; border-radius: 8px; background: #1c2244; }
+    .pass { color: #4ade80; }
+    .fail { color: #f87171; }
+    .row { font-size: 0.9em; padding: 4px 8px; border-bottom: 1px solid #232a52; }
+    #frames { position: fixed; left: -9999px; top: -9999px; width: 1280px; height: 800px; }
+    #frames iframe { width: 1280px; height: 800px; border: 0; }
+  </style>
+</head>
+<body>
+  <h1>総合ルール ver.1.10.1 基本ルール12項目 回帰テスト</h1>
+  <div id="summary">実行中...</div>
+  <div id="results"></div>
+  <div id="frames"></div>
+
+  <script type="module">
+    import { CardLibrary, CardKind } from '../core/cards.js';
+    import { Engine } from '../core/engine.js';
+    import { EffectRegistry } from '../core/effects/registry.js';
+    import { EffectContext } from '../core/effects/context.js';
+    import { STAGE_LIMIT, LOSS_REASONS, MULLIGAN_LIMIT, INITIAL_HAND } from '../core/constants.js';
+    import { pushHoloPower, popLife, setupLifeFromCheerDeck } from '../core/zones.js';
+    import { runMulligan, executeSetupAction } from '../core/rules/setup.js';
+    import { startTurn, endStep } from '../core/rules/turns.js';
+    import { mainActions, executeMainAction, isFirstTurnGoingFirst, canPlaySupportCard, canAttachSupport, canBloom } from '../core/rules/actions.js';
+    import { processDown } from '../core/rules/check-timing.js';
+
+    const resultsEl = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+    const framesEl = document.getElementById('frames');
+    let passed = 0;
+    let failed = 0;
+    const rows = [];
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg || 'Assertion failed');
+    }
+    function assertEq(actual, expected, msg) {
+      if (actual !== expected) throw new Error(`${msg || 'assertEq'}: expected=${JSON.stringify(expected)} actual=${JSON.stringify(actual)}`);
+    }
+    async function test(name, fn) {
+      try {
+        await fn();
+        passed++;
+        rows.push({ name, ok: true });
+        const div = document.createElement('div');
+        div.className = 'row pass';
+        div.textContent = `PASS: ${name}`;
+        resultsEl.appendChild(div);
+        console.log(`TEST PASS: ${name}`);
+      } catch (e) {
+        failed++;
+        rows.push({ name, ok: false, err: e.message });
+        const div = document.createElement('div');
+        div.className = 'row fail';
+        div.textContent = `FAIL: ${name} -> ${e.message}`;
+        resultsEl.appendChild(div);
+        console.error(`TEST FAIL: ${name} -> ${e.message}`);
+      }
+    }
+
+    function fakeCard(overrides = {}) {
+      const uid = overrides.uid || `f_${Math.random().toString(36).slice(2, 9)}`;
+      return {
+        id: overrides.id || uid,
+        uid,
+        number: overrides.number || 'FAKE-001',
+        name: overrides.name || 'ダミー',
+        kind: overrides.kind || CardKind.HOLOMEN,
+        supportType: overrides.supportType || null,
+        limited: !!overrides.limited,
+        buzz: !!overrides.buzz,
+        color: overrides.color ?? '白',
+        hp: overrides.hp ?? 100,
+        bloomLevel: overrides.bloomLevel !== undefined ? overrides.bloomLevel : 'Debut',
+        batonTouch: overrides.batonTouch || ['無色'],
+        life: overrides.life ?? 5,
+        tags: overrides.tags || [],
+        arts: overrides.arts || [{ name: 'パンチ', dmg: 20, cost: ['無色'], tokkou: [], text: '' }],
+        keywords: overrides.keywords || [],
+        oshiSkills: overrides.oshiSkills || [],
+        ...overrides,
+      };
+    }
+    function makeCheer(color = '赤', uid = undefined) {
+      return fakeCard({ uid, kind: CardKind.CHEER, name: `${color}エール`, color, bloomLevel: null, hp: null, arts: [] });
+    }
+    function driveGen(gen, handler = null) {
+      let r = gen.next();
+      let guard = 0;
+      while (!r.done && guard++ < 50) {
+        const req = r.value;
+        let ans = typeof handler === 'function' ? handler(req) : undefined;
+        if (ans === undefined) {
+          if (req.kind === 'confirm') ans = true;
+          else if (req.kind === 'chooseCards') ans = req.buildOptions().slice(0, req.min || 0).map((o) => o.value);
+          else {
+            const opts = req.buildOptions ? req.buildOptions() : [];
+            ans = opts[0] ? opts[0].value : null;
+          }
+        }
+        r = gen.next(ans);
+      }
+      return r.value;
+    }
+    function drivePending(engine, prefer = null) {
+      let guard = 0;
+      while (engine.state.pending && guard++ < 40) {
+        const p = engine.state.pending;
+        if (p.type === 'main' || p.type === 'performance') break;
+        const opt = (prefer && p.options.find(prefer)) || p.options[0];
+        if (!opt) break;
+        engine.apply(opt.id);
+      }
+    }
+
+    const lib = await CardLibrary.load('../../json_file/card_data.json');
+    const reg = new EffectRegistry();
+    await reg.preload([
+      'hSD01-001', 'hSD01-003', 'hSD01-016', 'hSD01-017', 'hSD02-001',
+      'hEB01-032', 'hEB01-005', 'hEB01-033',
+      'hBP01-119', 'hBP01-122', 'hBP08-034', 'hBP09-029',
+      'hBP10-002', 'hBP10-096', 'hBP09-097', 'hBP06-095', 'hBP03-073',
+    ], lib);
+
+    const cloneCard = (c, uid = undefined) => ({
+      ...c,
+      uid: uid || `c_${Math.random().toString(36).slice(2, 9)}`,
+      tags: [...(c.tags || [])],
+      arts: (c.arts || []).map((a) => ({ ...a, cost: [...(a.cost || [])], tokkou: [...(a.tokkou || [])] })),
+      keywords: (c.keywords || []).map((k) => ({ ...k })),
+      oshiSkills: (c.oshiSkills || []).map((sk) => ({ ...sk })),
+    });
+    const nodoka = lib.getByNumber('hSD01-016'); // サポート・スタッフ・LIMITED
+    const starStart = lib.getByNumber('hEB01-032'); // STAR STAR☆T (そら推しで先攻1T可)
+    const soraOshi = lib.getByNumber('hSD01-001');
+    const otherOshi = lib.getByNumber('hSD02-001');
+    const debutSora = lib.getByNumber('hSD01-003');
+    const buzzCard = lib.getByNumber('hBP09-029');
+
+    function makePlayingEngine({ firstPlayer = 0, turn = 1, turnPlayer = 0, turnCount0 = 1, turnCount1 = 0, oshi0 = otherOshi, oshi1 = otherOshi, registry = reg } = {}) {
+      const mkDeck = (oshi) => ({
+        oshi: cloneCard(oshi),
+        deck: Array.from({ length: 30 }, (_, i) => fakeCard({ name: `山${i}` })),
+        cheerDeck: Array.from({ length: 20 }, (_, i) => makeCheer(i % 2 === 0 ? '白' : '赤')),
+      });
+      const e = new Engine({
+        decks: [mkDeck(oshi0), mkDeck(oshi1)],
+        seed: 42,
+        firstPlayer,
+        stepPauses: false,
+        confirmOptionalEffects: true,
+        registry,
+        cardLibrary: lib,
+      });
+      e.state.phase = 'playing';
+      e.state.turn = turn;
+      e.state.turnPlayer = turnPlayer;
+      e.state.step = 'main';
+      e.state.players[0].turnCount = turnCount0;
+      e.state.players[1].turnCount = turnCount1;
+      e.state.players[0].life = Array.from({ length: 5 }, (_, i) => makeCheer('白', `l0_${i}`));
+      e.state.players[1].life = Array.from({ length: 5 }, (_, i) => makeCheer('赤', `l1_${i}`));
+      e.state.players[0].center = e._createHolomem(fakeCard({ name: 'P0センター', hp: 150 }), 0);
+      e.state.players[1].center = e._createHolomem(fakeCard({ name: 'P1センター', hp: 150 }), 0);
+      return e;
+    }
+
+    function loadIframe(url) {
+      return new Promise((resolve, reject) => {
+        const ifr = document.createElement('iframe');
+        ifr.src = url;
+        const timer = setTimeout(() => reject(new Error(`iframe timeout: ${url}`)), 25000);
+        ifr.onload = () => {
+          clearTimeout(timer);
+          resolve(ifr);
+        };
+        ifr.onerror = () => {
+          clearTimeout(timer);
+          reject(new Error(`iframe load error: ${url}`));
+        };
+        framesEl.appendChild(ifr);
+      });
+    }
+    async function waitFor(pred, timeoutMs = 15000, msg = 'condition timeout') {
+      const start = Date.now();
+      while (Date.now() - start < timeoutMs) {
+        if (pred()) return;
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      throw new Error(msg);
+    }
+
+    // ============ 1. LIMITED 先攻1T使用禁止 + UIバッジ ============
+    await test('1-1. LIMITED: 先攻1T不可(firstPlayer=0/1/null すべて)・実行時バリデーション拒否', () => {
+      for (const fp of [0, 1, null]) {
+        const e = makePlayingEngine({ firstPlayer: fp, turn: 1, turnPlayer: fp ?? 0, turnCount0: 1, turnCount1: 1 });
+        const tp = e.state.turnPlayer;
+        const p = e.state.players[tp];
+        p.hand = [cloneCard(nodoka, `lim_${fp}`)];
+        assertEq(isFirstTurnGoingFirst(e, tp), true, `fp=${fp} isFirstTurnGoingFirst`);
+        assertEq(canPlaySupportCard(e, tp, p.hand[0]), false, `fp=${fp} canPlaySupportCard`);
+        assert(!mainActions(e).some((a) => a.kind === 'support'), `fp=${fp} mainActions blocks LIMITED`);
+        // 直接 executeMainAction を呼んでも消費されず拒否される
+        executeMainAction(e, { kind: 'support', handIndex: 0 });
+        assertEq(p.hand.length, 1, `fp=${fp} executeMainAction rejects illegal LIMITED`);
+        assertEq(p.limitedPlayedThisTurn, 0, `fp=${fp} limitedPlayedThisTurn stays 0`);
+        assertEq(p.archive.length, 0, `fp=${fp} archive stays 0`);
+      }
+    });
+
+    await test('1-2. LIMITED: 後攻1Tは1回使用可・先攻2Tは1回使用可・同ターン2枚目拒否', () => {
+      // 後攻1T (turn=2, firstPlayer=0, turnPlayer=1, p1.turnCount=1)
+      const e2 = makePlayingEngine({ firstPlayer: 0, turn: 2, turnPlayer: 1, turnCount0: 1, turnCount1: 1 });
+      const p1 = e2.state.players[1];
+      p1.hand = [cloneCard(nodoka, 'n1'), cloneCard(nodoka, 'n2')];
+      assertEq(isFirstTurnGoingFirst(e2, 1), false, '後攻1T isFirstTurnGoingFirst=false');
+      assert(mainActions(e2).some((a) => a.kind === 'support' && a.handIndex === 0), '後攻1T 1枚目OK');
+      e2._queueMainPending();
+      e2.apply('support_0');
+      assertEq(p1.limitedPlayedThisTurn, 1, '1枚目使用後カウント=1');
+      assert(!mainActions(e2).some((a) => a.kind === 'support'), '後攻1T 2枚目NG');
+      executeMainAction(e2, { kind: 'support', handIndex: 0 });
+      assertEq(p1.limitedPlayedThisTurn, 1, '2枚目直接実行も拒否');
+
+      // 先攻2T (turn=3, firstPlayer=0, turnPlayer=0, p0.turnCount=2)
+      const e3 = makePlayingEngine({ firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount0: 2, turnCount1: 1 });
+      const p0 = e3.state.players[0];
+      p0.hand = [cloneCard(nodoka, 'n3'), cloneCard(nodoka, 'n4')];
+      assert(mainActions(e3).some((a) => a.kind === 'support'), '先攻2T 1枚目OK');
+      e3._queueMainPending();
+      e3.apply('support_0');
+      assertEq(p0.limitedPlayedThisTurn, 1, '先攻2T 1枚目使用後カウント=1');
+      assert(!mainActions(e3).some((a) => a.kind === 'support'), '先攻2T 2枚目NG');
+    });
+
+    await test('1-3. LIMITED 例外: hEB01-032 STAR STAR☆T はそら推し時のみ先攻1T可', () => {
+      const eSora = makePlayingEngine({ firstPlayer: 0, turn: 1, turnPlayer: 0, turnCount0: 1, oshi0: soraOshi });
+      eSora.state.players[0].hand = [cloneCard(starStart, 'st1')];
+      assert(mainActions(eSora).some((a) => a.kind === 'support'), 'そら推し先攻1T可');
+
+      const eOther = makePlayingEngine({ firstPlayer: 0, turn: 1, turnPlayer: 0, turnCount0: 1, oshi0: otherOshi });
+      eOther.state.players[0].hand = [cloneCard(starStart, 'st2')];
+      assert(!mainActions(eOther).some((a) => a.kind === 'support'), '非そら推し先攻1T不可');
+      executeMainAction(eOther, { kind: 'support', handIndex: 0 });
+      assertEq(eOther.state.players[0].hand.length, 1, '非そら推し直接実行も拒否');
+    });
+
+    await test('1-4. UI HUD: セットアップ中＆先攻1T中は先攻の LIMITED ランプが na(消灯)・後攻1T以降は ready', async () => {
+      // セットアップ（先攻決定後・turn=0）
+      const ifrSetup = await loadIframe('../../battle_simulator_v2.html?autostart=1&seed=42&first=0&autoplay=6');
+      await waitFor(() => ifrSetup.contentDocument.querySelector('#turn-rights-hud .rights-group[data-player-idx="0"] .rights-pill[data-right="limited"]'), 15000, 'setup HUD not rendered');
+      const setupP0Lim = ifrSetup.contentDocument.querySelector('#turn-rights-hud .rights-group[data-player-idx="0"] .rights-pill[data-right="limited"]');
+      assert(setupP0Lim.classList.contains('na') && !setupP0Lim.classList.contains('ready'), `setup P0 LIMITED must be na, got: ${setupP0Lim.className}`);
+      assert(setupP0Lim.title.includes('先攻1ターン目'), `setup P0 LIMITED title mismatch: ${setupP0Lim.title}`);
+
+      // 先攻1Tメイン（turn=1, first=0）
+      const ifrT1 = await loadIframe('../../battle_simulator_v2.html?autostart=1&seed=42&first=0&autoplay=12');
+      await waitFor(() => ifrT1.contentDocument.querySelector('#turn-rights-hud .rights-group[data-player-idx="0"] .rights-pill[data-right="limited"]')?.title?.includes('先攻1ターン目'), 15000, 'T1 HUD not reached');
+      const t1Doc = ifrT1.contentDocument;
+      const t1Step = t1Doc.getElementById('turn-info')?.textContent || t1Doc.body.textContent;
+      assert(t1Step.includes('ターン1'), `expected Turn 1, got: ${t1Step.slice(0, 80)}`);
+      const t1P0Lim = t1Doc.querySelector('#turn-rights-hud .rights-group[data-player-idx="0"] .rights-pill[data-right="limited"]');
+      const t1P1Lim = t1Doc.querySelector('#turn-rights-hud .rights-group[data-player-idx="1"] .rights-pill[data-right="limited"]');
+      assert(t1P0Lim.classList.contains('na') && !t1P0Lim.classList.contains('ready'), `T1 P0 LIMITED must be na, got: ${t1P0Lim.className}`);
+      const dotBg = ifrT1.contentWindow.getComputedStyle(t1P0Lim.querySelector('.rights-dot')).backgroundColor;
+      assert(dotBg !== 'rgb(94, 242, 168)', `T1 P0 LIMITED dot must NOT be green, got: ${dotBg}`);
+      assert(t1P1Lim.classList.contains('ready'), `T1 P1(後攻) LIMITED should be ready, got: ${t1P1Lim.className}`);
+      assert(t1P1Lim.title.includes('後攻1ターン目'), `T1 P1 tooltip should mention 後攻1ターン目: ${t1P1Lim.title}`);
+
+      // 先攻決定前（first未指定のセットアップ画面）
+      const ifrPre = await loadIframe('../../battle_simulator_v2.html?autostart=1&seed=42');
+      await waitFor(() => ifrPre.contentDocument.querySelector('#turn-rights-hud .rights-group[data-player-idx="0"] .rights-pill[data-right="limited"]'), 15000, 'pre-first HUD not rendered');
+      const preP0Lim = ifrPre.contentDocument.querySelector('#turn-rights-hud .rights-group[data-player-idx="0"] .rights-pill[data-right="limited"]');
+      const preP1Lim = ifrPre.contentDocument.querySelector('#turn-rights-hud .rights-group[data-player-idx="1"] .rights-pill[data-right="limited"]');
+      assert(preP0Lim.classList.contains('na') && preP1Lim.classList.contains('na'), 'pre-firstPlayer both LIMITED must be na');
+
+      // ターン2（後攻1T）またはターン3（先攻2T）確認
+      const ifrT2 = await loadIframe('../../battle_simulator_v2.html?autostart=1&seed=42&first=0&autoplay=20');
+      await waitFor(() => (ifrT2.contentDocument.body.textContent || '').includes('ターン2'), 15000, 'T2 HUD not reached');
+      const t2P0Lim = ifrT2.contentDocument.querySelector('#turn-rights-hud .rights-group[data-player-idx="0"] .rights-pill[data-right="limited"]');
+      assert(t2P0Lim.classList.contains('ready'), `T2 P0(先攻2T待機) LIMITED should be ready, got: ${t2P0Lim.className}`);
+
+      framesEl.innerHTML = '';
+    });
+
+    await test('1-5. 全LIMITEDバリアント整合: card_data.json 全件 card.limited===true かつ先攻1T(hBP10-002推し)完全ブロック', () => {
+      const limCards = [...lib.cards.values()].filter((c) => (c.rawType || '').includes('LIMITED'));
+      assert(limCards.length >= 200, `expected >=200 LIMITED variants, got ${limCards.length}`);
+      // 同一 number 内の card_type 不整合がないことも検証
+      const byNumLim = new Map();
+      for (const c of lib.cards.values()) {
+        if (!c.number) continue;
+        if (!byNumLim.has(c.number)) byNumLim.set(c.number, new Set());
+        byNumLim.get(c.number).add(!!c.limited);
+      }
+      for (const [num, flags] of byNumLim.entries()) {
+        assertEq(flags.size, 1, `number ${num} has inconsistent limited flags across variants`);
+      }
+      const risuOshi = lib.getByNumber('hBP10-002');
+      const risuDebut = lib.getByNumber('hBP03-073');
+      for (const fp of [0, 1, null]) {
+        const tp = fp ?? 0;
+        const e = makePlayingEngine({ firstPlayer: fp, turn: 1, turnPlayer: tp, turnCount0: 1, turnCount1: fp === 1 ? 1 : 0, oshi0: risuOshi, oshi1: risuOshi });
+        e.state.players[tp].center = e._createHolomem(cloneCard(risuDebut, `rc_${fp}`), 0);
+        for (const card of limCards) {
+          assertEq(card.limited, true, `${card.id} must have limited===true`);
+          e.state.players[tp].hand = [cloneCard(card, `t_${card.id}`), cloneCard(risuDebut, `ex_${card.id}`)];
+          assertEq(canPlaySupportCard(e, tp, e.state.players[tp].hand[0]), false, `fp=${fp} ${card.id} blocked on T1 going first`);
+        }
+      }
+    });
+
+    await test('1-6. hBP10-002(アユンダ・リス) 実戦フロー: extraCheerStep後メイン(fp=0/1/null)でパラレルLIMITED4種が先攻1T不可・後攻1T可', () => {
+      const risuOshi = lib.get('hBP10-002_SEC') || lib.getByNumber('hBP10-002');
+      const risuDebut = lib.getByNumber('hBP03-073');
+      const parallelIds = ['hBP10-096_S', 'hBP09-097_S', 'hBP06-095_P', 'hSD01-017_P'];
+      for (const fp of [0, 1, null]) {
+        const mkDeck = () => ({
+          oshi: cloneCard(risuOshi),
+          deck: Array.from({ length: 50 }, (_, i) => cloneCard(risuDebut, `rd_${i}`)),
+          cheerDeck: Array.from({ length: 20 }, (_, i) => makeCheer('緑', `rc_${i}`)),
+        });
+        const e = new Engine({ decks: [mkDeck(), mkDeck()], seed: 42, firstPlayer: fp, stepPauses: true, registry: reg, cardLibrary: lib });
+        e.start();
+        let guard = 0;
+        while (e.state.pending && guard++ < 100) {
+          const pd = e.state.pending;
+          if (pd.type === 'main') break;
+          if (pd.type === 'chooseFirstPlayer') e.apply('random');
+          else if (pd.type === 'redraw') e.apply('no');
+          else if (pd.type === 'placementBack') e.apply('done');
+          else e.apply(pd.options[0].id);
+        }
+        const tp = e.state.turnPlayer;
+        const p = e.state.players[tp];
+        assertEq(e.state.turn, 1, `fp=${fp} turn stays 1 after extraCheerStep`);
+        assertEq(p.turnCount, 1, `fp=${fp} turnCount=1`);
+        assertEq(p.extraCheerStepUsedThisTurn, true, `fp=${fp} extraCheerStep executed`);
+        assertEq(isFirstTurnGoingFirst(e, tp), true, `fp=${fp} isFirstTurnGoingFirst=true`);
+        p.hand.push(...parallelIds.map((id, i) => cloneCard(lib.get(id), `pl_${i}`)));
+        assertEq(mainActions(e).filter((a) => a.kind === 'support' || a.kind === 'supportAttach').length, 0, `fp=${fp} parallel LIMITED blocked`);
+        // 先攻1T pass → 後攻1T(turn=2) では同じパラレルLIMITED4種が使用可能
+        e.apply('pass');
+        while (e.state.pending && e.state.pending.type !== 'main' && guard++ < 160) {
+          e.apply(e.state.pending.options[0].id);
+        }
+        const tp2 = e.state.turnPlayer;
+        assertEq(e.state.turn, 2, `fp=${fp} second player turn=2`);
+        assertEq(tp2, 1 - tp, `fp=${fp} switched to second player`);
+        e.state.players[tp2].hand.push(...parallelIds.map((id, i) => cloneCard(lib.get(id), `pl2_${i}`)));
+        const secSup = mainActions(e).filter((a) => a.kind === 'support');
+        assert(secSup.length >= parallelIds.length, `fp=${fp} second player can play parallel LIMITED on T2, got ${secSup.length}`);
+      }
+    });
+
+    // ============ 2. 先攻1T・後攻1Tのその他制限 ============
+    await test('2-1. 先攻1Tはパフォーマンススキップ(firstPlayer=null含む)・ドロー/エールは通常実行', () => {
+      for (const fp of [0, null]) {
+        const e = makePlayingEngine({ firstPlayer: fp, turn: 0, turnPlayer: 0, turnCount0: 0, turnCount1: 0 });
+        const dBefore = e.state.players[0].deck.length;
+        const cBefore = e.state.players[0].cheerDeck.length;
+        startTurn(e, 0);
+        // リセットスキップ→ドロー1→エール(pending attachCheer)
+        assertEq(e.state.turn, 1, 'turn=1');
+        assertEq(e.state.step, 'cheer', 'reset skipped straight to draw->cheer');
+        assertEq(e.state.players[0].deck.length, dBefore - 1, 'drew 1 on T1 going first');
+        assertEq(e.state.players[0].cheerDeck.length, cBefore - 1, 'revealed 1 cheer on T1 going first');
+        drivePending(e);
+        assertEq(e.state.step, 'main', 'now in main step');
+        e.apply('pass');
+        drivePending(e);
+        // 先攻1Tパフォーマンススキップ→後攻ターン2開始
+        assertEq(e.state.turn, 2, `fp=${fp}: performance skipped straight to turn 2`);
+        assertEq(e.state.turnPlayer, 1, 'now turnPlayer is 1');
+      }
+      // 後攻1Tはパフォーマンスステップに入る
+      const e2 = makePlayingEngine({ firstPlayer: 0, turn: 2, turnPlayer: 1, turnCount0: 1, turnCount1: 1 });
+      e2._performanceStep();
+      assertEq(e2.state.step, 'performance', '後攻1T enters performance step');
+    });
+
+    await test('2-2. ブルーム制限: 両者の最初のターン不可・登場ターン不可・reBloom例外(Q769/Q792)', () => {
+      const f1st = fakeCard({ number: 'T1ST', name: 'ダミー', bloomLevel: '1st', hp: 150 });
+      const eT1 = makePlayingEngine({ firstPlayer: 0, turn: 1, turnPlayer: 0, turnCount0: 1, turnCount1: 0 });
+      eT1.state.players[0].center = eT1._createHolomem(fakeCard({ name: 'ダミー', bloomLevel: 'Debut' }), 0);
+      eT1.state.players[0].hand = [f1st];
+      assert(!mainActions(eT1).some((a) => a.kind === 'bloom'), '先攻1T Bloom NG');
+      assertEq(new EffectContext(eT1, 0).canReBloom(eT1.state.players[0].center, f1st), false, 'Q769 先攻1T canReBloom NG');
+
+      const eT2 = makePlayingEngine({ firstPlayer: 0, turn: 2, turnPlayer: 1, turnCount0: 1, turnCount1: 1 });
+      eT2.state.players[1].center = eT2._createHolomem(fakeCard({ name: 'ダミー', bloomLevel: 'Debut' }), 0);
+      eT2.state.players[1].hand = [f1st];
+      assert(!mainActions(eT2).some((a) => a.kind === 'bloom'), '後攻1T Bloom NG');
+      assertEq(new EffectContext(eT2, 1).canReBloom(eT2.state.players[1].center, f1st), false, 'Q769 後攻1T canReBloom NG');
+
+      const eT3 = makePlayingEngine({ firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount0: 2, turnCount1: 1 });
+      const placedNow = eT3._createHolomem(fakeCard({ name: 'ダミー', bloomLevel: 'Debut' }), 3);
+      eT3.state.players[0].center = placedNow;
+      assertEq(canBloom(eT3, placedNow, f1st), false, '出したターン Bloom NG');
+      assertEq(new EffectContext(eT3, 0).canReBloom(placedNow, f1st), true, 'Q792/5.28.1 Turn2+ canReBloom ignores placedTurn');
+    });
+
+    await test('2-3. 後攻1T限定コラボエフェクト(hBP08-034): 先攻1T・後攻2T不発、後攻1Tのみ発動', () => {
+      const card34 = lib.getByNumber('hBP08-034');
+      for (const tc of [
+        { label: '先攻1T', turn: 1, tp: 0, c0: 1, c1: 0, expect: false },
+        { label: '後攻1T', turn: 2, tp: 1, c0: 1, c1: 1, expect: true },
+        { label: '後攻2T', turn: 4, tp: 1, c0: 2, c1: 2, expect: false },
+      ]) {
+        const e = makePlayingEngine({ firstPlayer: 0, turn: tc.turn, turnPlayer: tc.tp, turnCount0: tc.c0, turnCount1: tc.c1 });
+        const can = reg.get('hBP08-034').collabEffect.canUse(new EffectContext(e, tc.tp, { sourceCard: card34 }));
+        assertEq(can, tc.expect, `${tc.label} hBP08-034 canUse`);
+      }
+    });
+
+    // ============ 3. ゲーム開始準備 ============
+    await test('3-1. セットアップ: 初期7枚・任意引き直し(ペナルティ0)・強制マリガン6回敗北(Q122)・ライフLIFO', () => {
+      const mkDeck = (oshi, only1st = false) => ({
+        oshi: cloneCard(oshi),
+        deck: Array.from({ length: 50 }, (_, i) => fakeCard({ name: `D${i}`, bloomLevel: only1st ? '1st' : (i < 20 ? 'Debut' : 'Spot') })),
+        cheerDeck: Array.from({ length: 20 }, (_, i) => makeCheer(i < 5 ? '白' : '赤', `ch_${i}`)),
+      });
+      const e = new Engine({ decks: [mkDeck(otherOshi), mkDeck(otherOshi)], seed: 10, firstPlayer: 0, stepPauses: false, registry: reg });
+      e.start();
+      assertEq(e.state.players[0].hand.length, INITIAL_HAND, 'P0 initial hand 7');
+      assertEq(e.state.players[1].hand.length, INITIAL_HAND, 'P1 initial hand 7');
+      // 任意引き直し yes → mulliganCount は 0 のまま
+      e.apply('yes');
+      assertEq(e.state.players[0].mulliganCount, 0, 'optional redraw does not add mulliganCount');
+      e.apply('no');
+      // placementCenter には Debut のみ（Spot 不可）
+      assertEq(e.state.pending.type, 'placementCenter', 'placementCenter reached');
+      assert(e.state.pending.options.every((o) => e.state.players[0].hand[o.handIndex].bloomLevel === 'Debut'), 'only Debut allowed in center');
+      // Spot を直接 placementCenter で拒否
+      const spotIdx = e.state.players[0].hand.findIndex((c) => c.bloomLevel === 'Spot');
+      if (spotIdx >= 0) {
+        executeSetupAction(e, e.state.pending, { id: `center_${spotIdx}`, handIndex: spotIdx });
+        assertEq(e.state.players[0].center, null, 'Spot rejected by placementCenter runtime guard');
+      }
+      // 強制マリガン6回敗北
+      const eM = new Engine({ decks: [mkDeck(otherOshi, true), mkDeck(otherOshi)], seed: 1, firstPlayer: 0, stepPauses: false, registry: reg });
+      eM.state.phase = 'setup';
+      eM.state.players[0].hand = [fakeCard({ bloomLevel: '1st' })];
+      eM.state.players[0].mulliganCount = MULLIGAN_LIMIT;
+      eM.state.players[1].hand = [fakeCard({ bloomLevel: 'Debut' })];
+      runMulligan(eM);
+      assertEq(eM.state.winner, 1, '6th forced mulligan loses');
+      assertEq(eM.state.lossReason, LOSS_REASONS.MULLIGAN_OUT, 'MULLIGAN_OUT');
+      // ライフ配置 LIFO
+      const pl = e.state.players[0];
+      const topCheer = pl.cheerDeck[0];
+      const fifthCheer = pl.cheerDeck[4];
+      setupLifeFromCheerDeck(pl, 5);
+      assertEq(pl.life.length, 5, 'life=5');
+      assertEq(pl.life[0], topCheer, 'oldest cheer at bottom');
+      assertEq(popLife(pl), fifthCheer, 'LIFO pops newest life card first');
+    });
+
+    // ============ 4. ステージ人数上限 ============
+    await test('4-1. ステージ合計6上限: センター1+コラボ1+バック4で place/putToBack/hBP08-034/executeMainAction すべて拒否', () => {
+      const e = makePlayingEngine({ firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount0: 2, turnCount1: 1 });
+      const p0 = e.state.players[0];
+      p0.center = e._createHolomem(fakeCard({ name: 'C' }), 1);
+      p0.collab = e._createHolomem(fakeCard({ name: 'Co' }), 1);
+      p0.back = Array.from({ length: 4 }, (_, i) => e._createHolomem(fakeCard({ name: `B${i}` }), 1));
+      assertEq(e._stageCount(p0), STAGE_LIMIT, 'stage=6');
+      p0.hand = [fakeCard({ name: '溢れDebut', bloomLevel: 'Debut' })];
+      assert(!mainActions(e).some((a) => a.kind === 'place'), 'mainActions blocks place at 6');
+      executeMainAction(e, { kind: 'place', handIndex: 0 });
+      assertEq(e._stageCount(p0), 6, 'executeMainAction blocks place at 6');
+      assertEq(p0.hand.length, 1, 'card not consumed');
+      assertEq(new EffectContext(e, 0).putToBack(fakeCard({ name: '効果出し' })), false, 'putToBack returns false at 6');
+      // ステージ5 (センター1+コラボ1+バック3) で hBP08-034 は最大1体まで
+      p0.back.pop();
+      e.state.turn = 2; e.state.turnPlayer = 1; e.state.players[1].turnCount = 1;
+      const p1 = e.state.players[1];
+      p1.center = e._createHolomem(fakeCard({ name: 'C1' }), 0);
+      p1.collab = e._createHolomem(fakeCard({ name: 'Co1' }), 0);
+      p1.back = Array.from({ length: 3 }, (_, i) => e._createHolomem(fakeCard({ name: `B1_${i}` }), 0));
+      p1.deck = [
+        fakeCard({ name: 'フワワ・アビスガード', bloomLevel: 'Debut' }),
+        fakeCard({ name: 'モココ・アビスガード', bloomLevel: 'Debut' }),
+      ];
+      driveGen(reg.get('hBP08-034').collabEffect.run(new EffectContext(e, 1, { sourceCard: lib.getByNumber('hBP08-034') })));
+      assertEq(e._stageCount(p1), 6, 'hBP08-034 stops at stage limit 6');
+    });
+
+    // ============ 5. リセットステップ処理順序 ============
+    await test('5-1. リセットステップ: ①全アクティブ化 → ②コラボをバック移動＆お休み化（逆順バグなし）', () => {
+      const e = makePlayingEngine({ firstPlayer: 0, turn: 2, turnPlayer: 1, turnCount0: 1, turnCount1: 1 });
+      const p0 = e.state.players[0];
+      p0.center.rested = true;
+      const col = e._createHolomem(fakeCard({ name: '前Tコラボ' }), 1);
+      col.rested = false;
+      p0.collab = col;
+      const restedBack = e._createHolomem(fakeCard({ name: 'お休みバック' }), 1);
+      restedBack.rested = true;
+      p0.back = [restedBack];
+      startTurn(e, 0);
+      assertEq(p0.center.rested, false, 'センターがアクティブ化');
+      assertEq(restedBack.rested, false, '元バックがアクティブ化');
+      assertEq(p0.collab, null, 'コラボ空');
+      assert(p0.back.includes(col), '元コラボがバックへ移動');
+      assertEq(col.rested, true, '元コラボはバックでお休み状態');
+    });
+
+    // ============ 6. コラボ & ホロパワー ============
+    await test('6-1. コラボ: 1T1回・アクティブ限定・LIFOホロパワー・デッキ0枚可(8.4.3)', () => {
+      const e = makePlayingEngine({ firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount0: 2, turnCount1: 1 });
+      const p0 = e.state.players[0];
+      const topCardDeck = p0.deck[0];
+      const actB = e._createHolomem(fakeCard({ name: 'アクティブB' }), 1);
+      const restB = e._createHolomem(fakeCard({ name: 'お休みB' }), 1);
+      restB.rested = true;
+      p0.back = [actB, restB];
+      const acts = mainActions(e).filter((a) => a.kind === 'collab');
+      assertEq(acts.length, 1, 'アクティブなバック1人のみコラボ可');
+      assertEq(acts[0].backIndex, 0, 'index 0 only');
+      e._queueMainPending();
+      e.apply('collab_0');
+      assertEq(p0.collab, actB, 'moved to collab');
+      assertEq(p0.holoPower[p0.holoPower.length - 1], topCardDeck, 'deck top pushed to holoPower top (LIFO)');
+      assertEq(mainActions(e).filter((a) => a.kind === 'collab').length, 0, '2回目コラボ不可');
+      // デッキ0枚でもコラボ可 (8.4.3)
+      const e0 = makePlayingEngine({ firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount0: 2, turnCount1: 1 });
+      e0.state.players[0].deck = [];
+      e0.state.players[0].back = [e0._createHolomem(fakeCard({ name: 'B0' }), 1)];
+      assertEq(mainActions(e0).filter((a) => a.kind === 'collab').length, 1, 'デッキ0枚でもコラボ可 (8.4.3)');
+      e0._queueMainPending();
+      e0.apply('collab_0');
+      assertEq(e0.state.players[0].holoPower.length, 0, 'デッキ0枚時はホロパワー増加0');
+    });
+
+    // ============ 7. バトンタッチ ============
+    await test('7-1. バトンタッチ: お休みセンター不可・お休みバック不可・コストアーカイブ後交代・1T1回', () => {
+      const e = makePlayingEngine({ firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount0: 2, turnCount1: 1 });
+      const p0 = e.state.players[0];
+      p0.center.cheers = [makeCheer('白', 'bt_c1')];
+      const actB = e._createHolomem(fakeCard({ name: '交代先アクティブ' }), 1);
+      const restB = e._createHolomem(fakeCard({ name: '交代先お休み' }), 1);
+      restB.rested = true;
+      p0.back = [actB, restB];
+      // お休みセンター不可
+      p0.center.rested = true;
+      assertEq(mainActions(e).filter((a) => a.kind === 'baton').length, 0, 'お休みセンターはバトン不可');
+      executeMainAction(e, { kind: 'baton', backIndex: 0 });
+      assertEq(p0.usedBatonTouchThisTurn, false, 'お休みセンターの直接バトン拒否');
+      // アクティブセンター + バック(アクティブ/お休み)
+      p0.center.rested = false;
+      const bActs = mainActions(e).filter((a) => a.kind === 'baton');
+      assertEq(bActs.length, 1, 'お休みバックは除外され1件のみ');
+      assertEq(bActs[0].backIndex, 0, 'アクティブバックのみ選択可');
+      const oldCenter = p0.center;
+      e._queueMainPending();
+      e.apply('baton_0');
+      drivePending(e);
+      assertEq(p0.center, actB, '交代後センター');
+      assert(p0.back.includes(oldCenter), '元センターがバック');
+      assertEq(oldCenter.cheers.length, 0, 'バトンコストのエール消費');
+      assertEq(p0.archive.length, 1, 'アーカイブへ送付');
+      assertEq(p0.usedBatonTouchThisTurn, true, '1ターン1回フラグON');
+      assertEq(mainActions(e).filter((a) => a.kind === 'baton').length, 0, '同ターン2回目バトン不可');
+    });
+
+    // ============ 8. 装備カード枚数制限 ============
+    await test('8-1. 装備上限: ツール最大1・マスコット最大1・ファン(unlimited)複数可・canAttach(h, engine)引数渡し・11.4.3解除', () => {
+      const e = makePlayingEngine({ firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount0: 2, turnCount1: 1 });
+      const p0 = e.state.players[0];
+      const soraH = e._createHolomem(cloneCard(debutSora), 1);
+      const akiH = e._createHolomem(fakeCard({ name: 'アキ・ローゼンタール', bloomLevel: 'Debut', hp: 100 }), 1);
+      p0.center = soraH;
+      p0.back = [akiH];
+      const tool1 = cloneCard(lib.getByNumber('hEB01-033'), 't1');
+      const tool2 = cloneCard(lib.getByNumber('hEB01-033'), 't2');
+      const mascot1 = cloneCard(lib.getByNumber('hBP01-119'), 'm1');
+      const mascot2 = cloneCard(lib.getByNumber('hBP01-119'), 'm2');
+      const fan1 = cloneCard(lib.getByNumber('hBP01-122'), 'f1'); // ロゼ隊 (アキ・ローゼンタール限定, unlimited)
+      const fan2 = cloneCard(lib.getByNumber('hBP01-122'), 'f2');
+      assertEq(canAttachSupport(e, soraH, tool1), true, '1st tool OK');
+      soraH.attachments.push(tool1);
+      assertEq(canAttachSupport(e, soraH, tool2), false, '2nd tool NG');
+      assertEq(canAttachSupport(e, soraH, mascot1), true, '1st mascot OK');
+      soraH.attachments.push(mascot1);
+      assertEq(canAttachSupport(e, soraH, mascot2), false, '2nd mascot NG');
+      assertEq(canAttachSupport(e, soraH, fan1), false, 'ロゼ隊 cannot attach to ときのそら');
+      assertEq(canAttachSupport(e, akiH, fan1), true, '1st unlimited fan OK on matching host');
+      akiH.attachments.push(fan1);
+      assertEq(canAttachSupport(e, akiH, fan2), true, '2nd unlimited fan OK on matching host');
+      akiH.attachments.push(fan2);
+
+      // executeMainAction でもツール2枚目を拒否
+      p0.hand = [tool2];
+      executeMainAction(e, { kind: 'supportAttach', handIndex: 0, pos: { zone: 'center', index: 0 } });
+      assertEq(p0.hand.length, 1, '2nd tool rejected at runtime');
+      // canAttach(h, engine) が第2引数 engine を受け取り、11.4.3 違反装着は checkTiming でアーカイブされる
+      let receivedEngine = null;
+      reg.register('TEST-ENGARG', { attachRule: { canAttach: (h, eng) => { receivedEngine = eng; return h.stack[0].name === 'アキ・ローゼンタール'; } } });
+      const condFan = fakeCard({ number: 'TEST-ENGARG', kind: CardKind.SUPPORT, supportType: 'ファン', name: '条件付きファン' });
+      canAttachSupport(e, akiH, condFan);
+      assertEq(receivedEngine, e, 'attachRule.canAttach receives engine');
+      soraH.attachments.push(condFan);
+      e._checkTiming(() => {});
+      assert(!soraH.attachments.includes(condFan) && p0.archive.includes(condFan), '11.4.3 invalid attachment archived on CT');
+    });
+
+    // ============ 9. ブルーム条件と状態引き継ぎ ============
+    await test('9-1. Bloom: 1st→1st可・2nd→2nd可・Debut→2nd不可・Spot不可・HP>ダメ・状態引き継ぎ', () => {
+      const e = makePlayingEngine({ firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount0: 2, turnCount1: 1 });
+      const d = e._createHolomem(fakeCard({ name: 'アリス', bloomLevel: 'Debut', hp: 100 }), 1);
+      const s1a = fakeCard({ name: 'アリス', bloomLevel: '1st', hp: 120 });
+      const s1b = fakeCard({ name: 'アリス', bloomLevel: '1st', hp: 130 });
+      const s2a = fakeCard({ name: 'アリス', bloomLevel: '2nd', hp: 180 });
+      const s2b = fakeCard({ name: 'アリス', bloomLevel: '2nd', hp: 200 });
+      const spot = e._createHolomem(fakeCard({ name: 'アリス', bloomLevel: 'Spot', hp: 100 }), 1);
+      assertEq(canBloom(e, d, s1a), true, 'Debut -> 1st OK');
+      assertEq(canBloom(e, d, s2a), false, 'Debut -> 2nd NG');
+      assertEq(canBloom(e, spot, s1a), false, 'Spot cannot bloom');
+      // HP === damage 不可 (5.14.1.3)
+      d.damage = 120;
+      assertEq(canBloom(e, d, s1a), false, 'newHP === damage NG');
+      d.damage = 110;
+      assertEq(canBloom(e, d, s1a), true, 'newHP > damage OK');
+      // 状態引き継ぎ
+      const att = cloneCard(lib.getByNumber('hEB01-033'), 'att_keep');
+      const ch = makeCheer('赤', 'ch_keep');
+      d.rested = true;
+      d.attachments = [att];
+      d.cheers = [ch];
+      const origUid = d.uid;
+      e.state.players[0].center = d;
+      e.state.players[0].hand = [s1a];
+      e._queueMainPending();
+      const bOpt = e.actions().find((a) => a.kind === 'bloom');
+      e.apply(bOpt.id);
+      assertEq(d.stack[0], s1a, 'top card updated');
+      assertEq(d.uid, origUid, 'uid preserved');
+      assertEq(d.damage, 110, 'damage preserved');
+      assertEq(d.rested, true, 'rested preserved');
+      assert(d.attachments.includes(att) && d.cheers.includes(ch), 'attachments & cheers preserved');
+      // 次ターン: 1st -> 1st OK, 1st -> 2nd OK
+      e.state.turn = 5; e.state.players[0].turnCount = 3;
+      assertEq(canBloom(e, d, s1b), true, '1st -> 1st OK (5.14.1.3)');
+      assertEq(canBloom(e, d, s2a), true, '1st -> 2nd OK');
+      d.stack.unshift(s2a);
+      assertEq(canBloom(e, d, s2b), true, '2nd -> 2nd OK');
+    });
+
+    // ============ 10. 推しスキル・SP推しスキル ============
+    await test('10-1. 推しスキル(各1T1回)・SP(ゲーム1回)・同ターン併用可(Q157)・LIFOコスト', () => {
+      reg.register('OSHI-TEST', {
+        oshiSkill: { name: '通常', *run(ctx) { ctx.draw(1); } },
+        spOshiSkill: { name: 'SP', *run(ctx) { ctx.draw(1); } },
+      });
+      const oshi = fakeCard({
+        number: 'OSHI-TEST', kind: CardKind.OSHI, life: 5,
+        oshiSkills: [
+          { sp: false, cost: 1, text: '[ホロパワー：-1] 通常' },
+          { sp: true, cost: 1, text: '[ホロパワー：-1] SP' },
+        ],
+      });
+      const e = makePlayingEngine({ firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount0: 2, turnCount1: 1, oshi0: oshi });
+      const p0 = e.state.players[0];
+      const hpOld = fakeCard({ name: '古HP' });
+      const hpNew = fakeCard({ name: '新HP' });
+      pushHoloPower(p0, hpOld);
+      pushHoloPower(p0, hpNew);
+      e._queueMainPending();
+      e.apply('oshi_0');
+      assertEq(p0.archive[0], hpNew, '通常推しスキルはLIFOで新HPをアーカイブ');
+      assertEq(p0.usedOshiSkillThisTurn, 1, '通常使用済み=1');
+      assert(mainActions(e).some((a) => a.id === 'oshi_1'), 'Q157 同ターンSP併用可');
+      e.apply('oshi_1');
+      assertEq(p0.usedSpOshiSkillThisGame, true, 'SP使用済み=true');
+      startTurn(e, 1);
+      startTurn(e, 0);
+      pushHoloPower(p0, fakeCard({ name: 'HP3' }));
+      assert(mainActions(e).some((a) => a.id === 'oshi_0'), '次ターン通常推しスキル復活');
+      assert(!mainActions(e).some((a) => a.id === 'oshi_1'), 'SPは次ターンも不可');
+    });
+
+    // ============ 11. パフォーマンス・アーツ・特攻・特殊ダメージ ============
+    await test('11-1. パフォーマンス: お休み不可・位置/個体1回ずつ・特攻はアーツのみ・バック特殊ダメダウンでライフ減少', () => {
+      const e = makePlayingEngine({ firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount0: 2, turnCount1: 1 });
+      e.state.step = 'performance';
+      const p0 = e.state.players[0];
+      const p1 = e.state.players[1];
+      const atkCenter = e._createHolomem(fakeCard({ name: '攻撃C', arts: [{ name: '打撃', dmg: 30, cost: ['無色'], tokkou: [{ color: '赤', value: 50 }], text: '' }] }), 1);
+      atkCenter.cheers = [makeCheer('白')];
+      const atkCollab = e._createHolomem(fakeCard({ name: '攻撃Co', arts: [{ name: '蹴り', dmg: 20, cost: ['無色'], tokkou: [], text: '' }] }), 1);
+      atkCollab.cheers = [makeCheer('白')];
+      p0.center = atkCenter;
+      p0.collab = atkCollab;
+      p1.center = e._createHolomem(fakeCard({ name: '赤相手', color: '赤', hp: 200 }), 1);
+      p1.back = [e._createHolomem(fakeCard({ name: '弱バック', color: '赤', hp: 30 }), 1)];
+      // コラボから先に使用可・お休み状態にならない
+      e._queuePerformancePending();
+      const collabArt = e.actions().find((a) => a.kind === 'art' && a.zone === 'collab');
+      assert(collabArt, 'collab art available first');
+      e.apply(collabArt.id);
+      drivePending(e);
+      assertEq(atkCollab.rested, false, 'アーツ使用でホロメンはお休みにならない');
+      assertEq(p1.center.damage, 20, 'collab dealt 20');
+      // 次にセンター（特攻+50で80）
+      const centerArt = e.actions().find((a) => a.kind === 'art' && a.zone === 'center');
+      assert(centerArt, 'center art still available');
+      e.apply(centerArt.id);
+      drivePending(e);
+      assertEq(p1.center.damage, 100, '20 + (30+50特攻) = 100');
+      assert(!e.actions().some((a) => a.kind === 'art'), '両方1回ずつ使用後はアーツ不可');
+      // 特殊ダメージには特攻が乗らず、noLifeOnDown 無しのバック撃破はライフ減少
+      const ctx = new EffectContext(e, 0, { sourceHolomem: atkCenter });
+      driveGen(ctx.dealSpecialDamage({ pos: { zone: 'back', index: 0 }, holomem: p1.back[0], top: p1.back[0].stack[0] }, 30));
+      assertEq(p1.back[0].damage, 30, '特殊ダメージに特攻+50は乗らない');
+      e._checkTiming(() => {});
+      assertEq(p1.lifeDamage, 1, 'noLifeOnDown無しバックダウンでライフダメージ1');
+    });
+
+    // ============ 12. ダウン・ライフ・センター補充・勝敗 ============
+    await test('12-1. Buzzダウン=-2(置換)・センター補充(コラボのみ時は空)・デッキ切れ/同時敗北draw', () => {
+      const e = makePlayingEngine({ firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount0: 2, turnCount1: 1 });
+      const p1 = e.state.players[1];
+      p1.center = e._createHolomem(cloneCard(buzzCard, 'bz1'), 1);
+      processDown(e, p1, { zone: 'center', index: 0 }, () => {});
+      assertEq(p1.lifeDamage, 2, 'Buzz down is life -2 (not -3)');
+      // バック0・コラボのみ → エンドステップでセンター空のまま (7.7.5.3 / Q213)
+      const eQ = makePlayingEngine({ firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount0: 2, turnCount1: 1 });
+      eQ.state.players[0].center = null;
+      eQ.state.players[0].back = [];
+      eQ.state.players[0].collab = eQ._createHolomem(fakeCard({ name: '単独コラボ' }), 1);
+      endStep(eQ);
+      drivePending(eQ);
+      assertEq(eQ.state.players[0].center, null, 'Q213: バック0・コラボのみ時はセンター空のまま');
+      // 効果ドローはデッキ0でも敗北しない (Q195)
+      const eD = makePlayingEngine({ firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount0: 2, turnCount1: 1 });
+      eD.state.players[0].deck = [];
+      new EffectContext(eD, 0).draw(2);
+      assertEq(eD.state.phase, 'playing', 'Q195: 効果ドロー山0は敗北しない');
+      // ドローステップ山0は敗北 (7.3.2.1)
+      startTurn(eD, 0);
+      assertEq(eD.state.winner, 1, '7.3.2.1: ドローステップ山0で敗北');
+      assertEq(eD.state.lossReason, LOSS_REASONS.DECK_OUT, 'DECK_OUT');
+      // 同時敗北は引き分け (1.2.2)
+      const eDraw = makePlayingEngine({ firstPlayer: 0, turn: 3, turnPlayer: 0, turnCount0: 2, turnCount1: 1 });
+      eDraw.state.players[0].life = [];
+      eDraw.state.players[1].life = [];
+      eDraw._checkTiming(() => {});
+      assertEq(eDraw.state.phase, 'ended', 'simultaneous loss ended');
+      assertEq(eDraw.state.winner, 'draw', 'simultaneous loss -> draw');
+      assertEq(eDraw.state.lossReason, '両者同時敗北', 'draw lossReason set');
+    });
+
+    const failedList = rows.filter((r) => !r.ok);
+    summaryEl.textContent = failedList.length === 0
+      ? `✅ ALL TESTS PASSED (${passed} passed / ${failed} failed)`
+      : `❌ ${failedList.length}件失敗 / ${rows.length}件 (${passed} passed / ${failed} failed)`;
+    summaryEl.className = failedList.length === 0 ? 'pass' : 'fail';
+    summaryEl.id = failedList.length === 0 ? 'all-passed' : 'has-failures';
+    window.__TEST_RESULT__ = { passed, failed, rows };
+  </script>
+</body>
+</html>

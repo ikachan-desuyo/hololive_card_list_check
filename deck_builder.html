@@ -9,6 +9,7 @@
   <meta http-equiv="Expires" content="0">
   <title>デッキ作成</title>
   <link rel="stylesheet" href="css/deck_builder.css">
+  <link rel="stylesheet" href="css/deck_image_modal.css">
 </head>
 <body>
   <div id="deckheader" class="deck-header">
@@ -53,7 +54,9 @@
         <button onclick="triggerDeckImport()">📥 インポート</button>
         <input type="file" id="importDeckFileHidden" style="display:none;" />
       </label>
+      <button type="button" id="importDeckImageBtn" onclick="openDeckImageImport()">📷 画像から読込</button>
     </div>
+    <div id="deckImageToast" class="deck-image-toast" role="status" aria-live="polite" hidden></div>
   </div>
 
     <!-- ✅ 視覚的デッキ一覧 -->
@@ -135,6 +138,7 @@
   <script src="js/utils.js"></script>
   <script src="js/deck_rules.js"></script>
   <script src="js/deck_builder.js"></script>
+  <script type="module" src="js/deck_image_modal.js"></script>
   <!-- オフライン状態管理 -->
   <script src="js/offline-utils.js"></script>
   

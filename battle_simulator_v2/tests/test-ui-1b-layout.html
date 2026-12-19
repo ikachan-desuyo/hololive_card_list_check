@@ -178,6 +178,23 @@
         }
         assert(!rectsOverlap(stepBar, rightsHud), `${width}x${height} #step-bar overlaps #turn-rights-hud`);
         assert(!rectsOverlap(rightsHud, oppHandRect), `${width}x${height} #turn-rights-hud overlaps #opp-hand: hud=${rectStr(rightsHud)} opp=${rectStr(oppHandRect)}`);
+        assert(!rectsOverlap(stepBar, oppHandRect), `${width}x${height} #step-bar overlaps #opp-hand: step=${rectStr(stepBar)} opp=${rectStr(oppHandRect)}`);
+
+        // PC v4.29.1: #opp-hand top is completely clear; #step-bar & 2-row #turn-rights-hud sit top-left
+        assert(stepBar.right < oppHandRect.left, `${width}x${height} #step-bar must be left of #opp-hand: step=${rectStr(stepBar)} opp=${rectStr(oppHandRect)}`);
+        assert(rightsHud.right < oppHandRect.left, `${width}x${height} #turn-rights-hud must be left of #opp-hand: hud=${rectStr(rightsHud)} opp=${rectStr(oppHandRect)}`);
+        assert(oppHandRect.top <= 12, `${width}x${height} #opp-hand should sit near top with clear space above, top=${oppHandRect.top}`);
+        const cutinTop = parseFloat(win.getComputedStyle(doc.getElementById('effect-cutin-lane')).top);
+        assert(cutinTop >= rightsHud.bottom - 1, `${width}x${height} #effect-cutin-lane top (${cutinTop}) must clear #turn-rights-hud bottom (${rightsHud.bottom})`);
+        const rightsGroups = [...doc.querySelectorAll('#turn-rights-hud .rights-group')];
+        assert(rightsGroups.length === 2, `${width}x${height} expected 2 groups`);
+        assert(rightsGroups[1].getBoundingClientRect().top >= rightsGroups[0].getBoundingClientRect().bottom - 1, `${width}x${height} #turn-rights-hud must stack P1/P2 vertically into 2 rows`);
+
+        // PC v4.29.1: enlarged board cards (clearly larger than pre-v4.29.1 55.5px @ 1366 / 83.8px @ 1920)
+        const pCenterCard = doc.querySelector('#side-player .zone.center .holomem-group') || doc.querySelector('#side-player .zone.center');
+        const pCenterW = pCenterCard.getBoundingClientRect().width;
+        const minCenterW = width >= 1800 ? 108 : 74;
+        assert(pCenterW >= minCenterW, `${width}x${height} player center card width (${pCenterW.toFixed(1)}px) expected >= ${minCenterW}px`);
 
         // Back holomems & HP badges visible inside playfield between #opp-hand and #hand-owner
         for (const sideSel of ['#side-player', '#side-opponent']) {

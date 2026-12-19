@@ -5,6 +5,22 @@
 // test_deck/ にあるデッキ一覧の取得に失敗した時のフォールバック（通常は manifest.json を読む）
 export const TEST_DECKS_FALLBACK = ['ラミィデッキ', 'あの青空のせいだ', 'ジジ', 'FUWAMOCO'];
 
+// 画像読込など一時デッキのメモリキャッシュ（localStorage.deckData を汚さない）
+const tempDecks = new Map();
+let tempDeckSeq = 0;
+
+/** 画像読込などの一時デッキを登録し、resolveDeckMap で解決できるキー('temp:...')を返す */
+export function registerTempDeck(label, deckMap) {
+  const key = `temp:${++tempDeckSeq}`;
+  tempDecks.set(key, { label: label || `画像読込デッキ ${tempDeckSeq}`, map: { ...deckMap } });
+  return key;
+}
+
+/** 一時デッキキーかどうかを判定する */
+export function isTempDeckKey(key) {
+  return typeof key === 'string' && key.startsWith('temp:');
+}
+
 /** 選択候補となるデッキ一覧（テストデッキ＋保存デッキ）を取得する */
 export async function loadDeckSources() {
   const sources = [];
@@ -29,8 +45,13 @@ export async function loadDeckSources() {
   return sources;
 }
 
-/** デッキキー（'test:名' / 'saved:名' / 接頭辞なし）からデッキ構成オブジェクトを解決する */
+/** デッキキー（'test:名' / 'saved:名' / 'temp:N' / 接頭辞なし）からデッキ構成オブジェクトを解決する */
 export async function resolveDeckMap(key) {
+  if (isTempDeckKey(key)) {
+    const entry = tempDecks.get(key);
+    if (!entry) throw new Error(`一時デッキが見つかりません: ${key}`);
+    return entry.map;
+  }
   const i = key.indexOf(':');
   const kind = i >= 0 ? key.slice(0, i) : null; // 'test' / 'saved' / null(接頭辞なし)
   const name = i >= 0 ? key.slice(i + 1) : key;

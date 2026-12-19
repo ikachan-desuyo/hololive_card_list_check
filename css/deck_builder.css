@@ -436,3 +436,40 @@
     .rule-badge.banned { background: #d32f2f; color: #fff; }
     .rule-badge.unlimited { background: #0288d1; color: #fff; }
 
+    #importDeckImageBtn {
+      background: linear-gradient(135deg, #2563eb, #7c3aed);
+      color: #fff;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    #importDeckImageBtn:hover {
+      filter: brightness(1.08);
+    }
+    .deck-image-toast {
+      margin-top: 4px;
+      padding: 8px 12px;
+      border-radius: 6px;
+      background: #e8f5e9;
+      border: 1px solid #66bb6a;
+      color: #1b5e20;
+      font-size: 0.9em;
+      font-weight: bold;
+    }
+    .deck-image-toast.is-error {
+      background: #ffebee;
+      border-color: #ef5350;
+      color: #b71c1c;
+    }
+    body.dark .deck-image-toast {
+      background: #1b3320;
+      border-color: #4caf50;
+      color: #a5d6a7;
+    }
+    body.dark .deck-image-toast.is-error {
+      background: #3b1c1c;
+      border-color: #e57373;
+      color: #ef9a9a;
+    }
+

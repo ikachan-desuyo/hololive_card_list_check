@@ -135,12 +135,14 @@ function holomemEl(holomem, sideIdx, zone, index, hooks) {
     const cheerRow = el('div', 'cheer-fan', group);
     cheerRow.style.zIndex = String(lower.length + 1);
     const cheerCount = showCheers.length;
+    cheerRow.style.setProperty('--cheer-count', String(cheerCount));
     const step = cheerCount <= 1 ? 0 : Math.min(20, Math.round(78 / (cheerCount - 1)));
     const totalW = 44 + step * Math.max(0, cheerCount - 1);
     const startLeft = Math.round((92 - totalW) / 2);
     showCheers.forEach((cheer, i) => {
       const colorCls = CHEER_COLOR_CLASS[cheer.color] || 'color-colorless';
       const mini = el('div', `mini-card cheer-mini ${colorCls}`, cheerRow);
+      mini.style.setProperty('--cheer-idx', String(i));
       if (cheer.imageUrl) {
         const img = document.createElement('img');
         img.src = cheer.imageUrl;
@@ -200,6 +202,7 @@ function holomemEl(holomem, sideIdx, zone, index, hooks) {
       const iconEl = el('span', 'attach-type-icon', mini);
       iconEl.textContent = kindIcon;
       iconEl.title = `${att.supportType || 'サポート'}: ${att.name}`;
+      mini.style.setProperty('--attach-idx', String(i));
       mini.style.left = `${i * 22}px`;
       mini.style.top = `${i * 8}px`;
       mini.style.zIndex = String(maxAttachShow - i);

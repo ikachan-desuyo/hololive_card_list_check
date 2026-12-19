@@ -62,6 +62,8 @@ import {
   holomemSkipsRestOnReset,
   oshiSkillCap,
   limitedCap,
+  isFirstTurnGoingFirst,
+  canPlaySupportCard,
   canAttachSupport,
 } from './rules/actions.js';
 import {
@@ -717,6 +719,8 @@ export class Engine {
   _holomemSkipsRestOnReset(h, ownerIdx) { return holomemSkipsRestOnReset(this, h, ownerIdx); }
   _oshiSkillCap(ownerIdx) { return oshiSkillCap(this, ownerIdx); }
   _limitedCap(ownerIdx) { return limitedCap(this, ownerIdx); }
+  _isFirstTurnGoingFirst(playerIdx) { return isFirstTurnGoingFirst(this, playerIdx); }
+  _canPlaySupportCard(playerIdx, card, opts) { return canPlaySupportCard(this, playerIdx, card, opts); }
   _canAttachSupport(h, card) { return canAttachSupport(this, h, card); }
 
   _performanceStep() { return performanceStep(this); }

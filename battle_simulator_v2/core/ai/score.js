@@ -767,7 +767,9 @@ function scoreMainActions(engine, idx, pending, out) {
         if (!h) break;
         const top = h.stack[0];
         const s = engine.state;
-        const isFirstTurnGoingFirst = s.firstPlayer != null && idx === s.firstPlayer && s.turn === 1 && !p.forcePerformanceStep;
+        const isFirstTurnGoingFirst = (engine._isFirstTurnGoingFirst
+          ? engine._isFirstTurnGoingFirst(idx)
+          : (s.firstPlayer != null && idx === s.firstPlayer && s.turn === 1)) && !p.forcePerformanceStep;
         const canAttackThisTurn = !isFirstTurnGoingFirst;
         const curCollab = collabValueOf(engine, p, top, h);
 

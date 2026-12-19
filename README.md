@@ -52,7 +52,8 @@
 
 ### ✅ 機能
 - **直感的なデッキ構築**: ドラッグ&ドロップによるカード追加・整理、枚数追跡とデッキルール検証
-- **保存・入出力**: `localStorage` への保存（バトルシミュレーター v2 の「保存デッキ」と自動連携）およびインポート/エクスポート機能
+- **保存・入出力**: `localStorage` への保存（バトルシミュレーター v2 の「保存デッキ」と自動連携）および JSON / **デッキレシピ画像**からのインポート・エクスポート機能
+- **デッキ画像読込 (`js/deck_image_recognizer.js` + `js/deck_image_modal.js`)**: ブシロード「デッキログ」形式の画像をブラウザ内のみで解析（ファイル選択・ドラッグ&ドロップ・`Ctrl+V` 貼付対応）。検出オーバーレイ確認、枚数 `±` 調整、上位5候補切替＆インクリメンタル検索、JSON保存が可能（`battle_simulator_v2.html` の P1/P2 デッキ選択からも利用可能）
 
 ---
 
@@ -139,9 +140,11 @@ python -m http.server 8000
 │   └── docs/                       #   ルール仕様書 (ver.1.10.1)・効果実装状況・監査記録
 ├── json_file/
 │   ├── card_data.json              # カードマスターデータ (3,304件 / 有効1,529番号)
+│   ├── card_fingerprints.json      # デッキ画像認識用特徴量辞書 (3,304イラスト / 1.32MB)
 │   ├── deck_rules.json             # 共通デッキ構築ルール定義
 │   └── release_dates.json          # 商品リリース日情報
-├── card_list_update/               # 公式サイトからのカード情報収集クローラー (Python)
+├── card_list_update/               # 公式サイトからのカード情報収集クローラー・特徴量辞書生成 (Python)
+│   └── build_card_fingerprints.py  #   card_fingerprints.json 再生成スクリプト
 ├── scripts/                        # ヘッドレステスト・分析・保守スクリプト (PS1/Python)
 ├── docs/                           # バージョン更新ガイドライン
 ├── images/                         # アイコン・UIアセット画像

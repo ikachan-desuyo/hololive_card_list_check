@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <base href="../../">
+  <title>デッキ画像読込モーダル 統合テスト</title>
+  <link rel="stylesheet" href="css/deck_image_modal.css">
+  <style>
+    body { font-family: Consolas, monospace; background: #111428; color: #e2e8ff; margin: 12px; }
+    #out { white-space: pre-wrap; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <pre id="out">RUNNING...</pre>
+  <script type="module">
+    import { recognizeDeckImage } from './js/deck_image_recognizer.js';
+    import {
+      openDeckImageModal,
+      ensureFingerprintIndex,
+      ensureCardStore,
+      buildDeckMapFromSlots,
+      computeSlotTotals,
+    } from './js/deck_image_modal.js';
+    import { CardLibrary } from './battle_simulator_v2/core/cards.js';
+    import { Engine } from './battle_simulator_v2/core/engine.js';
+    import { EffectRegistry } from './battle_simulator_v2/core/effects/registry.js';
+    import { registerTempDeck, isTempDeckKey, resolveDeckMap } from './battle_simulator_v2/ui/deck-loader.js';
+
+    const results = [];
+    let failed = 0;
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg || 'Assertion failed');
+    }
+
+    async function test(name, fn) {
+      try {
+        await fn();
+        results.push(`PASS: ${name}`);
+      } catch (e) {
+        failed++;
+        results.push(`TEST FAIL: ${name} -> ${e.message}`);
+      }
+    }
+
+    function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+    async function waitFor(pred, timeoutMs = 20000, label = 'condition') {
+      const t0 = Date.now();
+      while (Date.now() - t0 < timeoutMs) {
+        if (pred()) return;
+        await sleep(30);
+      }
+      throw new Error(`Timed out waiting for: ${label}`);
+    }
+
+    function createIframe(src, width, height) {
+      const iframe = document.createElement('iframe');
+      iframe.src = src;
+      iframe.style.cssText = `position:fixed;left:-5000px;top:0;width:${width}px;height:${height}px;border:0;visibility:hidden;`;
+      const errors = [];
+      const logs = [];
+      document.body.appendChild(iframe);
+      iframe.addEventListener('load', () => {
+        try {
+          const w = iframe.contentWindow;
+          w.addEventListener('error', (e) => errors.push(`error:${e.message}`));
+          w.addEventListener('unhandledrejection', (e) => errors.push(`rejection:${e.reason?.message || e.reason}`));
+          const origLog = w.console.log.bind(w.console);
+          w.console.log = (...args) => { logs.push(args.join(' ')); origLog(...args); };
+        } catch { /* ignore */ }
+      });
+      return {
+        iframe,
+        errors,
+        logs,
+        doc: () => iframe.contentDocument,
+        win: () => iframe.contentWindow,
+        cleanup: () => iframe.remove(),
+      };
+    }
+
+    function paintFpCard(ctx, entry, fpCfg, x, y, w, h) {
+      const { gridW, gridH, chromaW, chromaH } = fpCfg;
+      const sx = gridW / chromaW;
+      const sy = gridH / chromaH;
+      const tile = document.createElement('canvas');
+      tile.width = gridW;
+      tile.height = gridH;
+      const tctx = tile.getContext('2d');
+      const img = tctx.createImageData(gridW, gridH);
+      for (let gy = 0; gy < gridH; gy++) {
+        for (let gx = 0; gx < gridW; gx++) {
+          const yi = gy * gridW + gx;
+          const ci = Math.floor(gy / sy) * chromaW + Math.floor(gx / sx);
+          const Y = entry.y[yi];
+          const Cb = entry.cb[ci];
+          const Cr = entry.cr[ci];
+          const r = Math.max(0, Math.min(255, Math.round(Y + 1.402 * (Cr - 128))));
+          const g = Math.max(0, Math.min(255, Math.round(Y - 0.344136 * (Cb - 128) - 0.714136 * (Cr - 128))));
+          const b = Math.max(0, Math.min(255, Math.round(Y + 1.772 * (Cb - 128))));
+          const p = yi * 4;
+          img.data[p] = r;
+          img.data[p + 1] = g;
+          img.data[p + 2] = b;
+          img.data[p + 3] = 255;
+        }
+      }
+      tctx.putImageData(img, 0, 0);
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(tile, x, y, w, h);
+      ctx.restore();
+    }
+
+    function drawDeckBadge(ctx, x, y, w, h, count) {
+      const bw = Math.round(w * 0.28);
+      const bh = Math.round(h * 0.19);
+      const bx = x + w - bw;
+      const by = y + h - bh;
+      ctx.fillStyle = '#050505';
+      ctx.fillRect(bx, by, bw, bh);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `bold ${Math.round(bh * 0.78)}px Arial, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(count), bx + bw / 2, by + bh * 0.54);
+    }
+
+    function buildSyntheticDeckCanvas(fpIndex, oshiId, mainPairs, cheerPairs) {
+      const byId = new Map(fpIndex.entries.map((e) => [e.id, e]));
+      const cols = 9;
+      const cardW = 126;
+      const cardH = Math.round(cardW * (88 / 63)); // 176
+      const gapX = 12;
+      const gapY = 14;
+      const padX = 24;
+      const dividerH = 4;
+      const W = padX * 2 + cols * cardW + (cols - 1) * gapX;
+      const mainRows = Math.ceil(mainPairs.length / cols);
+      const cheerRows = Math.ceil(cheerPairs.length / cols);
+      const H =
+        24 + cardH + 20 +
+        dividerH + 20 +
+        mainRows * cardH + (mainRows - 1) * gapY + 20 +
+        dividerH + 20 +
+        cheerRows * cardH + (cheerRows - 1) * gapY + 24;
+
+      const canvas = document.createElement('canvas');
+      canvas.width = W;
+      canvas.height = H;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, W, H);
+
+      // Oshi zone
+      let curY = 24;
+      const oshiEntry = byId.get(oshiId);
+      assert(!!oshiEntry, `missing fingerprint for oshi ${oshiId}`);
+      paintFpCard(ctx, oshiEntry, fpIndex.cfg, padX, curY, cardW, cardH);
+
+      // Divider 1
+      curY += cardH + 20;
+      ctx.fillStyle = '#12264d';
+      ctx.fillRect(padX, curY, W - padX * 2, dividerH);
+      curY += dividerH + 20;
+
+      // Main zone
+      mainPairs.forEach(([id, count], i) => {
+        const entry = byId.get(id);
+        assert(!!entry, `missing fingerprint for main ${id}`);
+        const col = i % cols;
+        const row = Math.floor(i / cols);
+        const x = padX + col * (cardW + gapX);
+        const y = curY + row * (cardH + gapY);
+        paintFpCard(ctx, entry, fpIndex.cfg, x, y, cardW, cardH);
+        drawDeckBadge(ctx, x, y, cardW, cardH, count);
+      });
+
+      // Divider 2
+      curY += mainRows * cardH + (mainRows - 1) * gapY + 20;
+      ctx.fillStyle = '#12264d';
+      ctx.fillRect(padX, curY, W - padX * 2, dividerH);
+      curY += dividerH + 20;
+
+      // Cheer zone
+      cheerPairs.forEach(([id, count], i) => {
+        const entry = byId.get(id);
+        assert(!!entry, `missing fingerprint for cheer ${id}`);
+        const col = i % cols;
+        const row = Math.floor(i / cols);
+        const x = padX + col * (cardW + gapX);
+        const y = curY + row * (cardH + gapY);
+        paintFpCard(ctx, entry, fpIndex.cfg, x, y, cardW, cardH);
+        drawDeckBadge(ctx, x, y, cardW, cardH, count);
+      });
+
+      return canvas;
+    }
+
+    async function run() {
+      const rawCardData = await (await fetch('json_file/card_data.json')).json();
+      const fpIndex = await ensureFingerprintIndex('json_file/card_fingerprints.json');
+      const cardStore = await ensureCardStore({ cardData: rawCardData });
+      const lib = await CardLibrary.load('json_file/card_data.json');
+
+      // Find real SEC oshi (hBP10-002_SEC) and SY cheer cards
+      const oshiId = 'hBP10-002_SEC';
+      assert(!!rawCardData[oshiId], `${oshiId} must exist in card_data.json`);
+      const syCheerId = Object.keys(rawCardData).find((k) => rawCardData[k].card_type === 'エール' && rawCardData[k].rarity === 'SY');
+      const normalCheerId = Object.keys(rawCardData).find((k) => rawCardData[k].card_type === 'エール' && rawCardData[k].color === '緑' && rawCardData[k].rarity !== 'SY');
+      assert(!!syCheerId && !!normalCheerId, 'need SY and green cheer cards in card_data.json');
+
+      // Pick valid main cards totaling 50 (13 cards: 12x4 + 1x2 = 50)
+      const baseDeck = await (await fetch('battle_simulator_v2/test_deck/あの青空のせいだ.json')).json();
+      const mainPairs = [];
+      let mainSum = 0;
+      for (const [id, cnt] of Object.entries(baseDeck)) {
+        const c = rawCardData[id];
+        if (!c) continue;
+        if (c.card_type === '推しホロメン' || c.card_type === 'エール') continue;
+        mainPairs.push([id, cnt]);
+        mainSum += cnt;
+      }
+      assert(mainSum === 50, `expected base deck main sum 50, got ${mainSum}`);
+      const cheerPairs = [
+        [normalCheerId, 16],
+        [syCheerId, 4],
+      ];
+
+      // 1. Lazy-load cache contract
+      await test('ensureFingerprintIndex caches loaded dictionary across calls', async () => {
+        const second = await ensureFingerprintIndex('json_file/card_fingerprints.json');
+        assert(second === fpIndex, 'expected cached fpIndex instance');
+        assert(fpIndex.entries.length >= 3000, `expected >=3000 fp entries, got ${fpIndex.entries.length}`);
+        assert(Object.keys(cardStore.cardMap).length >= 3000, 'expected normalized cardMap');
+      });
+
+      // 2. Synthetic image -> recognizeDeckImage -> Modal -> +/- -> Candidate Switch -> onImport
+      await test('synthetic deck image -> recognize -> modal +/- & candidate switch & manual add/delete -> onImport', async () => {
+        const canvas = buildSyntheticDeckCanvas(fpIndex, oshiId, mainPairs, cheerPairs);
+        const direct = recognizeDeckImage(canvas, fpIndex, { cardMap: cardStore.cardMap });
+        assert(direct.oshiSlots.length === 1, `expected 1 oshi slot, got ${direct.oshiSlots.length}`);
+        assert(direct.main.length === mainPairs.length, `expected ${mainPairs.length} main slots, got ${direct.main.length}`);
+        assert(direct.cheer.length === cheerPairs.length, `expected ${cheerPairs.length} cheer slots, got ${direct.cheer.length}`);
+        assert(direct.oshi?.id === oshiId || direct.oshi?.number === 'hBP10-002', `oshi mismatch: ${direct.oshi?.id}`);
+
+        let importedMap = null;
+        let importedMeta = null;
+        const ctrl = openDeckImageModal({
+          theme: 'dark',
+          cardData: rawCardData,
+          initialImage: canvas,
+          initialImageName: 'synthetic_test.png',
+          onImport: (deckMap, meta) => {
+            importedMap = deckMap;
+            importedMeta = meta;
+          },
+        });
+        try {
+          await waitFor(() => ctrl.getState().mode === 'review', 15000, 'modal review mode');
+          const el = ctrl.element;
+
+          // Overlay preview canvas & toggle
+          assert(!!el.querySelector('.dim-preview-canvas'), 'overlay preview canvas rendered');
+          el.querySelector('.dim-preview-toggle').click();
+          assert(!el.querySelector('.dim-preview-canvas'), 'overlay preview collapses');
+          el.querySelector('.dim-preview-toggle').click();
+          assert(!!el.querySelector('.dim-preview-canvas'), 'overlay preview expands');
+
+          // Summary bar present
+          assert(el.querySelector('[data-summary-section="oshi"]')?.textContent.includes('推し:'), 'oshi summary');
+          assert(el.querySelector('[data-summary-section="main"]')?.textContent.includes('メイン:'), 'main summary');
+          assert(el.querySelector('[data-summary-section="cheer"]')?.textContent.includes('エール:'), 'cheer summary');
+
+          // Test +/- count adjustments on first main row
+          const firstMainRow = el.querySelector('.dim-section[data-section="main"] .dim-slot-row');
+          const beforeCount = Number(firstMainRow.querySelector('.dim-step-count').textContent);
+          firstMainRow.querySelectorAll('.dim-step-btn')[1].click();
+          await sleep(10);
+          const afterPlus = Number(el.querySelector('.dim-section[data-section="main"] .dim-slot-row .dim-step-count').textContent);
+          assert(afterPlus === beforeCount + 1, `expected count ${beforeCount + 1}, got ${afterPlus}`);
+          el.querySelector('.dim-section[data-section="main"] .dim-slot-row .dim-step-btn').click();
+          await sleep(10);
+          const afterMinus = Number(el.querySelector('.dim-section[data-section="main"] .dim-slot-row .dim-step-count').textContent);
+          assert(afterMinus === beforeCount, `expected restored count ${beforeCount}, got ${afterMinus}`);
+
+          // Test candidate switching (open picker on oshi, verify top candidates, Esc closes picker only, switch to oshiId via search)
+          el.querySelector('.dim-section[data-section="oshi"] .dim-slot-row .dim-btn').click();
+          await sleep(20);
+          const picker = el.querySelector('.dim-picker-backdrop');
+          assert(!picker.hidden, 'picker should be visible');
+          const topCands = picker.querySelectorAll('.dim-candidate-btn');
+          assert(topCands.length >= 2, `expected >=2 candidates in picker, got ${topCands.length}`);
+
+          // Esc closes picker only
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          await sleep(10);
+          assert(picker.hidden, 'Escape closes picker');
+          assert(document.body.contains(el), 'Escape on picker keeps modal open');
+
+          // Re-open picker and switch via incremental search to exact hBP10-002_SEC
+          el.querySelector('.dim-section[data-section="oshi"] .dim-slot-row .dim-btn').click();
+          await sleep(20);
+          const searchInput = picker.querySelector('.dim-picker-search');
+          searchInput.value = 'hBP10-002_SEC';
+          searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+          await sleep(20);
+          const secBtn = picker.querySelector('[data-candidate-id="hBP10-002_SEC"]');
+          assert(!!secBtn, 'search finds hBP10-002_SEC');
+          secBtn.click();
+          await sleep(20);
+          assert(picker.hidden, 'selecting candidate closes picker');
+          assert(el.querySelector('.dim-section[data-section="oshi"] .dim-slot-row').dataset.cardId === 'hBP10-002_SEC', 'oshi switched to hBP10-002_SEC');
+
+          // Test manual add & delete
+          el.querySelector('.dim-section[data-section="cheer"] .dim-section-header .dim-btn').click();
+          await sleep(20);
+          const addSearch = picker.querySelector('.dim-picker-search');
+          addSearch.value = syCheerId;
+          addSearch.dispatchEvent(new Event('input', { bubbles: true }));
+          await sleep(20);
+          const addBtn = picker.querySelector(`[data-candidate-id="${syCheerId}"]`);
+          assert(!!addBtn, `manual add finds ${syCheerId}`);
+          const cheerBeforeAdd = computeSlotTotals(ctrl.getState().slots).cheer;
+          addBtn.click();
+          await sleep(20);
+          assert(computeSlotTotals(ctrl.getState().slots).cheer === cheerBeforeAdd + 1, 'manual add incremented cheer count');
+
+          // Test confirm import
+          el.querySelector('.dim-footer .dim-btn-primary').click();
+          await sleep(30);
+          assert(!!importedMap && typeof importedMap === 'object', 'onImport received deckMap');
+          assert(importedMap['hBP10-002_SEC'] === 1, 'imported deckMap has hBP10-002_SEC: 1');
+          assert(!!importedMeta?.deckName, 'imported meta has deckName');
+          assert(!document.body.contains(el), 'modal closed after import');
+        } finally {
+          ctrl.close();
+        }
+      });
+
+      // 3. CardLibrary.buildGameDeck & Engine setup / mulligan with SEC oshi + SY cheer
+      await test('SEC oshi + SY cheer deckMap builds cleanly and advances Engine to mulligan', async () => {
+        const deckMap = { [oshiId]: 1 };
+        for (const [id, cnt] of mainPairs) deckMap[id] = cnt;
+        deckMap[normalCheerId] = 16;
+        deckMap[syCheerId] = 4;
+
+        const gameDeck1 = lib.buildGameDeck(deckMap, { prefix: 'p0_' });
+        const gameDeck2 = lib.buildGameDeck(deckMap, { prefix: 'p1_' });
+        assert(gameDeck1.errors.length === 0, `deck1 errors: ${gameDeck1.errors.join(', ')}`);
+        assert(gameDeck1.oshi?.id === 'hBP10-002_SEC', `expected SEC oshi, got ${gameDeck1.oshi?.id}`);
+        assert(gameDeck1.deck.length === 50, `expected 50 main, got ${gameDeck1.deck.length}`);
+        assert(gameDeck1.cheerDeck.length === 20, `expected 20 cheer, got ${gameDeck1.cheerDeck.length}`);
+        assert(gameDeck1.cheerDeck.some((c) => c.id === syCheerId), 'cheerDeck contains SY cheer');
+
+        const registry = new EffectRegistry();
+        const numbers = Object.keys(deckMap).map((id) => lib.get(id)?.number).filter(Boolean);
+        await registry.preload(numbers, lib);
+        const engine = new Engine({
+          decks: [gameDeck1, gameDeck2],
+          seed: 42,
+          names: ['P1', 'P2'],
+          registry,
+          cardLibrary: lib,
+        });
+        engine.start();
+        let guard = 0;
+        while (engine.state.pending && engine.state.pending.type === 'chooseFirstPlayer' && guard++ < 5) {
+          const opts = engine.actions();
+          engine.apply(opts[0].id);
+        }
+        assert(engine.state.pending?.type === 'redraw', `expected redraw (mulligan), got ${engine.state.pending?.type}`);
+        assert(engine.state.players[0].hand.length === 7, `expected 7 opening hand cards, got ${engine.state.players[0].hand.length}`);
+        assert(engine.state.players[0].oshi?.id === 'hBP10-002_SEC', 'player 0 oshi is hBP10-002_SEC');
+      });
+
+      // 4. Temp deck registration helper in deck-loader.js
+      await test('deck-loader temp deck registration resolves cleanly', async () => {
+        const key = registerTempDeck('テスト画像デッキ', { [oshiId]: 1 });
+        assert(isTempDeckKey(key), `expected temp key prefix, got ${key}`);
+        const resolved = await resolveDeckMap(key);
+        assert(resolved[oshiId] === 1, 'resolved temp deck map matches');
+        let threw = false;
+        try { await resolveDeckMap('temp:999999'); } catch { threw = true; }
+        assert(threw, 'missing temp deck key throws');
+      });
+
+      // 5. PC (1440x900) & Mobile (390x844) modal fit checks inside real pages
+      for (const [page, btnSel] of [
+        ['deck_builder.html', '#importDeckImageBtn'],
+        ['battle_simulator_v2.html', '#import-image-p1'],
+      ]) {
+        for (const [w, hgt] of [[1440, 900], [390, 844]]) {
+          await test(`${page} ${w}x${hgt}: image import button opens modal within viewport`, async () => {
+            const h = createIframe(page, w, hgt);
+            try {
+              if (page === 'battle_simulator_v2.html') {
+                await waitFor(() => (h.doc()?.querySelectorAll('#deck-p1 option').length || 0) >= 2, 25000, `${page} init`);
+              } else {
+                await waitFor(() => (h.doc()?.querySelectorAll('#rarityFilter .chip').length || 0) > 0 && typeof h.win()?.openDeckImageModal === 'function', 25000, `${page} init`);
+              }
+              await sleep(100);
+              const doc = h.doc();
+              const win = h.win();
+              const btn = doc.querySelector(btnSel);
+              assert(!!btn, `missing ${btnSel}`);
+              btn.click();
+              await waitFor(() => !!doc.querySelector('.dim-overlay .dim-dialog'), 10000, 'modal opened');
+              await sleep(100);
+              const dialog = doc.querySelector('.dim-overlay .dim-dialog');
+              const r = dialog.getBoundingClientRect();
+              assert(r.left >= -1 && r.right <= w + 1, `${page} ${w}x${hgt} modal horizontal overflow: left=${r.left} right=${r.right}`);
+              assert(r.top >= -1 && r.bottom <= hgt + 1, `${page} ${w}x${hgt} modal vertical overflow: top=${r.top} bottom=${r.bottom}`);
+              assert(dialog.scrollWidth <= dialog.clientWidth + 2, `${page} ${w}x${hgt} dialog scrollWidth=${dialog.scrollWidth} > clientWidth=${dialog.clientWidth}`);
+              if (page === 'battle_simulator_v2.html') {
+                assert(!!doc.querySelector('#import-image-p2'), 'battle_simulator_v2 must have P2 import button');
+              }
+              doc.querySelector('.dim-close-btn').click();
+              await sleep(50);
+              assert(!doc.querySelector('.dim-overlay'), 'modal closed via close button');
+              assert(win.document.querySelectorAll('.dim-overlay').length === 0, 'no dangling overlays');
+            } finally {
+              h.cleanup();
+            }
+          });
+        }
+      }
+
+      // 6. Static PWA & relative-path contracts
+      await test('contracts: sw.js caches new files and HTML uses relative paths', async () => {
+        const sw = await (await fetch('sw.js')).text();
+        for (const f of [
+          './css/deck_image_modal.css',
+          './js/deck_image_recognizer.js',
+          './js/deck_image_modal.js',
+          './json_file/card_fingerprints.json',
+        ]) {
+          assert(sw.includes(f), `sw.js missing ${f}`);
+        }
+        const dbHtml = await (await fetch('deck_builder.html')).text();
+        const bsHtml = await (await fetch('battle_simulator_v2.html')).text();
+        assert(dbHtml.includes('css/deck_image_modal.css'), 'deck_builder.html links modal css');
+        assert(dbHtml.includes('js/deck_image_modal.js'), 'deck_builder.html loads modal js');
+        assert(bsHtml.includes('css/deck_image_modal.css'), 'battle_simulator_v2.html links modal css');
+        assert(!dbHtml.includes('href="/css/deck_image_modal.css"'), 'must use relative path');
+        assert(!bsHtml.includes('href="/css/deck_image_modal.css"'), 'must use relative path');
+        assert(typeof buildDeckMapFromSlots === 'function', 'buildDeckMapFromSlots exported');
+      });
+
+      const out = document.getElementById('out');
+      if (failed === 0) {
+        results.push(`ALL DECK IMAGE IMPORT TESTS PASSED (${results.length}/${results.length})`);
+        out.textContent = results.join('\n');
+        console.log(results.join('\n'));
+      } else {
+        results.push(`DECK IMAGE IMPORT TESTS FAILED (${failed} failed)`);
+        out.textContent = results.join('\n');
+        console.error(results.join('\n'));
+      }
+    }
+
+    run();
+  </script>
+</body>
+</html>

@@ -357,6 +357,11 @@ export function executeSetupAction(engine, pending, action) {
     }
     case 'placementCenter': {
       const p = s.players[pending.player];
+      const cand = p.hand[action.handIndex];
+      if (!cand || cand.kind !== CardKind.HOLOMEN || cand.bloomLevel !== 'Debut' || p.center) {
+        engine.log('⚠️ ルール違反の初期センター配置を拒否 (6.2.1.10.1)');
+        return true;
+      }
       const card = p.hand.splice(action.handIndex, 1)[0];
       p.center = engine._createHolomem(card, 0);
       p.center.faceDown = true;
@@ -391,6 +396,13 @@ export function executeSetupAction(engine, pending, action) {
       if (action.id === 'done') {
         advanceSetup(engine);
       } else {
+        const cand = p.hand[action.handIndex];
+        if (!cand || cand.kind !== CardKind.HOLOMEN || (cand.bloomLevel !== 'Debut' && cand.bloomLevel !== 'Spot')
+            || engine._stageCount(p) >= STAGE_LIMIT) {
+          engine.log('⚠️ ルール違反の初期バック配置を拒否 (6.2.1.10.3 / 4.6.2.1)');
+          s.pending = makePlacementBackPending(engine, pending.player);
+          return true;
+        }
         const card = p.hand.splice(action.handIndex, 1)[0];
         const h = engine._createHolomem(card, 0);
         h.faceDown = true;

@@ -43,3 +43,22 @@ python -m src
 - カードデータは `data/card_data.json` に保存されます
 - 実行ログは `logs/card_collector.log` に保存されます
 - **Webツール本体・バトルシミュレーターへの反映**: 収集完了後、`data/card_data.json` をリポジトリルートの `json_file/card_data.json` にコピーして反映してください（バージョンアップ時は合わせて `sw-version.js` と `sw.js` を更新）。
+
+## デッキ画像認識用フィンガープリント辞書の更新
+
+`json_file/card_data.json` を更新した後は、リポジトリルートで特徴量辞書 `json_file/card_fingerprints.json` を差分更新してください（追加依存: `Pillow`）。
+
+```bash
+pip install pillow
+# 差分更新（既存IDはスキップし、新規カードのみ画像取得・特徴量計算）
+python card_list_update/build_card_fingerprints.py
+
+# 全件再構築（特徴量仕様変更時など。キャッシュを再利用する場合はそのまま実行）
+python card_list_update/build_card_fingerprints.py --rebuild
+
+# ディスクキャッシュを使わずメモリ上のみで処理する場合
+python card_list_update/build_card_fingerprints.py --no-cache
+```
+
+- ダウンロードした生PNG画像は `card_list_update/.cache/card_images/` にキャッシュされます（`.gitignore` 対象のためコミットしないでください）。
+- 出力された `json_file/card_fingerprints.json` をコミット・配信することで、デッキ画像認識エンジン（`js/deck_image_recognizer.js`）が新カードにも対応します。

@@ -32,3 +32,6 @@ coverage/
 
 #input_file
 input_file/
+
+# Card image fingerprint download cache
+card_list_update/.cache/

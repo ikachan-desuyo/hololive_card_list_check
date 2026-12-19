@@ -11,8 +11,9 @@
 ## 構成
 
 - `index.html` — ランディング。各ツール（カード一覧 / スキル検索 / デッキビルダー / バインダー / バトルシミュレーター）へのリンク
-- `js/` — 各ページのスクリプト。`utils.js`（チップ/ダークモード等の共通UI）と `offline-utils.js`（オフライン表示）がページ間共有
+- `js/` — 各ページのスクリプト。`utils.js`（チップ/ダークモード等の共通UI）、`offline-utils.js`（オフライン表示）、`deck_image_recognizer.js`（ES Module: デッキレシピ画像認識エンジン）、`deck_image_modal.js`（ES Module/`window.openDeckImageModal` 兼用: 共通デッキ画像読込＆確認モーダル）がページ間共有
 - `json_file/card_data.json` — カードDB（カードID → カード情報）
+- `json_file/card_fingerprints.json` — デッキ画像認識用の画像特徴量辞書（全3,304イラスト。再生成は `card_list_update/build_card_fingerprints.py`）
 - `sw.js` + `sw-version.js` + `sw-utils.js` + `sw-handlers.js` — Service Worker。**JSファイルの追加・改名時は sw.js の urlsToCache と sw-version.js のバージョンを更新**しないとキャッシュで反映されない
 
 ### キャッシュ運用ルール（2026-06-13 整理）

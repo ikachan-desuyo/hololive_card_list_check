@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ホロライブTCG バトルシミュレーター v2</title>
   <link rel="stylesheet" href="battle_simulator_v2/css/board.css">
+  <link rel="stylesheet" href="css/deck_image_modal.css">
 </head>
 <body>
   <div id="app">
@@ -21,12 +22,18 @@
         <div class="setup-col setup-col-main">
           <div class="setup-deck-block">
             <label for="deck-p1">プレイヤー1 のデッキ</label>
-            <select id="deck-p1"></select>
+            <div class="setup-deck-select-row">
+              <select id="deck-p1"></select>
+              <button type="button" class="setup-image-import-btn" id="import-image-p1" data-player="1" title="デッキレシピ画像から読み込む">📷 画像から読込</button>
+            </div>
             <div id="deck-preview-p1" class="deck-preview" aria-live="polite"></div>
           </div>
           <div class="setup-deck-block">
             <label for="deck-p2">プレイヤー2 のデッキ</label>
-            <select id="deck-p2"></select>
+            <div class="setup-deck-select-row">
+              <select id="deck-p2"></select>
+              <button type="button" class="setup-image-import-btn" id="import-image-p2" data-player="2" title="デッキレシピ画像から読み込む">📷 画像から読込</button>
+            </div>
             <div id="deck-preview-p2" class="deck-preview" aria-live="polite"></div>
           </div>
           <label for="seed-input">シード値（空欄でランダム / 同じ値で同じ展開を再現）</label>
@@ -92,7 +99,7 @@
       </div>
 
       <!-- 更新確認用バージョン（コミット時に日時を更新）。ハードリロードで反映されたかの目印 -->
-      <div id="app-version">v4.28.4 スマホ縦画面3D奥行き復元: rotateX(34deg)・664×720最大フィット</div>
+      <div id="app-version">v4.29.1 PC版UI改善（左上HUD集約・場カード大型化）</div>
     </div>
 
     <!-- ゲーム画面 -->

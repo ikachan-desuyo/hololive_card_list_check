@@ -1,5 +1,5 @@
 // Service Worker for offline caching with centralized version management
-// Version: 4.28.4
+// Version: 4.29.1
 // 注意: バージョンアップ時は sw-version.js と合わせてこのコメントも更新すること。
 // （SWの更新検知は sw.js 本体のバイト差分が最速・最確実。importScripts の
 //   sw-version.js だけの変更だと、環境によって検知がHTTPキャッシュのTTL分遅れる）
@@ -23,10 +23,13 @@ const urlsToCache = [
   './css/binder_collection.css',
   './css/card_list.css',
   './css/deck_builder.css',
+  './css/deck_image_modal.css',
   './css/holoca_skill_page.css',
   './js/collection_binder.js',
   './js/card_list.js',
   './js/deck_builder.js',
+  './js/deck_image_recognizer.js',
+  './js/deck_image_modal.js',
   './js/deck_rules.js',
   './js/holoca_skill_page.js',
   './js/utils.js',
@@ -35,6 +38,7 @@ const urlsToCache = [
   './sw-utils.js',
   './sw-handlers.js',
   './json_file/card_data.json',
+  './json_file/card_fingerprints.json',
   './json_file/deck_rules.json',
   './json_file/release_dates.json',
   './images/Logo_-_Hololive_Official_Card_Game.png',

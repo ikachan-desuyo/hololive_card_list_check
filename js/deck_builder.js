@@ -4,6 +4,8 @@ let cards = [];
 let allCardMap = {};
 let deckRules = null;
 let releaseMap = {};
+let rawCardData = null;
+let deckToastTimer = null;
 
 function findCardById(id) {
   return allCardMap[id] || cards.find(c => c.id === id) || null;
@@ -129,6 +131,63 @@ function confirmExportDeck() {
   link.click();
 
   closeExportDeckModal();
+}
+
+function showDeckImageToast(message, isError = false) {
+  const el = document.getElementById("deckImageToast");
+  if (!el) return;
+  el.textContent = message;
+  el.classList.toggle("is-error", isError);
+  el.hidden = false;
+  if (deckToastTimer) clearTimeout(deckToastTimer);
+  deckToastTimer = setTimeout(() => {
+    el.hidden = true;
+    deckToastTimer = null;
+  }, 4000);
+}
+
+function makeUniqueDeckName(baseName) {
+  const clean = (baseName || "画像読込デッキ").trim() || "画像読込デッキ";
+  if (!decks[clean]) return clean;
+  let seq = 2;
+  while (decks[`${clean} (${seq})`]) seq++;
+  return `${clean} (${seq})`;
+}
+
+function applyImportedDeckMap(deckMap, meta) {
+  const ids = [];
+  Object.entries(deckMap || {}).forEach(([id, count]) => {
+    const n = Math.max(0, parseInt(count, 10) || 0);
+    for (let i = 0; i < n; i++) ids.push(id);
+  });
+  if (ids.length === 0) return false;
+
+  const deckName = makeUniqueDeckName(meta?.deckName || (meta?.oshi?.name ? `${meta.oshi.name} デッキ` : "画像読込デッキ"));
+  decks = decks || {};
+  decks[deckName] = ids;
+  currentDeck = deckName;
+  updateDeckUI();
+  showDeckImageToast(`✅ 画像からデッキ「${deckName}」（${ids.length}枚）を取り込みました！`);
+  return true;
+}
+
+async function openDeckImageImport() {
+  try {
+    let opener = window.openDeckImageModal;
+    if (typeof opener !== "function") {
+      const mod = await import("./deck_image_modal.js");
+      opener = mod.openDeckImageModal;
+    }
+    opener({
+      theme: document.body.classList.contains("dark") ? "dark" : "light",
+      cardData: rawCardData,
+      showDeckNameInput: true,
+      onImport: (deckMap, meta) => applyImportedDeckMap(deckMap, meta),
+    });
+  } catch (err) {
+    console.error("画像読込モーダル起動エラー:", err);
+    showDeckImageToast("画像読込モーダルの読み込みに失敗しました。", true);
+  }
 }
 
 function triggerDeckImport() {
@@ -691,6 +750,7 @@ currentDeck = Object.keys(decks)[0] ?? null;
         localStorage.setItem('dataVersion', appVer);
       }
 
+      rawCardData = rawData;
       releaseMap = releaseMapData;
 
       const mapped = Object.entries(rawData).map(([key, card]) => ({
@@ -729,35 +789,40 @@ alert("カードデータの読み込みに失敗しました！オフライン�
 
     // 🔄 Service Worker登録 & アップデート検出
     if ('serviceWorker' in navigator) {
-navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
-  .then((registration) => {
-
-    // Listen for messages from Service Worker
-    navigator.serviceWorker.addEventListener('message', event => {
-      if (event.data && event.data.type === 'CACHE_UPDATED') {
-        window.location.reload(true);
-      }
-    });
-
-    // Check for updates
-    registration.addEventListener('updatefound', () => {
-      const newWorker = registration.installing;
-      newWorker.addEventListener('statechange', () => {
-        if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-          // New content available, reload the page immediately
-          // Clear all caches first
-          caches.keys().then(cacheNames => {
-            return Promise.all(cacheNames.map(cacheName => caches.delete(cacheName)));
-          }).then(() => {
-            // Force reload without user confirmation
-            window.location.reload(true);
-          });
+      const hadSWController = Boolean(navigator.serviceWorker.controller);
+      const reloadIfIdle = () => {
+        // 初回インストール時や画像読込モーダル操作中は強制リロードしない
+        if (document.querySelector('.dim-overlay')) {
+          window.__pendingSWReload = true;
+          return;
         }
-      });
-    });
-  })
-  .catch((registrationError) => {
-  });
+        window.location.reload(true);
+      };
+      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+        .then((registration) => {
+          // Listen for messages from Service Worker
+          navigator.serviceWorker.addEventListener('message', event => {
+            if (event.data && event.data.type === 'CACHE_UPDATED' && hadSWController) {
+              reloadIfIdle();
+            }
+          });
+
+          // Check for updates
+          registration.addEventListener('updatefound', () => {
+            const newWorker = registration.installing;
+            newWorker.addEventListener('statechange', () => {
+              if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                caches.keys().then(cacheNames => {
+                  return Promise.all(cacheNames.map(cacheName => caches.delete(cacheName)));
+                }).then(() => {
+                  reloadIfIdle();
+                });
+              }
+            });
+          });
+        })
+        .catch(() => {
+        });
     }
 }
 

@@ -246,6 +246,7 @@ export function checkTiming(engine, resume) {
     if (losses.length === 2) {
       s.phase = 'ended';
       s.winner = 'draw';
+      s.lossReason = '両者同時敗北';
       s.pending = null;
       engine.log('両者同時敗北 — 引き分け');
       return;
@@ -397,7 +398,7 @@ function cleanInvalidCards(engine, reenter) {
       for (let ai = h.attachments.length - 1; ai >= 0; ai--) {
         const att = h.attachments[ai];
         const rule = engine.registry.get(att.number)?.attachRule;
-        if (rule?.canAttach && !rule.canAttach(h)) {
+        if (rule?.canAttach && !rule.canAttach(h, engine)) {
           h.attachments.splice(ai, 1);
           p.archive.push(att);
           engine.log(`${p.name}: ${att.name} は付け条件を満たさないためアーカイブ (11.4.3)`);

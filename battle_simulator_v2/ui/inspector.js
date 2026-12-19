@@ -527,7 +527,7 @@ export function setupPreview() {
     const sideW = window.innerWidth > 768 ? 320 : 0;
     const playW = window.innerWidth - sideW;
     const placeRight = cursorX < playW * 0.48;
-    preview.style.top = '62px';
+    preview.style.top = placeRight ? '62px' : 'var(--left-hud-bottom, 108px)';
     preview.style.bottom = 'auto';
     if (placeRight) {
       preview.style.left = 'auto';
