@@ -20,12 +20,16 @@ export default {
         const backs = ctx.findHolomems('self', { zone: 'back' });
         if (!self || self.cheers.length < 2 || backs.length < 2) return;
         if (!(yield ctx.confirm('エール2枚をバックホロメン2人に1枚ずつ付け替えて、このアーツ+30しますか？'))) return;
+        const selfPos = ctx.holomems('self').find((e) => e.holomem === self)?.pos;
         const picked = self.cheers.length === 2
           ? [...self.cheers]
           : yield ctx.chooseCards({
             cards: [...self.cheers],
             count: 2,
             title: 'バック2人に1枚ずつ付け替えるエール2枚を選択',
+            intent: 'cheerSource',
+            cheerSourcePos: selfPos ? self.cheers.map(() => selfPos) : undefined,
+            side: 'self',
           });
         if (!picked || picked.length < 2) return;
         const [c1, c2] = picked;

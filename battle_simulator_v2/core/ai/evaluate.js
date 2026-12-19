@@ -20,6 +20,7 @@
 
 import { COLORLESS } from '../constants.js';
 import { BeliefState } from './belief.js';
+import { detectProfile, detectPairNames } from './deck-profiles.js';
 
 /** 期待勝率変換（シグモイド）の標準スケール（ライフ1枚 = 120点整合） */
 export const WIN_PROB_SCALE = 120;
@@ -56,6 +57,8 @@ function computeRawBeliefSummary(belief, engine, opp) {
     totalUnknownMain: 0,
     secondEvoByName: new Map(), // name -> { expectedCopies, bestDmg }
     forceSwapExpectedCopies: 0,
+    tokkouByDefColor: new Map(), // defColor -> expectedCopies of unseen holomem with tokkou vs defColor
+    cheerProbs: {},
   };
   if (!belief) return empty;
   try {
@@ -65,6 +68,7 @@ function computeRawBeliefSummary(belief, engine, opp) {
     let cheerWeighted = 0;
     let forceSwapExpectedCopies = 0;
     const secondEvoByName = new Map();
+    const tokkouByDefColor = new Map();
     const byNumber = pred.byNumber || {};
     for (const num of Object.keys(byNumber)) {
       const entry = byNumber[num];
@@ -81,16 +85,25 @@ function computeRawBeliefSummary(belief, engine, opp) {
         if (num === 'hBP01-108' || (card.supportText && FORCE_SWAP_RE.test(card.supportText))) {
           forceSwapExpectedCopies += entry.expectedCopies;
         }
-      } else if (entry.kind === 'holomen' && (entry.bloomLevel === '2nd' || card.bloomLevel === '2nd')) {
-        const dmg = maxArtDmg(card);
-        const names = [card.name, ...(card.nameAliases || [])].filter(Boolean);
-        for (const name of names) {
-          const prev = secondEvoByName.get(name);
-          if (prev) {
-            prev.expectedCopies += entry.expectedCopies;
-            if (dmg > prev.bestDmg) prev.bestDmg = dmg;
-          } else {
-            secondEvoByName.set(name, { expectedCopies: entry.expectedCopies, bestDmg: dmg });
+      } else if (entry.kind === 'holomen') {
+        for (const a of (card.arts || [])) {
+          for (const tk of (a.tokkou || [])) {
+            if (tk?.color && tk.color !== COLORLESS) {
+              tokkouByDefColor.set(tk.color, (tokkouByDefColor.get(tk.color) || 0) + entry.expectedCopies);
+            }
+          }
+        }
+        if (entry.bloomLevel === '2nd' || card.bloomLevel === '2nd') {
+          const dmg = maxArtDmg(card);
+          const names = [card.name, ...(card.nameAliases || [])].filter(Boolean);
+          for (const name of names) {
+            const prev = secondEvoByName.get(name);
+            if (prev) {
+              prev.expectedCopies += entry.expectedCopies;
+              if (dmg > prev.bestDmg) prev.bestDmg = dmg;
+            } else {
+              secondEvoByName.set(name, { expectedCopies: entry.expectedCopies, bestDmg: dmg });
+            }
           }
         }
       }
@@ -100,6 +113,8 @@ function computeRawBeliefSummary(belief, engine, opp) {
       totalUnknownMain: denom,
       secondEvoByName,
       forceSwapExpectedCopies,
+      tokkouByDefColor,
+      cheerProbs: pred.cheers?.probs ? { ...pred.cheers.probs } : {},
     };
   } catch {
     return empty;
@@ -390,11 +405,116 @@ function oshiResourceDelta(engine, p, pIdx) {
       // 短期2ドロー等に負けてSP必要値へ到達しない事態を防ぐ貯蓄カーブ（i=1:+8 → i=4:+23、累計+62）
       v += (3 + i * 5.0);
     }
+  } else if (!spSkill) {
+    // SP無しデッキ（FUWAMOCO等）: 通常推しスキルを回すためのホロパワー確保を評価
+    const normalSkill = (oshi.oshiSkills || []).find((sk) => !sk.sp);
+    if (normalSkill) {
+      const oshiCostNum = normalSkill.cost === 'X' ? 2 : Math.max(1, engine._effectiveOshiCost(normalSkill, pIdx));
+      const skipFn = odef?.oshiSkill?.aiSkip || odef?.oshiSkill?.ai?.aiSkip || odef?.ai?.aiSkip;
+      let skipped = false;
+      if (skipFn) {
+        try { skipped = !!(typeof skipFn === 'function' ? skipFn(engine, pIdx, normalSkill) : skipFn); } catch { skipped = false; }
+      }
+      const hpLen = p.holoPower?.length || 0;
+      const perHp = skipped ? 3 : 5;
+      v += Math.min(hpLen, oshiCostNum) * perHp;
+    }
   }
   // 追加ターン獲得済み（時間の典獄等）の即時価値（地平線外で取りこぼさないための安全評価）
   const extraTurns = (engine.state?.extraTurnQueue || []).filter((x) => x === pIdx).length;
   if (extraTurns > 0) v += extraTurns * 160;
   return v;
+}
+
+/**
+ * 公開情報と BeliefState だけから、防御側色 defColor に対する「未確認の特攻(+50)」上乗せ期待値を見積もる。
+ *   - 相手ステージの到達可能アーツで既に特攻一致がある場合は呼び出し元で 0 とすること（二重加算防止）
+ *   - 公開アーカイブ/既知手札に特攻一致カードがあれば確実に +50 警戒
+ *   - BeliefState の tokkouByDefColor 期待枚数が 2.0 以上なら +50、0.6未満（完全に別色の単色デッキ等）なら 0
+ *   - 非公開領域（opp.hand / opp.deck / life / cheerDeck）は一切参照しない
+ */
+export function estimateTokkouThreatAddon(engine, opp, oppIdx, defColor, opts = {}) {
+  if (!opp || !defColor || defColor === COLORLESS) return 0;
+  const viewerIdx = 1 - oppIdx;
+  const vk = engine.state?.knowledge?.viewers?.[viewerIdx] || null;
+  const lib = opts.cardLibrary || opts.belief?.lib || engine.cardLibrary || null;
+
+  const hasTokkouVs = (card) => !!card && card.kind === 'holomen'
+    && (card.arts || []).some((a) => (a.tokkou || []).some((tk) => tk?.color === defColor));
+
+  // 1) 公開領域（相手アーカイブ・確定判明済み相手手札）に特攻カードが既に見えている
+  if ((opp.archive || []).some(hasTokkouVs)) return 50;
+  for (const entry of (vk?.oppHandKnown || [])) {
+    if (hasTokkouVs(lookupKnownCard(entry?.cardNumber, lib))) return 50;
+  }
+
+  // 2) BeliefState の未公開カード分布から現実的に見積もる
+  const summary = opts.beliefSummary || buildBeliefThreatSummary(engine, oppIdx, opts);
+  if (summary?.tokkouByDefColor) {
+    const tokExp = summary.tokkouByDefColor.get(defColor) || 0;
+    if (tokExp >= 2.0) return 50;
+    if (tokExp >= 0.6) return Math.round(50 * ((tokExp - 0.5) / 2.5));
+    return 0;
+  }
+
+  // 3) フォールバック（Belief/CardLibrary 未指定の軽量テスト環境）: 公開色から単色判定
+  const pubColors = new Set();
+  const addColor = (col) => { if (col && col !== COLORLESS) pubColors.add(col); };
+  if (opp.oshi?.color) addColor(opp.oshi.color);
+  for (const col of opp.oshi?.colors || []) addColor(col);
+  for (const h of engine._stageHolomems(opp)) {
+    addColor(h.stack[0]?.color);
+    for (const c of h.cheers || []) addColor(c?.color);
+  }
+  for (const c of opp.archive || []) {
+    if (c?.kind === 'holomen' || c?.kind === 'cheer') addColor(c.color);
+  }
+  if (pubColors.size === 0) return 25;
+  if (pubColors.size === 1) return 0; // 単色公開かつアーカイブ等にも特攻未確認
+  return 25;
+}
+
+const _pairNamesCache = new Map();
+const PAIR_CACHE_MAX = 32;
+
+/**
+ * ペア/コア名称群（〈フワワ〉＆〈モココ〉等）のステージ同時共存評価。
+ * 非公開領域（player.deck / opp.hand / opp.deck）は一切覗かない。
+ */
+function pairCoexistenceDelta(engine, p, pIdx, isViewer) {
+  if (!p) return 0;
+  const stage = engine._stageHolomems(p);
+  if (stage.length === 0) return 0;
+  const cards = [];
+  for (const h of stage) {
+    for (const c of h.stack || []) cards.push(c);
+    for (const c of h.attachments || []) cards.push(c);
+  }
+  for (const c of p.archive || []) cards.push(c);
+  if (isViewer) {
+    for (const c of p.hand || []) cards.push(c);
+    const initDeck = engine._replayInfo?.decks?.[pIdx]?.deck;
+    if (Array.isArray(initDeck)) for (const c of initDeck) cards.push(c);
+  }
+  const nums = new Set();
+  for (const c of cards) if (c?.number) nums.add(c.number);
+  const key = (isViewer ? 'v' : 'o') + '|' + (p.oshi?.number || '') + '|' + [...nums].sort().join(',');
+  let pairNames = _pairNamesCache.get(key);
+  if (!pairNames) {
+    const prof = detectProfile(nums, p.oshi?.number || null);
+    pairNames = detectPairNames(cards, p.oshi || null, prof);
+    if (_pairNamesCache.size >= PAIR_CACHE_MAX) _pairNamesCache.clear();
+    _pairNamesCache.set(key, pairNames);
+  }
+  if (!pairNames || pairNames.length < 2) return 0;
+
+  let present = 0;
+  for (const nm of pairNames) {
+    if (stage.some((h) => engine._nameIs(h.stack[0], nm))) present++;
+  }
+  if (present === pairNames.length) return 26;
+  if (present === 0) return -30;
+  return -(pairNames.length - present) * 28;
 }
 
 /**
@@ -761,6 +881,9 @@ export function evaluateState(engine, idx, opts = {}) {
 
   // 5.2) BeliefState 相手脅威予測（2nd進化バースト・強制交代『じゃあ敵だね』警戒）
   parts.beliefThreat = beliefThreatDelta(engine, me, opp, idx, 1 - idx, evalOptsWithBelief);
+
+  // 5.3) ペア名称デッキ（2キャラ共存）の盤面共存ボーナス／片割れ絶滅ペナルティ
+  parts.pairCoexistence = pairCoexistenceDelta(engine, me, idx, true) - pairCoexistenceDelta(engine, opp, 1 - idx, false);
 
   // 5.5) デッキ切れレース (7.3.2.1): 山が薄いほど危険（自分は減点・相手は加点）
   parts.deckRace = deckOutRisk(me.deck.length) - deckOutRisk(opp.deck.length);

@@ -14,7 +14,7 @@
  * 公平性: 参照するのは自分のカード群のみ（自分のデッキリストは既知＝適法）。相手側は見ない。
  */
 
-import { detectProfile } from './deck-profiles.js';
+import { detectProfile, detectPairNames } from './deck-profiles.js';
 
 const COLORS = ['赤', '青', '黄', '緑', '紫', '白'];
 const PROBE_CHEERS = 6;
@@ -52,10 +52,12 @@ function bestPotential(engine, idx, card) {
   return { dmg: best, art: bestArt };
 }
 
-/** 自分の全カード（デッキリスト知識）からホロメンのユニーク一覧を集める */
+/** 自分の既知デッキ構成（静的初期リスト＋手札/アーカイブ/ステージ）からホロメンのユニーク一覧を集める。
+ *  ライブの p.deck 要素は一切覗かない（非チート厳守）。 */
 function ownHolomenPool(engine, idx) {
   const p = engine.state.players[idx];
-  const cards = [...p.deck, ...p.hand, ...p.archive];
+  const initDeck = engine._replayInfo?.decks?.[idx]?.deck || [];
+  const cards = [...initDeck, ...(p.hand || []), ...(p.archive || [])];
   for (const h of engine._stageHolomems(p)) cards.push(...h.stack);
   const seen = new Set();
   const out = [];
@@ -65,6 +67,18 @@ function ownHolomenPool(engine, idx) {
     out.push(c);
   }
   return out;
+}
+
+/** 自分の既知全カード一覧（静的初期リスト＋手札/アーカイブ/ステージ。p.deck は一切参照しない） */
+function ownKnownCards(engine, idx) {
+  const p = engine.state.players[idx];
+  const initDeck = engine._replayInfo?.decks?.[idx]?.deck || [];
+  const cards = [...initDeck, ...(p.hand || []), ...(p.archive || [])];
+  for (const h of engine._stageHolomems(p)) {
+    cards.push(...(h.stack || []));
+    cards.push(...(h.attachments || []));
+  }
+  return cards;
 }
 
 function computePlan(engine, idx) {
@@ -102,15 +116,11 @@ function computePlan(engine, idx) {
  */
 export function gamePlanOf(engine, idx) {
   const p = engine.state.players[idx];
-  if (!p) return { lines: [], profile: null };
-  // キャッシュキー = 自分のユニーク番号集合（構成は試合中不変。先読みの別エンジンでも同一キーになる）
-  // プロファイル判別はサポート等も見るため、番号は全カード種から集める
+  if (!p) return { lines: [], profile: null, pairNames: [] };
+  // キャッシュキー = 自分のユニーク番号集合（構成は試合中不変。p.deck は一切覗かず静的リスト＋公開/手札から集める）
+  const knownCards = ownKnownCards(engine, idx);
   const nums = new Set();
-  for (const c of [...p.deck, ...p.hand, ...p.archive]) if (c?.number) nums.add(c.number);
-  for (const h of engine._stageHolomems(p)) {
-    for (const c of h.stack) if (c?.number) nums.add(c.number);
-    for (const c of h.attachments) if (c?.number) nums.add(c.number);
-  }
+  for (const c of knownCards) if (c?.number) nums.add(c.number);
   const key = idx + '|' + (p.oshi?.number || '') + '|' + [...nums].sort().join(',');
   let plan = _cache.get(key);
   if (!plan) {
@@ -125,6 +135,7 @@ export function gamePlanOf(engine, idx) {
     } else {
       plan.profile = null;
     }
+    plan.pairNames = detectPairNames(knownCards, p.oshi || null, plan.profile);
     if (_cache.size >= CACHE_MAX) _cache.clear();
     _cache.set(key, plan);
   }

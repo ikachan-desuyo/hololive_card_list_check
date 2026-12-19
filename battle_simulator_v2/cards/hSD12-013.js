@@ -1,7 +1,31 @@
 /** モココ・アビスガード (hSD12-013) 赤・Debut・HP130 */
+function hasSafeSurplusDebut(engine, idx, excludeHolomem = null) {
+  const p = engine.state.players[idx];
+  const stage = engine._stageHolomems(p);
+  if (stage.length === 0 || !stage.every((e) => (e.stack[0].tags || []).includes('Advent'))) return false;
+  const backDebuts = (p.back || []).filter((h) => h && h !== excludeHolomem && engine._hasBloomLevel(h, 'Debut'));
+  if (backDebuts.length === 0) return false;
+  const needFuwawa = stage.some((x) => engine._nameIs(x.stack[0], 'フワワ・アビスガード'));
+  const needMococo = stage.some((x) => engine._nameIs(x.stack[0], 'モココ・アビスガード'));
+  return backDebuts.some((h) => {
+    if ((h.cheers || []).length > 0) return false;
+    const remain = stage.filter((x) => x !== h);
+    if (needFuwawa && !remain.some((x) => engine._nameIs(x.stack[0], 'フワワ・アビスガード'))) return false;
+    if (needMococo && !remain.some((x) => engine._nameIs(x.stack[0], 'モココ・アビスガード'))) return false;
+    return true;
+  });
+}
+
 export default {
   number: 'hSD12-013',
-  ai: { confirmValue: ({ engine, idx }) => (engine.state.players[idx].back.length >= 2 ? 12 : -5) },
+  ai: {
+    collabValue: ({ engine, idx, player, holomem }) => (
+      player.deck.length >= 2 && hasSafeSurplusDebut(engine, idx, holomem) ? 42 : 0
+    ),
+    confirmValue: ({ engine, idx, player }) => (
+      player.deck.length >= 2 && hasSafeSurplusDebut(engine, idx, null) ? 14 : -8
+    ),
+  },
   collabEffect: {
     name: 'ハッピー☆パピー -MOCOCO-',
     *run(ctx) {

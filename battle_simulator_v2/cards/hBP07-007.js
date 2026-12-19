@@ -8,6 +8,10 @@ const DEBUT_NENE = { kind: 'holomen', level: 'Debut', name: '桃鈴ねね' };
 
 export default {
   number: 'hBP07-007',
+  ai: {
+    cheerGain: ({ player }) => (!player.usedOshiSkillThisTurn && player.holoPower.length >= 2
+      && player.archive.some((c) => c.kind === 'cheer') ? 2 : 0),
+  },
   oshiSkill: {
     name: 'スーパーねぽらぼエナジー',
     aiSkip: (engine, idx) => {

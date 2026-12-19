@@ -5,6 +5,11 @@
  */
 export default {
   number: 'hBP08-007',
+  ai: {
+    cheerGain: ({ engine, player }) => (!player.usedSpOshiSkillThisGame && player.holoPower.length >= 1
+      && player.cheerDeck.length > 0 && player.center
+      && engine._nameIs(player.center.stack[0], '音乃瀬奏') && !player.center.rested ? 3 : 0),
+  },
   onEndOfTurnOshiSkill: {
     name: '奏でるメロディー',
     cost: 2,

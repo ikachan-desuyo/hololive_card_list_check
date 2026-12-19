@@ -14,9 +14,17 @@ export default {
         intent: 'cheerTarget',
       });
       if (!dest) return;
+      const selfPos = ctx.holomems('self').find((e) => e.holomem === h)?.pos;
       const picked = h.cheers.length === 2
         ? [...h.cheers]
-        : yield ctx.chooseCards({ cards: [...h.cheers], count: 2, title: '送るエール2枚を選択' });
+        : yield ctx.chooseCards({
+          cards: [...h.cheers],
+          count: 2,
+          title: '送るエール2枚を選択',
+          intent: 'cheerSource',
+          cheerSourcePos: selfPos ? h.cheers.map(() => selfPos) : undefined,
+          side: 'self',
+        });
       for (const cheer of picked || []) ctx.moveCheer(cheer, h, dest.holomem);
       const name = dest.holomem.stack[0].name;
       yield* ctx.recoverArchiveToHand({

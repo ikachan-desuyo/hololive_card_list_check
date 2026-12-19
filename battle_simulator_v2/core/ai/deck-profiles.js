@@ -22,6 +22,7 @@
  *   noCheerNames: エールを付けない名前（コストが払えない/付けても無駄なサブライン。ラムダック等）
  *   centerPreferNames: センターに優先して置く名前（持続アタッカー/推しステージスキルの発動条件。
  *                      FUWAMOCO=モココ（フワワの+50はコラボから合わせる）、ルイ系=鷹嶺ルイ（手札補充条件）等）
+ *   pairNames:    盤面に同時共存させるべきペア/コア名称群（片割れ絶滅を防止。未指定時はカードテキストから自動検出）
  *   notes:        人間向けメモ（挙動には影響しない）
  *
  * 各プロファイルの分析根拠はデッキ分析（2026-07-17 マルチエージェント。test_deck の構成＋cards/*.js の
@@ -64,6 +65,7 @@ export const PROFILES = [
       { names: ['フワワ・アビスガード', 'FUWAMOCO'], colors: ['赤', '青'] },
     ],
     keyCards: ['hBP08-039', 'hBP08-059', 'hBP03-050'],
+    pairNames: ['フワワ・アビスガード', 'モココ・アビスガード'],
     centerPreferNames: ['モココ・アビスガード'], // 持続枠=モココ（エール枚数スケール）。フワワの+50はコラボから合わせる
     supportHints: {
       // 思い出のドーナツショップ: 2ndが手札に揃っていない時のサーチ価値が高い（LIMITED枠の使い先）
@@ -132,6 +134,7 @@ export const PROFILES = [
       { names: ['パヴォリア・レイネ'], colors: ['緑'] },
       { names: ['アイラニ・イオフィフティーン'], colors: ['緑'] },
     ],
+    pairNames: ['パヴォリア・レイネ', 'アイラニ・イオフィフティーン'],
     keyCards: ['hBP02-023', 'hBP02-094'],
     notes: '孔雀の舞=ステージの「エール色数」×20。多色エールは色が重ならないよう散らす（色数評価は汎用スコアラのステージ色数パターンが担当）',
   },
@@ -165,6 +168,7 @@ export const PROFILES = [
       { names: ['鷹嶺ルイ'], colors: ['紫'] },
       { names: ['紫咲シオン'], colors: ['紫'] },
     ],
+    pairNames: ['鷹嶺ルイ', '紫咲シオン'],
     keyCards: ['hBP08-067', 'hBP08-109'],
     centerPreferNames: ['鷹嶺ルイ'], // 推しステージスキル（手札4枚補充）の発動条件=センターがルイ
     notes: '手札使い切り型。推しステージスキル（センタールイ＋コラボ有→ターン終了時4枚補充）が生命線＝毎ターンコラボ必須',
@@ -179,6 +183,7 @@ export const PROFILES = [
       { names: ['鷹嶺ルイ'], colors: ['紫'] },
       { names: ['ムーナ・ホシノヴァ'], colors: ['青'] },
     ],
+    pairNames: ['鷹嶺ルイ', 'ムーナ・ホシノヴァ'],
     keyCards: ['hBP08-067', 'hBP08-109'],
     centerPreferNames: ['鷹嶺ルイ'], // 推しステージスキル（手札4枚補充）の発動条件=センターがルイ
     notes: '紫はルイ集中・青はムーナ。コラボ常設（推しステージスキルの手札4枚補充条件）',
@@ -234,6 +239,7 @@ export const PROFILES = [
       { names: ['セシリア・イマーグリーン'], colors: ['緑'] },
       { names: ['ジジ・ムリン'], colors: ['黄'] },
     ],
+    pairNames: ['セシリア・イマーグリーン', 'ジジ・ムリン'],
     keyCards: ['hBP08-027', 'hBP08-107'],
     centerPreferNames: ['セシリア・イマーグリーン'], // 主砲シュトルムのセンター。黄ジジはバック/コラボ運用
     notes: 'お休み#Justiceが燃料（火力/回収/ドロー）。黄エール7枚はジジ(hBP07-086)専用に温存',
@@ -347,4 +353,122 @@ function _detect(PROFILES, numsSet, oshiNumber) {
     if (sig.filter((n) => numsSet.has(n)).length >= need) return pr;
   }
   return null;
+}
+
+/** カードテキスト群から 〈名称〉 参照を抽出する（重複除外） */
+function extractMentionedNames(card) {
+  if (!card) return [];
+  const texts = [];
+  if (card.oshiStageText) texts.push(card.oshiStageText);
+  for (const sk of card.oshiSkills || []) if (sk?.text) texts.push(sk.text);
+  if (card.supportText) texts.push(card.supportText);
+  for (const kw of card.keywords || []) if (kw?.text) texts.push(kw.text);
+  for (const a of card.arts || []) if (a?.text) texts.push(a.text);
+  const out = new Set();
+  const re = /〈([^〉]+)〉/g;
+  for (const t of texts) {
+    let m;
+    while ((m = re.exec(t)) !== null) {
+      const n = m[1].trim();
+      if (n && n.length <= 30) out.add(n);
+    }
+  }
+  return [...out];
+}
+
+/**
+ * デッキ内の公開/既知カード集合と推しカードから「盤面に同時共存すべきペア/コア名称群」を抽出する。
+ *   - 登録済みプロファイルに pairNames（または2ライン以上の lines）があればそれを最優先
+ *   - 未登録デッキでも、推しテキスト・サポートの複数名参照・ホロメン同士の相互名称参照から自動検出
+ * @param {Array<object>} cards プレイヤーの既知カード群（非公開領域の要素は渡さないこと）
+ * @param {object|null} oshiCard 推しホロメンカード
+ * @param {object|null} profile 検出済みプロファイル（任意）
+ * @returns {string[]}
+ */
+export function detectPairNames(cards = [], oshiCard = null, profile = null) {
+  if (profile?.pairNames?.length >= 2) return [...profile.pairNames];
+  if (profile?.lines?.length >= 2) {
+    const names = [...new Set(profile.lines.map((l) => l.names?.[0]).filter(Boolean))];
+    if (names.length >= 2) return names;
+  }
+
+  // 1) 推しホロメンが2人以上の別名称を参照している（例: FUWAMOCO推しステージスキル）
+  const oshiMentions = extractMentionedNames(oshiCard).filter((n) => n !== oshiCard?.name);
+  if (oshiMentions.length >= 2) {
+    return oshiMentions.slice(0, 3);
+  }
+
+  // 2) カード群のホロメン名称集合・別名マップを集める
+  const holomenNames = new Set();
+  const aliasMap = new Map(); // name -> Set(names including aliases)
+  for (const c of cards || []) {
+    if (!c || c.kind !== 'holomen' || !c.name) continue;
+    holomenNames.add(c.name);
+    const all = [c.name, ...(c.nameAliases || [])].filter(Boolean);
+    for (const n of all) {
+      let s = aliasMap.get(n);
+      if (!s) { s = new Set(); aliasMap.set(n, s); }
+      for (const a of all) s.add(a);
+    }
+  }
+  const sameLine = (a, b) => a === b || (aliasMap.get(a)?.has(b) ?? false);
+
+  // 3) 相互参照（X→Y かつ Y→X）または同一サポートカード内での2名同時参照をスコア化
+  const directed = new Map(); // "A->B" -> Set(cardNumbers)
+  const coRefScores = new Map(); // "A|B" -> weight
+  const seenNum = new Set();
+  const addCoRef = (a, b, w) => {
+    if (!a || !b || sameLine(a, b)) return;
+    const key = a < b ? `${a}|${b}` : `${b}|${a}`;
+    coRefScores.set(key, (coRefScores.get(key) || 0) + w);
+  };
+
+  for (const c of cards || []) {
+    if (!c || !c.number || seenNum.has(c.number)) continue;
+    seenNum.add(c.number);
+    const mentions = extractMentionedNames(c);
+    if (mentions.length === 0) continue;
+
+    if (c.kind === 'holomen' && c.name) {
+      for (const m of mentions) {
+        if (sameLine(c.name, m)) continue;
+        // エクストラ「〈X〉〈Y〉としても扱う」は同一カード別名宣言なので参照エッジではなく共存ペア候補にしない
+        if ((c.nameAliases || []).includes(m)) continue;
+        const ek = `${c.name}->${m}`;
+        let set = directed.get(ek);
+        if (!set) { set = new Set(); directed.set(ek, set); }
+        set.add(c.number);
+      }
+    } else if (c.kind === 'support' && mentions.length >= 2) {
+      const valid = mentions.filter((m) => holomenNames.has(m));
+      for (let i = 0; i < valid.length; i++) {
+        for (let j = i + 1; j < valid.length; j++) {
+          addCoRef(valid[i], valid[j], 2);
+        }
+      }
+    }
+  }
+
+  // 相互参照ペアを強検出
+  for (const [ek, srcNums] of directed.entries()) {
+    const [a, b] = ek.split('->');
+    const rev = directed.get(`${b}->${a}`);
+    if (rev && rev.size > 0 && srcNums.size > 0) {
+      // 片側だけでもデッキに存在すればOK（もう片方はまだ公開領域に出ていない可能性あり）
+      if (holomenNames.has(a) || holomenNames.has(b)) {
+        addCoRef(a, b, 3 + Math.min(2, srcNums.size + rev.size));
+      }
+    }
+  }
+
+  // 最強ペアを1組採用（閾値 >= 2 でソロデッキの偶発参照を除外）
+  let bestKey = null;
+  let bestScore = 0;
+  for (const [key, sc] of coRefScores.entries()) {
+    if (sc > bestScore) { bestScore = sc; bestKey = key; }
+  }
+  if (bestKey && bestScore >= 2) {
+    return bestKey.split('|');
+  }
+  return [];
 }

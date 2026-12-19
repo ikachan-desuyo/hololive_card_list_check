@@ -28,6 +28,7 @@ export default {
             side: 'self',
             filter: (e) => ctx.nameIs(e.top, 'フワワ・アビスガード'),
             title: 'エールを送る〈フワワ・アビスガード〉を選択',
+            intent: 'cheerTarget',
           });
         if (dest) ctx.sendCheerFromCheerDeckTop(dest.holomem);
       },

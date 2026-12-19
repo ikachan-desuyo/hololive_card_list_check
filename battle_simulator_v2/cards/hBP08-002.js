@@ -9,6 +9,11 @@ const RESTING_CECILIA = { rested: true, name: 'セシリア・イマーグリー
 
 export default {
   number: 'hBP08-002',
+  ai: {
+    cheerGain: ({ engine, player }) => (!player.usedOshiSkillThisTurn && player.holoPower.length >= 2
+      && player.cheerDeck.length > 0
+      && engine._stageHolomems(player).some((h) => h.rested && engine._nameIs(h.stack[0], 'セシリア・イマーグリーン')) ? 2 : 0),
+  },
   oshiStageSkill: {
     name: 'Justiceの古代自動人形',
     blocksReset: (holomem, engine) => nameIs(engine, holomem.stack[0], 'セシリア・イマーグリーン'),
