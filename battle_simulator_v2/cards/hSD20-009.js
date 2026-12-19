@@ -20,7 +20,7 @@ export default {
     },
   },
   ai: {
-    bloomValue: 12,
+    bloomValue: ({ engine, player, holomem }) => (player.deck.length > 0 && holomem && holomem.cheers.length >= 1 && engine._stageHolomems(player).filter((h) => (h.stack[0].tags || []).includes('アソビ★まわり隊！')).length >= 3 ? 12 : 0),
     confirmValue: ({ player }) => (player.deck.length >= 2 ? 1 : 0),
     roleTags: ['draw'],
     synergyWith: { tags: ['アソビ★まわり隊！'] },

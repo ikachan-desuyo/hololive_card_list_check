@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP08-055',
-  ai: { collabValue: () => 55, cheerGain: 1 },
+  ai: { collabValue: ({ engine, player }) => (player.archive.some((c) => c.kind === 'cheer') && engine._stageHolomems(player).some((h) => (h.stack[0].tags || []).includes('Advent')) ? 55 : 0), cheerGain: 1 },
   collabEffect: {
     name: 'FUWAMOCOとなら大丈夫',
     *run(ctx) {

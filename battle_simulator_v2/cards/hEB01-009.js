@@ -36,7 +36,7 @@ export default {
     },
   },
   ai: {
-    bloomValue: 16,
+    collabValue: ({ player }) => (player.deck.length > 0 ? 50 : 0),
     roleTags: ['search', 'recycle', 'draw'],
     synergyWith: { names: ['ときのそら'] },
   },

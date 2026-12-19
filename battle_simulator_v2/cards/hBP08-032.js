@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP08-032',
-  ai: { bloomValue: 55 },
+  ai: { bloomValue: ({ engine, player }) => (engine._stageHolomems(player).some((h) => engine._hasBloomLevel(h, '2nd') && (engine._nameIs(h.stack[0], 'クレイジー・オリー') || engine._nameIs(h.stack[0], 'アーニャ・メルフィッサ'))) ? 55 : 0) },
   bloomEffect: {
     name: '新しい旅へ',
     *run(ctx) {

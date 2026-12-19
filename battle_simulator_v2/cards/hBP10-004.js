@@ -9,6 +9,10 @@ export default {
   },
   oshiSkill: {
     cost: 3,
+    aiSkip(engine, idx) {
+      const col = engine.state.players[idx].collab;
+      return !col || !(col.stack[0].tags || []).includes('ReGLOSS');
+    },
     *run(ctx) {
       const col = ctx.player.collab;
       if (!col || !ctx.hasTag(col.stack[0], 'ReGLOSS')) return;

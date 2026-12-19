@@ -44,7 +44,7 @@ export default {
     },
   },
   ai: {
-    bloomValue: 18,
+    bloomValue: ({ engine, player }) => (player.archive.some((c) => engine._nameIs(c, '博衣こより')) ? 18 : 0),
     roleTags: ['recycle', 'draw'],
     synergyWith: { names: ['博衣こより', 'こよりの助手くん'], tags: ['こよラボ'] },
   },

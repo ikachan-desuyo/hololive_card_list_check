@@ -20,20 +20,34 @@
  */
 
 import { HeuristicAI } from './heuristic.js';
-import { WIN_PROB_SCALE } from './evaluate.js';
-import { reconstruct, runRollout } from './rollout.js';
+import { WIN_PROB_SCALE, buildBeliefThreatSummary } from './evaluate.js';
+import { reconstruct, runRollout, finishRollout } from './rollout.js';
 import { determinizeEngine, buildBeliefForViewer, hashInts } from './determinize.js';
-import { scoreOptions, isDevelopSupport, isFreePlaySupport } from './score.js';
+import {
+  scoreOptions,
+  isDevelopSupport,
+  isFreePlaySupport,
+  isNonLimitedLookSearchSupport,
+  isRefreshSupport,
+  scorePlaceDebut,
+  isOshiSkillSkipped,
+} from './score.js';
 import { gamePlanOf } from './gameplan.js';
 import { createRng } from '../rng.js';
 
-// 期待勝率が「ほぼ互角」とみなす差（この範囲内の候補はヒューリスティック事前評価で優劣を割る）
-const WIN_PROB_TIE_EPS = 0.025;
+// 期待勝率が「ほぼ互角」とみなす差（この範囲内のみ極小 prior タイブレークを使う）
+const WIN_PROB_TIE_EPS = 0.006;
+// リソース消費行動（oshiSkill / baton）が pass を上回るために必要な最小勝率改善幅
+const PASS_SAFETY_MARGIN = 0.005;
+// コラボ（次ターンお休み＋2面被弾リスク）が pass を上回るために必要な最小勝率改善幅
+const COLLAB_SAFETY_MARGIN = 0.015;
 // 生スコアベース比較用の互換定数
 const ROLLOUT_TIE_EPS = 30;
 // 通常系モードの微小ノイズ時、最善から大きく劣る手は避ける幅
 const NOISE_BAND_WIN_PROB = 0.12;
 // ブラウザ応答性確保のための既定時計取得
+const MAX_TREE_BRANCH_MAIN = 6;
+const MAX_TREE_BRANCH_EFFECT = 4;
 const nowMs = () => (typeof performance !== 'undefined' && typeof performance.now === 'function'
   ? performance.now()
   : Date.now());
@@ -50,6 +64,9 @@ export const AI_DIFFICULTIES = Object.freeze({
     samples: 0,
     turns: 0,
     sequentialHalving: false,
+    treeSearch: false,
+    lookaheadEffectChoice: false,
+    lookaheadLifeCheer: false,
     noiseTemperature: 22,
     maxTimeMs: 0,
   }),
@@ -63,8 +80,11 @@ export const AI_DIFFICULTIES = Object.freeze({
     samples: 4,
     turns: 2,
     sequentialHalving: false,
+    treeSearch: false,
+    lookaheadEffectChoice: false,
+    lookaheadLifeCheer: false,
     noiseTemperature: 0.03,
-    maxTimeMs: 800,
+    maxTimeMs: 500,
   }),
   hard: Object.freeze({
     id: 'hard',
@@ -76,8 +96,11 @@ export const AI_DIFFICULTIES = Object.freeze({
     samples: 10,
     turns: 2,
     sequentialHalving: false,
+    treeSearch: true,
+    lookaheadEffectChoice: true,
+    lookaheadLifeCheer: true,
     noiseTemperature: 0,
-    maxTimeMs: 1200,
+    maxTimeMs: 1000,
   }),
   master: Object.freeze({
     id: 'master',
@@ -89,8 +112,11 @@ export const AI_DIFFICULTIES = Object.freeze({
     samples: 20,
     turns: 3,
     sequentialHalving: true,
+    treeSearch: true,
+    lookaheadEffectChoice: true,
+    lookaheadLifeCheer: true,
     noiseTemperature: 0,
-    maxTimeMs: 1500,
+    maxTimeMs: 1400,
   }),
 });
 
@@ -135,26 +161,249 @@ function softmaxSelectWinProb(candidates, maxWinProb, temperature, rng) {
   return pool[pool.length - 1].id;
 }
 
-/** 統計配列から最善候補を選定（期待勝率優先 → 近接時は事前評価 prior → 生スコア） */
+/** リソース消費・不可逆系行動か（pass と勝率ほぼ同等なら pass を優先） */
+function isResourceCostOpt(opt) {
+  return !!opt && (opt.kind === 'oshiSkill' || opt.kind === 'baton' || opt.kind === 'collab');
+}
+
+/** 統計配列から最善候補を選定（winProb 平均最優先 → リソース消費の pass 優先 → 極小 prior タイブレーク） */
 function pickBestEntry(entries, useWinProb = true) {
   if (entries.length === 0) return null;
-  const eps = useWinProb ? WIN_PROB_TIE_EPS : ROLLOUT_TIE_EPS;
-  const metric = (e) => (useWinProb ? e.winProb : e.score);
-  const maxM = Math.max(...entries.map(metric));
-  if (!Number.isFinite(maxM)) return null;
+  if (!useWinProb) {
+    const maxM = Math.max(...entries.map((e) => e.score));
+    if (!Number.isFinite(maxM)) return null;
+    let best = null;
+    for (const e of entries) {
+      if (e.score < maxM - ROLLOUT_TIE_EPS) continue;
+      if (!best || e.prior > best.prior || (e.prior === best.prior && e.score > best.score)) best = e;
+    }
+    return best;
+  }
+
+  const maxWP = Math.max(...entries.map((e) => e.winProb));
+  if (!Number.isFinite(maxWP)) return null;
+
+  const passEntry = entries.find((e) => e.opt?.kind === 'pass' || e.id === 'pass');
+  // pass に対して実質勝率改善が無いリソース消費行動（oshiSkill/baton/collab）を抑制
+  const eligible = passEntry
+    ? entries.filter((e) => {
+      if (e === passEntry) return true;
+      if (e.opt?.kind === 'collab') {
+        const margin = (Number.isFinite(e.prior) && e.prior < 0) ? COLLAB_SAFETY_MARGIN : PASS_SAFETY_MARGIN;
+        if (e.winProb <= passEntry.winProb + margin) return false;
+      } else if (isResourceCostOpt(e.opt) && e.winProb <= passEntry.winProb + PASS_SAFETY_MARGIN) {
+        return false;
+      }
+      return true;
+    })
+    : entries;
+  const pool = eligible.length > 0 ? eligible : entries;
+  const poolMaxWP = Math.max(...pool.map((e) => e.winProb));
+  const tied = pool.filter((e) => e.winProb >= poolMaxWP - WIN_PROB_TIE_EPS);
+
   let best = null;
-  for (const e of entries) {
-    if (metric(e) < maxM - eps) continue;
-    if (
-      !best
-      || e.prior > best.prior
-      || (e.prior === best.prior && metric(e) > metric(best))
-      || (e.prior === best.prior && metric(e) === metric(best) && e.score > best.score)
-    ) {
+  let bestKey = -Infinity;
+  for (const e of tied) {
+    const priorTie = Math.tanh((Number.isFinite(e.prior) ? e.prior : 0) / 120) * 0.002;
+    const key = e.winProb + priorTie;
+    if (!best || key > bestKey || (key === bestKey && e.score > best.score)) {
       best = e;
+      bestKey = key;
     }
   }
   return best;
+}
+
+/**
+ * 同一メインステップ内の厳密なプレイ順序ショートカット（完全フェア・自情報のみ）:
+ *   1. 山札圧縮・展開サポート（isDevelopSupport: ふつうのパソコン, フレンドリーパソコン 等）
+ *   2. 安全な Debut place（先頭固定ではなく scorePlaceDebut が最大の Debut を優先）
+ *   3. 非LIMITEDの山札上確認・サーチ（サブパソコン 等 — 純ドローより先に当たりを抜く）
+ *   4. 純ドロー系サポート（isFreePlaySupport: 春先のどか 等 — 圧縮後に引く）
+ */
+function findGreedyMainShortcut(engine, playerIdx, cands) {
+  const me = engine.state.players[playerIdx];
+  if (!me || !Array.isArray(cands) || cands.length === 0) return null;
+  const stageCount = engine._stageCount(me);
+
+  // 1) 山札圧縮・展開サポート
+  const devCands = cands.filter((o) => {
+    if (o.kind !== 'support') return false;
+    const c = me.hand[o.handIndex];
+    if (!c || !isDevelopSupport(engine, c)) return false;
+    if (me.deck.length <= 4 || stageCount >= 6) return false;
+    // 手札戻しを伴う展開札（フレンドリーパソコン等）は手札が2枚以下の時に切り札を誤破棄しないよう通常探索へ
+    if (/デッキの下に戻/.test(c.supportText || '') && me.hand.length <= 2) return false;
+    return true;
+  });
+  if (devCands.length > 0) {
+    if (devCands.length === 1) return devCands[0].id;
+    let sc = {};
+    try { sc = scoreOptions(engine, playerIdx, { type: 'main', options: devCands }) || {}; } catch { sc = {}; }
+    devCands.sort((a, b) => (sc[b.id] ?? 0) - (sc[a.id] ?? 0));
+    return devCands[0].id;
+  }
+
+  // 2) 安全な Debut place（scorePlaceDebut 最大のものから配置）
+  const placeCands = cands.filter((o) => o.kind === 'place');
+  if (placeCands.length > 0 && stageCount < 6) {
+    let bestOpt = placeCands[0];
+    let bestSc = scorePlaceDebut(engine, playerIdx, me.hand[bestOpt.handIndex]);
+    for (let i = 1; i < placeCands.length; i++) {
+      const s = scorePlaceDebut(engine, playerIdx, me.hand[placeCands[i].handIndex]);
+      if (s > bestSc) { bestSc = s; bestOpt = placeCands[i]; }
+    }
+    return bestOpt.id;
+  }
+
+  // 3) 非LIMITEDの山札上確認・サーチ系（サブパソコン等）
+  if (me.deck.length > 8) {
+    const lookCands = cands.filter((o) => {
+      if (o.kind !== 'support') return false;
+      const c = me.hand[o.handIndex];
+      return c && isNonLimitedLookSearchSupport(engine, c);
+    });
+    if (lookCands.length > 0) {
+      let sc = {};
+      try { sc = scoreOptions(engine, playerIdx, { type: 'main', options: lookCands }) || {}; } catch { sc = {}; }
+      const good = lookCands.filter((o) => (sc[o.id] ?? 0) > 6);
+      if (good.length > 0) {
+        good.sort((a, b) => (sc[b.id] ?? 0) - (sc[a.id] ?? 0));
+        return good[0].id;
+      }
+    }
+
+    // 4) 純ドロー系サポート（春先のどか等 — 圧縮・確認後に引く。他LIMITED戦術札があれば先読みへ委ねる）
+    const hasTacticalLimited = cands.some((o) => o.kind === 'support' && me.hand[o.handIndex]?.limited
+      && !isFreePlaySupport(engine, me.hand[o.handIndex]));
+    const freeDrawCands = cands.filter((o) => {
+      if (o.kind !== 'support') return false;
+      const c = me.hand[o.handIndex];
+      if (!c || !isFreePlaySupport(engine, c)) return false;
+      if (c.limited && hasTacticalLimited) return false;
+      return true;
+    });
+    if (freeDrawCands.length > 0) {
+      let sc = {};
+      try { sc = scoreOptions(engine, playerIdx, { type: 'main', options: freeDrawCands }) || {}; } catch { sc = {}; }
+      const good = freeDrawCands.filter((o) => (sc[o.id] ?? 0) > 6);
+      if (good.length > 0) {
+        good.sort((a, b) => (sc[b.id] ?? 0) - (sc[a.id] ?? 0));
+        return good[0].id;
+      }
+    }
+  }
+  return null;
+}
+
+/** 勝敗を左右する effectChoice か（実質1択・同種カードのみなら 0ms 即決スキップ） */
+function shouldLookaheadEffectChoice(pending) {
+  const req = pending?.request || {};
+  const opts = pending?.options || [];
+  if (opts.length < 2) return false;
+  if (req.kind === 'chooseHolomem') {
+    const distinct = new Set();
+    for (const o of opts) {
+      if (!o.value) { distinct.add('__skip__'); continue; }
+      const h = o.value.holomem;
+      const pos = o.value.pos;
+      distinct.add(`${o.side || 'self'}:${pos?.zone || ''}:${pos?.index ?? ''}:${h?.stack?.[0]?.number || ''}`);
+    }
+    return distinct.size >= 2;
+  }
+  if (req.kind === 'chooseCard' || req.kind === 'chooseCards') {
+    if (req.kind === 'chooseCards' && (pending.multiSelect?.selected?.length || 0) > 0) return false;
+    const distinctNums = new Set();
+    for (const o of opts) {
+      if (o.confirm || o.id === 'skip' || (!o.card && !o.value)) continue;
+      const num = o.card?.number || o.value?.number;
+      if (num) distinctNums.add(num);
+    }
+    return distinctNums.size >= 2;
+  }
+  return false;
+}
+
+/** chooseCard / chooseCards の同種カード番号を最高スコア1枚へ重複排除 */
+function dedupeChoiceOptions(pending, hscores) {
+  const req = pending?.request || {};
+  const opts = pending?.options || [];
+  if (req.kind !== 'chooseCard' && req.kind !== 'chooseCards') return opts;
+  const bestByNum = new Map();
+  const out = [];
+  for (const o of opts) {
+    if (o.confirm) continue;
+    if (o.id === 'skip' || (!o.card && !o.value)) {
+      if (Number.isFinite(hscores[o.id])) out.push(o);
+      continue;
+    }
+    if (!Number.isFinite(hscores[o.id]) || hscores[o.id] < -1e6) continue;
+    const num = o.card?.number || o.value?.number || o.id;
+    const prev = bestByNum.get(num);
+    if (!prev || (hscores[o.id] ?? 0) > (hscores[prev.id] ?? 0)) {
+      bestByNum.set(num, o);
+    }
+  }
+  return [...bestByNum.values(), ...out];
+}
+
+/** 決定ノードの候補を事前評価で枝刈り（pass/done と非スキップ oshiSkill はなるべく残す） */
+function filterAndCapOptions(engine, playerIdx, pending, hscores, maxBranch) {
+  const cands = pending.options || [];
+  let filtered = cands;
+  if (pending.type === 'main') {
+    const s = engine.state;
+    const me = s.players[playerIdx];
+    const hasPass = cands.some((o) => o.kind === 'pass' || o.id === 'pass');
+    const hasNonNegAlt = hasPass || cands.some((o) => (hscores[o.id] ?? -Infinity) >= 0);
+    const hasBetterBeforeRefresh = cands.some((o) => o.kind !== 'pass' && o.kind !== 'support'
+      ? (o.kind === 'supportAttach' && (hscores[o.id] ?? 0) > 0)
+      : (o.kind === 'support' && !isRefreshSupport(me.hand[o.handIndex]) && (hscores[o.id] ?? 0) > 0));
+    filtered = cands.filter((o) => {
+      if (o.kind === 'baton' && (hscores[o.id] ?? 0) < 0) return false;
+      // aiSkip 済み、または SP 温存等で負スコアを付けられた通常推しスキルを枝刈り（pass 等の0以上の手がある場合）
+      if (hasNonNegAlt && o.kind === 'oshiSkill' && (isOshiSkillSkipped(engine, playerIdx, o.skillIndex) || (hscores[o.id] ?? 0) < 0)) return false;
+      // 危険・無価値コラボとしてヒューリスティックが明確に拒否した手を枝刈り（pass 等の0以上の手がある場合）
+      if (hasNonNegAlt && o.kind === 'collab' && (hscores[o.id] ?? 0) <= -10) return false;
+      // 手札に先に使える展開/装着札がある間は、リフレッシュ系(マネちゃん等)を枝刈りして厳密に後回し
+      if (hasBetterBeforeRefresh && o.kind === 'support'
+        && isRefreshSupport(me.hand[o.handIndex]) && (hscores[o.id] ?? 0) < 0) {
+        return false;
+      }
+      return true;
+    });
+    if (filtered.length === 0) filtered = cands;
+  } else if (pending.type === 'attachCheer') {
+    const noCheer = gamePlanOf(engine, playerIdx).profile?.noCheerNames;
+    if (noCheer?.length) {
+      const me = engine.state.players[playerIdx];
+      const f = cands.filter((o) => {
+        const h = o.pos ? engine._holomemAt(me, o.pos) : null;
+        return !h || !noCheer.includes(h.stack[0].name);
+      });
+      if (f.length > 0) filtered = f;
+    }
+  } else if (pending.type === 'effectChoice') {
+    filtered = dedupeChoiceOptions(pending, hscores);
+    // 安全な選択肢（スコア >= 0: no/pass/お休みバック等）がある時は明白な悪手（< -5）を先読み候補から除外
+    if (filtered.some((o) => Number.isFinite(hscores[o.id]) && hscores[o.id] >= 0)) {
+      const safe = filtered.filter((o) => (hscores[o.id] ?? 0) >= -5);
+      if (safe.length > 0) filtered = safe;
+    }
+    if (filtered.length === 0) filtered = cands;
+  }
+
+  if (maxBranch <= 0 || filtered.length <= maxBranch) return filtered;
+
+  const mustKeep = [];
+  const rest = [];
+  for (const o of filtered) {
+    if (o.kind === 'pass' || o.id === 'pass' || o.id === 'done') mustKeep.push(o);
+    else rest.push(o);
+  }
+  rest.sort((a, b) => (hscores[b.id] ?? -Infinity) - (hscores[a.id] ?? -Infinity));
+  const room = Math.max(1, maxBranch - mustKeep.length);
+  return [...rest.slice(0, room), ...mustKeep];
 }
 
 export class LookaheadAI {
@@ -180,6 +429,15 @@ export class LookaheadAI {
     this.sequentialHalving = opts.sequentialHalving != null
       ? !!opts.sequentialHalving
       : (preset ? preset.sequentialHalving : false);
+    this.treeSearch = opts.treeSearch != null
+      ? !!opts.treeSearch
+      : (preset ? !!preset.treeSearch : false);
+    this.lookaheadEffectChoice = opts.lookaheadEffectChoice != null
+      ? !!opts.lookaheadEffectChoice
+      : (preset ? !!preset.lookaheadEffectChoice : false);
+    this.lookaheadLifeCheer = opts.lookaheadLifeCheer != null
+      ? !!opts.lookaheadLifeCheer
+      : (preset ? !!preset.lookaheadLifeCheer : false);
     this.noiseTemperature = Math.max(0, Number(opts.noiseTemperature ?? (preset ? preset.noiseTemperature : 0)) || 0);
     this.maxTimeMs = Math.max(0, Number(opts.maxTimeMs ?? (preset ? preset.maxTimeMs : 0)) || 0);
     this.winProbScale = opts.winProbScale ?? WIN_PROB_SCALE;
@@ -224,7 +482,10 @@ export class LookaheadAI {
   /** 決定ポイント固有の決定論シード（engine.rng に一切依存しない） */
   _decisionSeed(engine, pending) {
     const s = engine.state;
-    const typeTag = pending.type === 'main' ? 1 : pending.type === 'performance' ? 2 : 3;
+    const typeTag = pending.type === 'main' ? 1
+      : pending.type === 'performance' ? 2
+        : pending.type === 'attachCheer' ? 3
+          : pending.type === 'attachLifeCheer' ? 4 : 5;
     return hashInts(
       this.baseSeed,
       this.playerIdx,
@@ -235,14 +496,227 @@ export class LookaheadAI {
     );
   }
 
+  /**
+   * 同期ワールド CRN 多段木探索（hard / master）。
+   *   - 根(depth=0)は全候補を同一決定化ワールド群(CRN)で厳密に平均比較（ワールド偏りゼロ）
+   *   - 自ターンの後続手(depth=1: 効果選択・次メイン手・アーツ選択)は上位2〜3候補を枝分かれさせ、
+   *     自分の選択なので「平均」ではなく「最大値(Max)」をバックアップする（弱候補探索による希釈を防止）
+   *   - ジェネレータ中断中の sim は決して clone() せず、baseWorld.clone() から短い手列を再生する
+   */
+  _chooseWithTreeSearch(engine, pending, pool, hscores, belief, lib, evalOpts, decisionSeed, startMs) {
+    const isMaster = this.difficulty === 'master';
+    const maxWorlds = Math.min(this.samples, isMaster ? 12 : 8);
+    const subBranchCap = isMaster ? 3 : 2;
+    const rolloutMoveCap = Math.min(this.maxRolloutMoves, isMaster ? 60 : 55);
+    const useHalving = this.sequentialHalving && pool.length >= 4 && maxWorlds >= 6;
+    const stage1Worlds = useHalving ? Math.max(3, Math.floor(maxWorlds / 2)) : maxWorlds;
+
+    const stats = new Map();
+    for (const opt of pool) {
+      stats.set(opt.id, {
+        opt,
+        id: opt.id,
+        prior: Number.isFinite(hscores[opt.id]) ? hscores[opt.id] : 0,
+        winProbSum: 0,
+        scoreSum: 0,
+        count: 0,
+      });
+    }
+
+    const advancePrefix = (sim, optId, maxAuto = 6) => {
+      let prevTP = sim.state.turnPlayer;
+      let transitions = 0;
+      try { sim.apply(optId); } catch { return null; }
+      let autoSteps = 0;
+      while (sim.state.phase !== 'ended' && sim.state.pending && autoSteps < maxAuto) {
+        if (sim.state.turnPlayer !== prevTP) {
+          prevTP = sim.state.turnPlayer;
+          transitions++;
+          break;
+        }
+        const pd = sim.state.pending;
+        if (pd.player == null || pd.options.length === 1) {
+          try { sim.apply(pd.options[0].id); } catch { break; }
+          autoSteps++;
+          continue;
+        }
+        if (pd.player !== this.playerIdx) break;
+        if (pd.type === 'main') {
+          const scId = findGreedyMainShortcut(sim, this.playerIdx, pd.options);
+          if (scId != null) {
+            try { sim.apply(scId); } catch { break; }
+            autoSteps++;
+            continue;
+          }
+        }
+        break;
+      }
+      return { prevTP, transitions };
+    };
+
+    const isSubBranchable = (pd) => {
+      if (!pd || pd.player !== this.playerIdx || pd.options.length <= 1) return false;
+      if (pd.type === 'effectChoice') return this.lookaheadEffectChoice && shouldLookaheadEffectChoice(pd);
+      return pd.type === 'main' || pd.type === 'performance' || pd.type === 'attachCheer';
+    };
+
+    const evaluateRootInWorld = (baseWorld, wIdx, optId) => {
+      const simSeed = hashInts(decisionSeed, wIdx, 0xc2b2ae35);
+      const rolloutSeed = hashInts(decisionSeed, wIdx, 0x85ebca6b);
+
+      const probe = baseWorld.clone();
+      probe.rng = createRng(simSeed);
+      probe._replayInfo = null;
+      const st = advancePrefix(probe, optId);
+      if (!st) return { winProb: -Infinity, score: -Infinity };
+
+      const pd = probe.state.pending;
+      const canBranchSub = probe.state.phase !== 'ended'
+        && probe.state.turnPlayer === this.playerIdx
+        && st.transitions === 0
+        && isSubBranchable(pd);
+
+      if (!canBranchSub) {
+        return finishRollout(probe, this.playerIdx, {
+          turns: this.turns,
+          initialTransitions: st.transitions,
+          prevTurnPlayer: st.prevTP,
+          maxRolloutMoves: rolloutMoveCap,
+          rng: wIdx > 0 ? createRng(rolloutSeed) : null,
+          winProbScale: this.winProbScale,
+          evalOpts,
+        });
+      }
+
+      let subScores = {};
+      try { subScores = scoreOptions(probe, this.playerIdx, pd) || {}; } catch { subScores = {}; }
+      const subOpts = filterAndCapOptions(probe, this.playerIdx, pd, subScores, subBranchCap);
+      if (subOpts.length <= 1) {
+        if (subOpts.length === 1) {
+          try { probe.apply(subOpts[0].id); } catch { /* fall through */ }
+        }
+        return finishRollout(probe, this.playerIdx, {
+          turns: this.turns,
+          initialTransitions: st.transitions,
+          prevTurnPlayer: st.prevTP,
+          maxRolloutMoves: rolloutMoveCap,
+          rng: wIdx > 0 ? createRng(rolloutSeed) : null,
+          winProbScale: this.winProbScale,
+          evalOpts,
+        });
+      }
+
+      // 自ターン後続手は上位 subBranchCap 候補を同一ベースワールドから再構築して比較し MAX を採る
+      let bestRes = { winProb: -Infinity, score: -Infinity };
+      for (const sub of subOpts) {
+        const subSim = baseWorld.clone();
+        subSim.rng = createRng(simSeed);
+        subSim._replayInfo = null;
+        const subSt = advancePrefix(subSim, optId);
+        if (!subSt || !subSim.state.pending?.options?.some((o) => o.id === sub.id)) continue;
+        let subPrevTP = subSt.prevTP;
+        let subTrans = subSt.transitions;
+        try { subSim.apply(sub.id); } catch { continue; }
+        if (subSim.state.turnPlayer !== subPrevTP) {
+          subPrevTP = subSim.state.turnPlayer;
+          subTrans++;
+        }
+        const r = finishRollout(subSim, this.playerIdx, {
+          turns: this.turns,
+          initialTransitions: subTrans,
+          prevTurnPlayer: subPrevTP,
+          maxRolloutMoves: rolloutMoveCap,
+          rng: wIdx > 0 ? createRng(rolloutSeed) : null,
+          winProbScale: this.winProbScale,
+          evalOpts,
+        });
+        if (Number.isFinite(r.winProb) && (
+          r.winProb > bestRes.winProb
+          || (r.winProb === bestRes.winProb && r.score > bestRes.score)
+        )) {
+          bestRes = r;
+        }
+      }
+      return bestRes;
+    };
+
+    const runRound = (list, wIdx) => {
+      const worldSeed = hashInts(decisionSeed, wIdx, 0x9e3779b9);
+      const baseWorld = determinizeEngine(engine, this.playerIdx, {
+        belief,
+        cardLibrary: lib,
+        rng: createRng(worldSeed),
+        useKnowledge: this.useKnowledge,
+      });
+      for (const st of list) {
+        const r = evaluateRootInWorld(baseWorld, wIdx, st.id);
+        if (Number.isFinite(r.winProb) && Number.isFinite(r.score)) {
+          st.winProbSum += r.winProb;
+          st.scoreSum += r.score;
+          st.count += 1;
+        }
+      }
+    };
+
+    const toEntries = (list) => list.map((st) => ({
+      opt: st.opt,
+      id: st.id,
+      prior: st.prior,
+      count: st.count,
+      winProb: st.count > 0 ? st.winProbSum / st.count : -Infinity,
+      score: st.count > 0 ? st.scoreSum / st.count : -Infinity,
+    }));
+
+    let activeList = pool.map((o) => stats.get(o.id));
+    let completed = 0;
+    for (let w = 0; w < stage1Worlds; w++) {
+      if (w > 0 && this.maxTimeMs > 0 && (nowMs() - startMs) >= this.maxTimeMs) break;
+      runRound(activeList, w);
+      completed = w + 1;
+    }
+
+    if (useHalving && completed >= stage1Worlds && completed < maxWorlds) {
+      const ranked = toEntries(activeList).sort((a, b) => (b.winProb - a.winProb) || (b.prior - a.prior));
+      const keepCount = Math.max(2, Math.ceil(activeList.length / 2));
+      const keepIds = new Set(ranked.slice(0, keepCount).map((e) => e.id));
+      // 安全マージン比較のため pass があれば残す
+      for (const st of activeList) {
+        if (st.opt?.kind === 'pass' || st.id === 'pass') keepIds.add(st.id);
+      }
+      activeList = activeList.filter((st) => keepIds.has(st.id));
+
+      for (let w = completed; w < maxWorlds; w++) {
+        if (this.maxTimeMs > 0 && (nowMs() - startMs) >= this.maxTimeMs) break;
+        runRound(activeList, w);
+      }
+    }
+
+    const entries = toEntries(activeList).filter((e) => e.count > 0);
+    if (entries.length === 0) return this.fallback.choose(engine);
+
+    if (this.noiseTemperature > 0 && this.useWinProb) {
+      const maxWP = Math.max(...entries.map((e) => e.winProb));
+      if (Number.isFinite(maxWP)) {
+        const noiseRng = createRng(hashInts(decisionSeed, 0x27d4eb2d));
+        const picked = softmaxSelectWinProb(entries, maxWP, this.noiseTemperature, noiseRng);
+        if (picked != null) return picked;
+      }
+    }
+
+    const best = pickBestEntry(entries, this.useWinProb);
+    return (best && pool.some((o) => o.id === best.id)) ? best.id : this.fallback.choose(engine);
+  }
+
   choose(engine) {
     const s = engine.state;
     const pending = s.pending;
     if (!pending) return null;
     if (this._easyOnly) return this.fallback.choose(engine);
 
-    const isLookaheadStep = (pending.type === 'main' || pending.type === 'performance' || pending.type === 'attachCheer')
-      && pending.player === this.playerIdx;
+    const isCoreStep = pending.type === 'main' || pending.type === 'performance' || pending.type === 'attachCheer';
+    const isLifeCheerStep = pending.type === 'attachLifeCheer' && this.lookaheadLifeCheer;
+    const isEffectChoiceStep = pending.type === 'effectChoice' && this.lookaheadEffectChoice && shouldLookaheadEffectChoice(pending);
+    const isLookaheadStep = (isCoreStep || isLifeCheerStep || isEffectChoiceStep) && pending.player === this.playerIdx;
     if (!isLookaheadStep) {
       return this.fallback.choose(engine);
     }
@@ -251,53 +725,48 @@ export class LookaheadAI {
     if (!cands || cands.length === 0) return null;
     if (cands.length === 1) return cands[0].id;
 
-    // 無条件で正しい発展手（自分の手札・山札枚数のみ参照＝完全フェア）
+    // 厳密なプレイ順序の無条件発展手（完全フェア・自情報のみ）
     if (pending.type === 'main') {
-      const me = s.players[this.playerIdx];
-      const hasTacticalLimited = cands.some((o) => o.kind === 'support' && me.hand[o.handIndex]?.limited
-        && !isFreePlaySupport(engine, me.hand[o.handIndex]));
-      const freeDraw = cands.find((o) => {
-        if (o.kind !== 'support') return false;
-        const c = me.hand[o.handIndex];
-        if (!c || !isFreePlaySupport(engine, c)) return false;
-        if (c.limited && hasTacticalLimited) return false;
-        return true;
-      });
-      if (freeDraw && me.deck.length > 8) return freeDraw.id;
-      const devSup = cands.find((o) => o.kind === 'support' && me.hand[o.handIndex] && isDevelopSupport(engine, me.hand[o.handIndex]));
-      if (devSup) return devSup.id;
-      const place = cands.find((o) => o.kind === 'place');
-      if (place) return place.id;
+      const shortcutId = findGreedyMainShortcut(engine, this.playerIdx, cands);
+      if (shortcutId != null) return shortcutId;
     }
 
     // 事前評価 prior（フェア版 scoreOptions）
     let hscores = {};
     try { hscores = scoreOptions(engine, this.playerIdx, pending) || {}; } catch { hscores = {}; }
 
-    let pool = cands;
-    if (pending.type === 'main') {
-      const filtered = cands.filter((o) => !(o.kind === 'baton' && (hscores[o.id] ?? 0) < 0));
-      if (filtered.length > 0) pool = filtered;
-    }
-    if (pending.type === 'attachCheer') {
-      const noCheer = gamePlanOf(engine, this.playerIdx).profile?.noCheerNames;
-      if (noCheer?.length) {
-        const me = s.players[this.playerIdx];
-        const filtered = cands.filter((o) => {
-          const h = o.pos ? engine._holomemAt(me, o.pos) : null;
-          return !h || !noCheer.includes(h.stack[0].name);
-        });
-        if (filtered.length > 0) pool = filtered;
-      }
-    }
+    const isResumeStep = isLifeCheerStep || isEffectChoiceStep || !!pending.resume;
+    const cap = isEffectChoiceStep || isLifeCheerStep
+      ? (this.difficulty === 'master' ? 4 : 3)
+      : (this.treeSearch ? (this.difficulty === 'master' ? 10 : 8) : 0);
+    const pool = filterAndCapOptions(engine, this.playerIdx, pending, hscores, cap);
+    if (pool.length === 0) return this.fallback.choose(engine);
     if (pool.length === 1) return pool[0].id;
 
-    // 決定化用 BeliefState を決定ポイント先頭で1回だけ同期
+    // 決定化用 BeliefState と軽量相手脅威サマリを決定ポイント先頭で1回だけ同期・前計算
     const belief = this.determinize ? this._resolveBelief(engine) : null;
     const lib = this.cardLibrary || engine.cardLibrary || null;
-    const evalOpts = { belief, cardLibrary: lib, useBelief: this.useBelief };
+    const beliefSummary = (this.useBelief && (belief || lib))
+      ? buildBeliefThreatSummary(engine, 1 - this.playerIdx, { belief, cardLibrary: lib, useBelief: this.useBelief })
+      : null;
+    const evalOpts = { belief, beliefSummary, cardLibrary: lib, useBelief: this.useBelief };
     const decisionSeed = this._decisionSeed(engine, pending);
     const startMs = this.maxTimeMs > 0 ? nowMs() : 0;
+
+    // hard / master: 多段単一観測者 ISMCTS (PUCT) で連続手・効果選択・アーツを深掘り
+    if (this.treeSearch && this.determinize && !isResumeStep && isCoreStep) {
+      const picked = this._chooseWithTreeSearch(engine, pending, pool, hscores, belief, lib, evalOpts, decisionSeed, startMs);
+      return cands.some((o) => o.id === picked) ? picked : this.fallback.choose(engine);
+    }
+
+    // attachLifeCheer / effectChoice 用の軽量サブバジェット
+    const effSamples = isResumeStep
+      ? Math.min(this.samples, this.difficulty === 'master' ? 5 : 3)
+      : this.samples;
+    const effTurns = isResumeStep ? Math.min(this.turns, 2) : this.turns;
+    const effMaxTimeMs = isResumeStep && this.maxTimeMs > 0
+      ? Math.min(this.maxTimeMs, this.difficulty === 'master' ? 400 : 250)
+      : this.maxTimeMs;
 
     // 各候補の集計器
     const stats = new Map();
@@ -312,8 +781,8 @@ export class LookaheadAI {
       });
     }
 
-    const useHalving = this.sequentialHalving && pool.length >= 3 && this.samples >= 4;
-    const stage1Samples = useHalving ? Math.max(2, Math.floor(this.samples / 2)) : this.samples;
+    const useHalving = this.sequentialHalving && !isResumeStep && pool.length >= 3 && effSamples >= 4;
+    const stage1Samples = useHalving ? Math.max(2, Math.floor(effSamples / 2)) : effSamples;
 
     // 1標本 k を指定候補リスト全件に同一ベースワールド（CRN）で実行
     const runSampleRound = (targetList, k) => {
@@ -330,7 +799,7 @@ export class LookaheadAI {
       }
       const rolloutSeedBase = hashInts(decisionSeed, k, 0x85ebca6b);
       const simRngSeed = hashInts(decisionSeed, k, 0xc2b2ae35);
-      const useStochasticRollout = this.samples > 1 && k > 0;
+      const useStochasticRollout = effSamples > 1 && k > 0;
 
       for (const st of targetList) {
         let sim;
@@ -350,7 +819,7 @@ export class LookaheadAI {
         }
 
         const res = runRollout(sim, this.playerIdx, st.id, {
-          turns: this.turns,
+          turns: effTurns,
           maxRolloutMoves: this.maxRolloutMoves,
           rng: useStochasticRollout ? createRng(rolloutSeedBase) : null,
           winProbScale: this.winProbScale,
@@ -366,6 +835,7 @@ export class LookaheadAI {
     };
 
     const toEntries = (list) => list.map((st) => ({
+      opt: st.opt,
       id: st.id,
       prior: st.prior,
       count: st.count,
@@ -377,13 +847,13 @@ export class LookaheadAI {
     let activeList = pool.map((o) => stats.get(o.id));
     let completedK = 0;
     for (let k = 0; k < stage1Samples; k++) {
-      if (k > 0 && this.maxTimeMs > 0 && (nowMs() - startMs) >= this.maxTimeMs) break;
+      if (k > 0 && effMaxTimeMs > 0 && (nowMs() - startMs) >= effMaxTimeMs) break;
       runSampleRound(activeList, k);
       completedK = k + 1;
     }
 
     // Stage 2 (Sequential Halving): 上位半数の候補へ残りの標本を集中投下
-    if (useHalving && completedK >= stage1Samples && completedK < this.samples) {
+    if (useHalving && completedK >= stage1Samples && completedK < effSamples) {
       const stage1Ranked = toEntries(activeList).sort((a, b) => (
         (this.useWinProb ? (b.winProb - a.winProb) : (b.score - a.score))
         || (b.prior - a.prior)
@@ -393,8 +863,8 @@ export class LookaheadAI {
       const keepIds = new Set(stage1Ranked.slice(0, keepCount).map((e) => e.id));
       activeList = activeList.filter((st) => keepIds.has(st.id));
 
-      for (let k = completedK; k < this.samples; k++) {
-        if (this.maxTimeMs > 0 && (nowMs() - startMs) >= this.maxTimeMs) break;
+      for (let k = completedK; k < effSamples; k++) {
+        if (effMaxTimeMs > 0 && (nowMs() - startMs) >= effMaxTimeMs) break;
         runSampleRound(activeList, k);
       }
     }
@@ -412,7 +882,7 @@ export class LookaheadAI {
     }
 
     const best = pickBestEntry(entries, this.useWinProb);
-    return best ? best.id : this.fallback.choose(engine);
+    return (best && pool.some((o) => o.id === best.id)) ? best.id : this.fallback.choose(engine);
   }
 
   /**

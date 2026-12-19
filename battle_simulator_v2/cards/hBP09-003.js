@@ -32,6 +32,10 @@ export default {
 
   oshiSkill: {
     name: 'あふれる牛丼愛',
+    aiSkip(engine, idx) {
+      const p = engine.state.players[idx];
+      return !p.archive.some((c) => c.kind === 'cheer') || !engine._stageHolomems(p).some((h) => engine._nameIs(h.stack[0], '白銀ノエル'));
+    },
     *run(ctx) {
       const has3 = ctx.countCards('archive', { name: '牛丼' }) >= 3;
       yield* ctx.sendCheerFromArchive({

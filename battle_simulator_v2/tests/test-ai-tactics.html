@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>AI戦術・P1/P2検証テスト (test-ai-tactics)</title>
+  <style>
+    body { font-family: 'Segoe UI', sans-serif; max-width: 980px; margin: 2em auto; background: #1b1b2f; color: #eee; }
+    .pass { color: #6ee76e; }
+    .fail { color: #ff6b6b; font-weight: bold; }
+    #summary { font-size: 1.3em; margin: 1em 0; }
+    li { margin: 5px 0; }
+    .note { color: #aab; font-size: 0.88em; margin-top: 2px; }
+  </style>
+</head>
+<body>
+  <h1>🧠 AI戦術・多段探索・Belief統合 テスト（P1 + P2）</h1>
+  <div id="summary">実行中...</div>
+  <ul id="results"></ul>
+  <script type="module">
+    import { runAiTacticsTests } from './test-ai-tactics.js';
+    const ul = document.getElementById('results');
+    const summary = document.getElementById('summary');
+    runAiTacticsTests().then(({ results, failed }) => {
+      for (const r of results) {
+        const li = document.createElement('li');
+        li.className = r.ok ? 'pass' : 'fail';
+        li.textContent = (r.ok ? '✅ ' : '❌ ') + r.name + (r.error ? ` — ${r.error}` : '');
+        if (r.detail) {
+          const d = document.createElement('div');
+          d.className = 'note';
+          d.textContent = r.detail;
+          li.appendChild(d);
+        }
+        ul.appendChild(li);
+      }
+      if (failed.length === 0) {
+        summary.textContent = `✅ ALL AI-TACTICS TESTS PASSED (${results.length}件)`;
+        summary.id = 'all-passed';
+        console.log(`ALL AI-TACTICS TESTS PASSED (${results.length}件)`);
+      } else {
+        summary.textContent = `❌ ${failed.length}件失敗 / ${results.length}件`;
+        summary.id = 'has-failures';
+        console.error(`AI-TACTICS TESTS FAILED (${failed.length}/${results.length})`);
+      }
+    }).catch((e) => {
+      summary.textContent = '❌ テスト実行自体が失敗: ' + e.message;
+      summary.id = 'has-failures';
+      console.error('AI-TACTICS TESTS FAILED (runner error)', e);
+    });
+  </script>
+</body>
+</html>

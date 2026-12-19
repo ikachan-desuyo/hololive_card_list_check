@@ -4,7 +4,7 @@
  */
 export default {
   number: 'hBP08-071',
-  ai: { bloomValue: 40 },
+  ai: { bloomValue: ({ engine, player }) => { const i = engine.state.players.indexOf(player); return engine._effectContext(i).findHolomems('opp', { diffColorFrom: 'oppOshi' }).length > 0 ? 40 : 0; } },
   bloomEffect: {
     name: 'TOMORROW!?',
     *run(ctx) {

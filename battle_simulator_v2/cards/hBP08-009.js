@@ -4,7 +4,7 @@
  */
 export default {
   number: 'hBP08-009',
-  ai: { collabValue: () => 55 },
+  ai: { collabValue: ({ player }) => (player.holoPower.length > 0 ? 55 : 0) },
   collabEffect: {
     name: '分かり合える日が来るかもね',
     *run(ctx) {

@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP08-018',
-  ai: { bloomValue: 55 },
+  ai: { bloomValue: ({ engine, player, holomem }) => (player.deck.length > 0 && holomem && ['center', 'collab'].includes(engine._zoneOf(holomem)) ? 55 : 0) },
   bloomEffect: {
     name: 'アイドルになりたいわたし',
     zone: ['center', 'collab'],

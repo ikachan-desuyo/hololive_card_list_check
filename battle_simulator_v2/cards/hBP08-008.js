@@ -4,7 +4,7 @@
  */
 export default {
   number: 'hBP08-008',
-  ai: { collabValue: () => 60 },
+  ai: { collabValue: ({ engine, player }) => { const i = engine.state.players.indexOf(player); return (engine.state.firstPlayer != null && i >= 0 && i !== engine.state.firstPlayer && player.turnCount === 1) && engine._stageHolomems(player).some((h) => (h.stack[0].tags || []).includes('Promise')) ? 60 : 0; } },
   collabEffect: {
     name: 'Promise of Spring',
     canUse: (ctx) => ctx.isFirstTurnGoingSecond(),

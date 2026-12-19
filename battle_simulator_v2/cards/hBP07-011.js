@@ -7,7 +7,7 @@ import { getEffectiveCheerCount, getCheerEffectiveColors } from '../core/effects
 
 export default {
   number: 'hBP07-011',
-  ai: { bloomValue: 55 },
+  ai: { bloomValue: ({ player }) => (player.deck.length > 0 ? 55 : 0) },
   bloomEffect: {
     name: 'グルグルシープ',
     *run(ctx) {

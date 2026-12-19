@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP07-074',
-  ai: { bloomValue: 65 },
+  ai: { bloomValue: ({ player }) => (player.deck.length > 0 ? 65 : 0) },
   bloomEffect: {
     name: 'ラッシュ行きます',
     *run(ctx) {

@@ -4,7 +4,7 @@
  */
 export default {
   number: 'hBP08-023',
-  ai: { bloomValue: 30 },
+  ai: { bloomValue: ({ engine, player }) => (engine._stageHolomems(player).some((h) => h.rested && (h.stack[0].tags || []).includes('Justice')) && engine._stageHolomems(player).some((h) => h.damage > 0) ? 30 : 0) },
   bloomEffect: {
     name: '一緒に居てくれる時間',
     *run(ctx) {

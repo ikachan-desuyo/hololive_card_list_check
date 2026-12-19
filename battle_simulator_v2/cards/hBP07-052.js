@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP07-052',
-  ai: { collabValue: () => 45 },
+  ai: { collabValue: ({ player }) => (player.archive.some((c) => c.supportType === 'マスコット') ? 45 : 0) },
   collabEffect: {
     name: 'お時間ですわ！',
     *run(ctx) {

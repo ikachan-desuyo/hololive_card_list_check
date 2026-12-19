@@ -6,7 +6,7 @@ import { getEffectiveCheerCount } from '../core/effects/matchers.js';
 
 export default {
   number: 'hBP08-082',
-  ai: { collabValue: () => 45 },
+  ai: { collabValue: ({ engine, player }) => { const f = (side) => { const pl = engine.state.players[side === 'self' ? engine.state.players.indexOf(player) : 1 - engine.state.players.indexOf(player)]; return engine._stageHolomems(pl).reduce((s, h) => s + getEffectiveCheerCount(engine._effectContext(engine.state.players.indexOf(pl)), h), 0); }; return f('self') > f('opp') ? 45 : 0; } },
   collabEffect: {
     name: 'めでたい日なのに……',
     *run(ctx) {

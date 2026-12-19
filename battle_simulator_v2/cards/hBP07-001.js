@@ -15,6 +15,11 @@ export default {
   },
   oshiSkill: {
     name: '角ドリルしたろか？',
+    aiSkip(engine, idx) {
+      const p = engine.state.players[idx];
+      if (engine.state.firstPlayer === idx && p.turnCount === 1) return true;
+      return ![p.center, p.collab].some((h) => h && !h.rested && engine._nameIs(h.stack[0], '角巻わため') && (h.stack[0].arts || []).some((a) => engine._canPayCheers(h.cheers, a.cost)));
+    },
     ai: { value: 90 },
     *run(ctx) {
       yield* ctx.buffHolomems({

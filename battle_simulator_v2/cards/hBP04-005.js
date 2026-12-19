@@ -5,6 +5,10 @@ export default {
   number: 'hBP04-005',
   ai: { roleTags: ['comboPiece', 'finisher'], synergyWith: { tags: ['秘密結社holoX'] } },
   oshiSkill: {
+    aiSkip: (engine, idx) => !((p) => [...p.hand, ...[p.center, p.collab, ...(p.back || [])].filter(Boolean).map((h) => h.stack[0])].some((c) => /サイコロ/.test(JSON.stringify(c?.keywords || '') + (c?.supportText || '') + (c?.arts || []).map((a) => a.text || '').join(''))))(engine.state.players[idx]),
+    ai: {
+      value: ({ player }) => (!player.usedSpOshiSkillThisGame && player.holoPower.length < 5 ? -10 : 20),
+    },
     *run(ctx) {
       ctx.addTurnModifier({
         kind: 'diceFixed',

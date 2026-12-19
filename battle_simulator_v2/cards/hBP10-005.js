@@ -14,6 +14,7 @@ export default {
   },
   oshiSkill: {
     cost: 2,
+    aiSkip: (engine, idx) => engine.state.players[idx].deck.length === 0,
     *run(ctx) {
       ctx.draw(3);
       if (!ctx.usedSupportNamed('限界飯') && ctx.player.hand.length > 0) {

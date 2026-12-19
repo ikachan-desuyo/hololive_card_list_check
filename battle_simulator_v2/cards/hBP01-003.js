@@ -5,7 +5,8 @@ export default {
   oshiSkill: {
     name: 'サバイバルパワー',
     aiSkip(engine, ownerIdx) {
-      return !engine.state.players[ownerIdx].deck.some((c) => engine._nameIs(c, '石の斧'));
+      const p = engine.state.players[ownerIdx];
+      return p.deck.length === 0 || !engine._stageHolomems(p).some((h) => engine._hasColor(h, '緑'));
     },
     *run(ctx) {
       yield* ctx.searchDeckToAttach({

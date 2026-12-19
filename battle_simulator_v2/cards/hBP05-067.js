@@ -11,6 +11,7 @@ export default {
         side: 'self',
         filter: { zone: 'back' },
         title: 'エール2枚を送るバックホロメンを選択',
+        intent: 'cheerTarget',
       });
       if (!dest) return;
       const picked = h.cheers.length === 2

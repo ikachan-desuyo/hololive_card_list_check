@@ -24,10 +24,14 @@ import { BeliefState } from './belief.js';
 /** 期待勝率変換（シグモイド）の標準スケール（ライフ1枚 = 120点整合） */
 export const WIN_PROB_SCALE = 120;
 
-/** 相手非公開手札1枚あたりの期待エール加速量キャッシュ（CardLibrary ごと） */
+/** 相手非公開手札1枚あたりの期待エール加速量・Belief脅威サマリキャッシュ */
 const _libCheerExpCache = new WeakMap();
 const _beliefCheerExpCache = new WeakMap();
+const _libBeliefRawCache = new WeakMap();
+const _beliefRawCache = new WeakMap();
 const CHEER_EXP_CACHE_MAX = 48;
+
+const FORCE_SWAP_RE = /相手の.*(?:センター|バック|ホロメン).*交代/;
 
 function makeObsKey(vk, oshiNumber = '') {
   if (!vk) return `${oshiNumber || ''}|none`;
@@ -36,6 +40,105 @@ function makeObsKey(vk, oshiNumber = '') {
   const yKeys = Object.keys(vk.observedOppCheers || {}).sort()
     .map((k) => `${k}:${vk.observedOppCheers[k]}`).join(',');
   return `${oshiNumber || ''}|c:${cKeys}|y:${yKeys}`;
+}
+
+/** カードの未公開領域での推定採用情報から、非公開手札H枚に少なくとも1枚ある近似確率を返す */
+function probInUnknownHand(expectedCopies, totalUnknownMain, unknownHandCount) {
+  if (expectedCopies <= 0 || totalUnknownMain <= 0 || unknownHandCount <= 0) return 0;
+  const pOne = Math.min(0.99, expectedCopies / Math.max(1, totalUnknownMain));
+  return Math.max(0, Math.min(1, 1 - Math.pow(1 - pOne, unknownHandCount)));
+}
+
+/** BeliefState の予測分布から軽量な相手脅威サマリの生データを算出（1回前計算用） */
+function computeRawBeliefSummary(belief, engine, opp) {
+  const empty = {
+    expectedCheerPerUnknown: 0,
+    totalUnknownMain: 0,
+    secondEvoByName: new Map(), // name -> { expectedCopies, bestDmg }
+    forceSwapExpectedCopies: 0,
+  };
+  if (!belief) return empty;
+  try {
+    const pred = belief.predictCardProbabilities({ topN: 0 });
+    const denom = pred?.totalUnknownMain || 0;
+    if (denom <= 0) return empty;
+    let cheerWeighted = 0;
+    let forceSwapExpectedCopies = 0;
+    const secondEvoByName = new Map();
+    const byNumber = pred.byNumber || {};
+    for (const num of Object.keys(byNumber)) {
+      const entry = byNumber[num];
+      if (!entry || !(entry.expectedCopies > 0)) continue;
+      const card = belief.lib?.getByNumber?.(num);
+      if (!card) continue;
+      if (entry.kind === 'support') {
+        const def = engine.registry?.get?.(num);
+        if (def && !def.support) continue;
+        const cg = def?.ai?.cheerGain != null
+          ? resolveNum(def.ai.cheerGain, { engine, player: opp, card })
+          : cheerGainFromText(card.supportText);
+        if (cg > 0) cheerWeighted += entry.expectedCopies * cg;
+        if (num === 'hBP01-108' || (card.supportText && FORCE_SWAP_RE.test(card.supportText))) {
+          forceSwapExpectedCopies += entry.expectedCopies;
+        }
+      } else if (entry.kind === 'holomen' && (entry.bloomLevel === '2nd' || card.bloomLevel === '2nd')) {
+        const dmg = maxArtDmg(card);
+        const names = [card.name, ...(card.nameAliases || [])].filter(Boolean);
+        for (const name of names) {
+          const prev = secondEvoByName.get(name);
+          if (prev) {
+            prev.expectedCopies += entry.expectedCopies;
+            if (dmg > prev.bestDmg) prev.bestDmg = dmg;
+          } else {
+            secondEvoByName.set(name, { expectedCopies: entry.expectedCopies, bestDmg: dmg });
+          }
+        }
+      }
+    }
+    return {
+      expectedCheerPerUnknown: cheerWeighted / denom,
+      totalUnknownMain: denom,
+      secondEvoByName,
+      forceSwapExpectedCopies,
+    };
+  } catch {
+    return empty;
+  }
+}
+
+/** 公開情報と BeliefState だけから相手脅威サマリをキャッシュ付きで取得（カンニングゼロ） */
+export function buildBeliefThreatSummary(engine, oppIdx, opts = {}) {
+  const opp = engine.state?.players?.[oppIdx];
+  if (!opp) return null;
+  const viewerIdx = 1 - oppIdx;
+  const vk = engine.state?.knowledge?.viewers?.[viewerIdx] || null;
+  const obsKey = makeObsKey(vk, opp.oshi?.number || '');
+
+  if (opts.belief) {
+    let inner = _beliefRawCache.get(opts.belief);
+    if (!inner) { inner = new Map(); _beliefRawCache.set(opts.belief, inner); }
+    if (inner.has(obsKey)) return inner.get(obsKey);
+    const val = computeRawBeliefSummary(opts.belief, engine, opp);
+    if (inner.size >= CHEER_EXP_CACHE_MAX) inner.clear();
+    inner.set(obsKey, val);
+    return val;
+  }
+
+  const lib = opts.cardLibrary || engine.cardLibrary || null;
+  if (!lib || opts.useBelief === false) return null;
+  let inner = _libBeliefRawCache.get(lib);
+  if (!inner) { inner = new Map(); _libBeliefRawCache.set(lib, inner); }
+  if (inner.has(obsKey)) return inner.get(obsKey);
+  const belief = new BeliefState(lib, {
+    registry: engine.registry || null,
+    oshiCard: opp.oshi || null,
+    observedOppCards: vk ? (vk.observedOppCards || {}) : {},
+    observedOppCheers: vk ? (vk.observedOppCheers || {}) : {},
+  });
+  const val = computeRawBeliefSummary(belief, engine, opp);
+  if (inner.size >= CHEER_EXP_CACHE_MAX) inner.clear();
+  inner.set(obsKey, val);
+  return val;
 }
 
 /** BeliefState の予測分布から「未公開手札1枚あたりの期待エール付与枚数」を算出 */
@@ -71,6 +174,9 @@ function lookupKnownCard(cardNumber, lib) {
 
 /** 相手非公開手札1枚あたりの期待エール加速量をキャッシュ付きで取得 */
 function getExpectedCheerPerUnknown(engine, oppIdx, opts = {}) {
+  if (opts.beliefSummary && opts.beliefSummary.expectedCheerPerUnknown != null) {
+    return opts.beliefSummary.expectedCheerPerUnknown;
+  }
   const opp = engine.state?.players?.[oppIdx];
   if (!opp) return 0;
   const viewerIdx = 1 - oppIdx;
@@ -252,6 +358,45 @@ function remainHp(engine, h) {
   return Math.max(0, engine.effectiveHp(h) - h.damage);
 }
 
+/** このホロメンを倒した時に所有者が失うライフ枚数（Buzz=2 / 特殊指定 / 軽減 / ノーライフ） */
+export function expectedLifeLossOf(h) {
+  if (!h || h.noLifeOnDown) return 0;
+  const card = h.stack[0];
+  const base = card.extraLifeLossOnDown ?? (card.buzz ? 2 : 1);
+  return Math.max(0, base - (h.lifeReductionOnDown || 0));
+}
+
+/**
+ * 推しリソース価値（未消費SP推しスキル権利価値 + SP到達までのホロパワー貯蓄カーブ + 追加ターン権利）。
+ * 空撃ち・効果不発でSP権利を消費した盤面が pass より明確に低評価になるようにする。
+ */
+function oshiResourceDelta(engine, p, pIdx) {
+  let v = 0;
+  const oshi = p?.oshi;
+  if (!oshi) return 0;
+  const odef = engine.registry?.get?.(oshi.number);
+  const spSkill = (oshi.oshiSkills || []).find((sk) => sk.sp);
+  if (spSkill && !p.usedSpOshiSkillThisGame) {
+    const spCostNum = spSkill.cost === 'X' ? 4 : Math.max(1, Number(spSkill.cost) || 3);
+    const customReserve = odef?.spOshiSkill?.ai?.reserveValue;
+    const rightVal = typeof customReserve === 'number' && Number.isFinite(customReserve)
+      ? customReserve
+      : Math.min(115, 70 + spCostNum * 8);
+    v += rightVal;
+    // SP必要コストに向けたホロパワー貯蓄カーブ（基本値 WEIGHTS.holoPower=2 への上乗せ分）
+    const hpLen = p.holoPower?.length || 0;
+    const upto = Math.min(hpLen, spCostNum);
+    for (let i = 1; i <= upto; i++) {
+      // 短期2ドロー等に負けてSP必要値へ到達しない事態を防ぐ貯蓄カーブ（i=1:+8 → i=4:+23、累計+62）
+      v += (3 + i * 5.0);
+    }
+  }
+  // 追加ターン獲得済み（時間の典獄等）の即時価値（地平線外で取りこぼさないための安全評価）
+  const extraTurns = (engine.state?.extraTurnQueue || []).filter((x) => x === pIdx).length;
+  if (extraTurns > 0) v += extraTurns * 160;
+  return v;
+}
+
 /**
  * 相手が次ターンに付けられそうな追加エール枚数のフェアな見積り（カンニングゼロ）。
  *   1. 基本エール1枚
@@ -293,7 +438,7 @@ export function opponentExtraCheerProjection(engine, oppIdx, opts = {}) {
   const handLen = opp.hand?.length ?? 0;
   const unknownCount = Math.max(0, handLen - knownList.length);
   let expectedUnknownGain = 0;
-  if (unknownCount > 0 && (opts.belief || (lib && opts.useBelief !== false))) {
+  if (unknownCount > 0 && (opts.beliefSummary || opts.belief || (lib && opts.useBelief !== false))) {
     expectedUnknownGain = unknownCount * getExpectedCheerPerUnknown(engine, oppIdx, opts);
   }
 
@@ -396,6 +541,169 @@ export function incomingDamageToCenter(engine, attacker, attackerIdx, defenderCe
   return perAttacker.slice(0, 2).reduce((s, d) => s + d, 0);
 }
 
+/** attacker の上位2体の対 targetColor 最大ダメージ（[top1, top2]）を算出 */
+function topTwoDamagesVs(engine, attacker, attackerIdx, defColor, { extraCheers = 0, includeBackAttackers = false } = {}) {
+  const pool = [attacker.center, attacker.collab];
+  if (includeBackAttackers) pool.push(...(attacker.back || []));
+  const perAttacker = [];
+  for (const h of pool) {
+    if (!h || h.rested) continue;
+    const arts = [...(h.stack[0].arts || [])];
+    if (includeBackAttackers) arts.push(...engine._higherFormArts(h.stack[0]));
+    let best = 0;
+    for (const a of arts) {
+      if (engine._canPayCheers(h.cheers, a.cost) || unmetCost(h.cheers, a.cost) <= extraCheers) {
+        best = Math.max(best, artDamageVs(engine, h, a, defColor, attackerIdx));
+      }
+    }
+    if (best > 0) perAttacker.push({ h, dmg: best });
+  }
+  return perAttacker;
+}
+
+/**
+ * 2面（センター＋コラボ）に対する最大期待ライフ損失を見積もる（最大2体攻撃・Buzz=2ライフ重み付き）。
+ * 同一アタッカーをセンターとコラボの両方に二重計上せず、4通りの割当（集中/分割）から最大損失を返す。
+ */
+export function evaluateIncomingThreat(engine, attacker, attackerIdx, defender, opts = {}) {
+  const center = defender?.center || null;
+  const collab = defender?.collab || null;
+  if (!center && !collab) return { maxLifeLoss: 0, centerThreat: 0, collabThreat: 0, gameLethal: false };
+
+  const cRemain = center ? remainHp(engine, center) : Infinity;
+  const lRemain = collab ? remainHp(engine, collab) : Infinity;
+  const cLoss = center ? expectedLifeLossOf(center) : 0;
+  const lLoss = collab ? expectedLifeLossOf(collab) : 0;
+
+  const listC = center ? topTwoDamagesVs(engine, attacker, attackerIdx, center.stack[0].color, opts) : [];
+  const listL = collab ? topTwoDamagesVs(engine, attacker, attackerIdx, collab.stack[0].color, opts) : [];
+
+  const sumTop2 = (list) => list.map((x) => x.dmg).sort((a, b) => b - a).slice(0, 2).reduce((s, d) => s + d, 0);
+  const centerThreat = sumTop2(listC);
+  const collabThreat = sumTop2(listL);
+
+  let maxLifeLoss = 0;
+  if (center && centerThreat >= cRemain) maxLifeLoss = Math.max(maxLifeLoss, cLoss);
+  if (collab && collabThreat >= lRemain) maxLifeLoss = Math.max(maxLifeLoss, lLoss);
+
+  // 分割2面取り（別々のアタッカー2体がセンターとコラボをそれぞれKO）
+  if (center && collab && listC.length > 0 && listL.length > 0) {
+    const canSoloC = listC.filter((x) => x.dmg >= cRemain);
+    const canSoloL = listL.filter((x) => x.dmg >= lRemain);
+    let canDouble = false;
+    for (const ac of canSoloC) {
+      if (canSoloL.some((al) => al.h !== ac.h)) {
+        canDouble = true;
+        break;
+      }
+    }
+    if (canDouble) maxLifeLoss = Math.max(maxLifeLoss, cLoss + lLoss);
+  }
+
+  const defLifeLen = defender?.life?.length ?? 0;
+  const gameLethal = maxLifeLoss > 0 && defLifeLen > 0 && maxLifeLoss >= defLifeLen;
+  return { maxLifeLoss, centerThreat, collabThreat, gameLethal };
+}
+
+/**
+ * BeliefState（公開情報のみ）による相手脅威評価項:
+ *   1. エールが付いた相手1stが次ターン2ndへ進化するバースト脅威
+ *   2. 相手が『じゃあ敵だね』等の強制交代札を握っている期待確率に基づく、
+ *      自バックの負傷Buzz・孤立育成ライン・脆いDebutへの防御リスク
+ */
+function beliefThreatDelta(engine, me, opp, viewerIdx, oppIdx, opts = {}) {
+  const summary = opts.beliefSummary || buildBeliefThreatSummary(engine, oppIdx, opts);
+  if (!summary) return 0;
+
+  const vk = engine.state?.knowledge?.viewers?.[viewerIdx] || null;
+  const knownList = Array.isArray(vk?.oppHandKnown) ? vk.oppHandKnown : [];
+  const lib = opts.cardLibrary || opts.belief?.lib || engine.cardLibrary || null;
+  const unknownHandCount = Math.max(0, (opp.hand?.length ?? 0) - knownList.length);
+  const totalUnknown = summary.totalUnknownMain || 0;
+
+  // 公開判明済みの相手手札にある2nd・強制交代札（opp.hand本体は一切参照しない）
+  const known2ndNames = new Set();
+  let knownHasForceSwap = false;
+  for (const entry of knownList) {
+    const c = lookupKnownCard(entry?.cardNumber, lib);
+    if (!c) continue;
+    if (c.kind === 'holomen' && c.bloomLevel === '2nd') {
+      known2ndNames.add(c.name);
+      for (const a of (c.nameAliases || [])) known2ndNames.add(a);
+    } else if (c.kind === 'support' && (c.number === 'hBP01-108' || (c.supportText && FORCE_SWAP_RE.test(c.supportText)))) {
+      knownHasForceSwap = true;
+    }
+  }
+
+  let penalty = 0;
+
+  // (1) 相手1stの次ターン2nd進化バースト脅威
+  if (opp.turnCount >= 1) {
+    for (const h of engine._stageHolomems(opp)) {
+      const top = h.stack[0];
+      if (!top || top.bloomLevel !== '1st') continue;
+      const cheerCount = (h.cheers || []).length;
+      if (cheerCount < 1) continue;
+      const names = [top.name, ...(top.nameAliases || [])].filter(Boolean);
+      let p2nd = 0;
+      let best2ndDmg = 0;
+      for (const n of names) {
+        const info = summary.secondEvoByName?.get?.(n);
+        if (info && info.bestDmg > best2ndDmg) best2ndDmg = info.bestDmg;
+        if (known2ndNames.has(n)) {
+          p2nd = 1.0;
+        } else if (info && info.expectedCopies > 0) {
+          p2nd = Math.max(p2nd, probInUnknownHand(info.expectedCopies, totalUnknown, unknownHandCount));
+        }
+      }
+      if (p2nd <= 0.05 || best2ndDmg <= 0) continue;
+      const curBest = maxArtDmg(top);
+      const jump = Math.max(0, best2ndDmg - curBest);
+      if (jump <= 0) continue;
+      const cheerReady = cheerCount >= 2 ? 1.0 : 0.5;
+      penalty -= p2nd * Math.min(120, jump) * 0.20 * cheerReady;
+    }
+  }
+
+  // (2) 相手の未公開『じゃあ敵だね』／強制交代脅威
+  const forceSwapProb = knownHasForceSwap
+    ? 1.0
+    : probInUnknownHand(summary.forceSwapExpectedCopies || 0, totalUnknown, unknownHandCount);
+  if (forceSwapProb > 0.05 && (me.back || []).length > 0 && opp.center) {
+    const oppExtra = opponentExtraCheerProjection(engine, oppIdx, { ...opts, beliefSummary: summary });
+    // 自ステージの同名個体数（孤立ライン判定用）
+    const nameCounts = new Map();
+    for (const mh of engine._stageHolomems(me)) {
+      const mn = mh.stack[0]?.name;
+      if (mn) nameCounts.set(mn, (nameCounts.get(mn) || 0) + 1);
+    }
+    let swapRisk = 0;
+    for (const b of me.back) {
+      if (!b) continue;
+      const rem = remainHp(engine, b);
+      const bTop = b.stack[0];
+      const oppDmgToB = incomingDamageToCenter(engine, opp, oppIdx, b, { extraCheers: oppExtra, includeBackAttackers: true });
+      const canOneShot = rem > 0 && oppDmgToB >= rem;
+      const lifeLoss = expectedLifeLossOf(b);
+      if (lifeLoss >= 2 && canOneShot) {
+        swapRisk += 30 * lifeLoss; // 傷ついたBuzz(2ライフ喪失)の引きずり出し警戒
+      } else if (lifeLoss >= 2 && b.damage > 0) {
+        swapRisk += 8;
+      }
+      if (canOneShot) {
+        if ((nameCounts.get(bTop?.name) || 0) <= 1) {
+          swapRisk += 14; // 同名控えが無い孤立育成株
+        } else if (rem <= 80) {
+          swapRisk += 8; // 低HP狙撃標的
+        }
+      }
+    }
+    penalty -= forceSwapProb * Math.min(60, swapRisk);
+  }
+
+  return penalty;
+}
+
 /**
  * 盤面評価（idx 視点。高いほど idx に有利）。
  * 戻り値は { total, parts } で、parts は調整・テスト用の内訳。
@@ -412,9 +720,10 @@ export function evaluateState(engine, idx, opts = {}) {
   // 2) 盤面総合力の差
   parts.board = boardPower(engine, me, idx) - boardPower(engine, opp, 1 - idx);
 
-  // 3) リソース（手札枚数差・ホロパワー差・アーカイブのエール）
+  // 3) リソース（手札枚数差・ホロパワー差・SP権利/貯蓄カーブ・アーカイブのエール）
   parts.hand = (me.hand.length - opp.hand.length) * WEIGHTS.handCard;
   parts.holoPower = (me.holoPower.length - opp.holoPower.length) * WEIGHTS.holoPower;
+  parts.oshi = oshiResourceDelta(engine, me, idx) - oshiResourceDelta(engine, opp, 1 - idx);
   // アーカイブのエール: 「回収手段を持つ」プレイヤーにとっては盤面同等の価値（回収できる前提）。
   // 相手側は公開情報＋oppHandKnown のみで判定（非公開手札は覗かない）。
   const meArch = me.archive.filter((c) => c.kind === 'cheer').length;
@@ -433,17 +742,25 @@ export function evaluateState(engine, idx, opts = {}) {
   if (engine._stageHolomems(opp).length === 0) parts.structure -= WEIGHTS.noBoard;
   else if (!opp.center) parts.structure -= WEIGHTS.noCenter;
 
-  // 5) リーサル脅威/好機（次の1ターンの読み）
+  // 5) リーサル脅威/好機（センター＋コラボの2面・2体攻撃2枚抜き・Buzz 2ライフ喪失重み付き）
   parts.lethal = 0;
-  const myCenterRemain = me.center ? remainHp(engine, me.center) : 0;
-  // 相手の脅威は「次ターンに（基本＋公開効果＋既知手札＋推定期待値）でエールを付け、バックからもう1体コラボ」する前提
-  const oppToMe = incomingDamageToCenter(engine, opp, 1 - idx, me.center,
-    { extraCheers: opponentExtraCheerProjection(engine, 1 - idx, opts), includeBackAttackers: true });
-  if (me.center && oppToMe >= myCenterRemain) parts.lethal += WEIGHTS.lethalThreatToMe;
-  const oppCenterRemain = opp.center ? remainHp(engine, opp.center) : 0;
-  // 自分のリーサル好機は「今ターン効果で足せるエール（cheer budget）で解放されるアーツ」も見込む
-  const meToOpp = incomingDamageToCenter(engine, me, idx, opp.center, { extraCheers: cheerBudgetThisTurn(engine, idx) });
-  if (opp.center && meToOpp >= oppCenterRemain) parts.lethal += WEIGHTS.lethalChanceToOpp;
+  const beliefSummary = opts.beliefSummary || buildBeliefThreatSummary(engine, 1 - idx, opts);
+  const evalOptsWithBelief = beliefSummary ? { ...opts, beliefSummary } : opts;
+  const oppThreatInfo = evaluateIncomingThreat(engine, opp, 1 - idx, me,
+    { extraCheers: opponentExtraCheerProjection(engine, 1 - idx, evalOptsWithBelief), includeBackAttackers: true });
+  if (oppThreatInfo.maxLifeLoss > 0) {
+    parts.lethal += oppThreatInfo.maxLifeLoss * WEIGHTS.lethalThreatToMe;
+    if (oppThreatInfo.gameLethal) parts.lethal -= 40;
+  }
+  const meThreatInfo = evaluateIncomingThreat(engine, me, idx, opp,
+    { extraCheers: cheerBudgetThisTurn(engine, idx), includeBackAttackers: false });
+  if (meThreatInfo.maxLifeLoss > 0) {
+    parts.lethal += meThreatInfo.maxLifeLoss * WEIGHTS.lethalChanceToOpp;
+    if (meThreatInfo.gameLethal) parts.lethal += 40;
+  }
+
+  // 5.2) BeliefState 相手脅威予測（2nd進化バースト・強制交代『じゃあ敵だね』警戒）
+  parts.beliefThreat = beliefThreatDelta(engine, me, opp, idx, 1 - idx, evalOptsWithBelief);
 
   // 5.5) デッキ切れレース (7.3.2.1): 山が薄いほど危険（自分は減点・相手は加点）
   parts.deckRace = deckOutRisk(me.deck.length) - deckOutRisk(opp.deck.length);
@@ -472,7 +789,7 @@ export function evaluateWinProb(engine, idx, opts = {}) {
   const s = engine.state;
   if (s.phase === 'ended') {
     if (s.winner === idx) return 1.0;
-    if (s.winner == null) return 0.5;
+    if (s.winner == null || s.winner === 'draw') return 0.5;
     return 0.0;
   }
   return scoreToWinProb(evaluateState(engine, idx, opts).total, opts.winProbScale ?? opts.scale ?? WIN_PROB_SCALE);

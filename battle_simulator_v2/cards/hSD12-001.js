@@ -5,6 +5,9 @@ export default {
   oshiSkill: {
     name: '収集家',
     aiSkip: (eng, idx) => eng.state.players[idx].deck.length === 0,
+    ai: {
+      value: ({ player }) => (!player.usedSpOshiSkillThisGame && player.holoPower.length < 4 && player.hand.length >= 5 ? -10 : 28),
+    },
     *run(ctx) {
       yield* ctx.lookTopDeckAndPick({
         count: 3, pick: 1, upTo: true,

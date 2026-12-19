@@ -20,6 +20,10 @@ export default {
     },
   },
   spOshiSkill: {
+    aiSkip(engine, idx) {
+      const p = engine.state.players[idx];
+      return p.deck.length === 0 && !p.archive.some((c) => nameIs(engine, c, 'ろぼさー'));
+    },
     *run(ctx) {
       ctx.draw(2);
       const n = Math.min(2, ctx.player.hand.length);

@@ -7,7 +7,7 @@ export default {
   ai: { roleTags: ['search', 'recycle', 'finisher'], synergyWith: { tags: ['食べ物', '料理'] } },
   oshiSkill: {
     name: 'ちょこまみれになっちゃえっ！',
-    aiSkip: (engine, ownerIdx) => !engine.state.players[ownerIdx].deck.some(isFoodEvent),
+    aiSkip: (engine, ownerIdx) => engine.state.players[ownerIdx].deck.length === 0,
     *run(ctx) {
       yield* ctx.searchDeckToHand({
         match: FOOD_EVENT,

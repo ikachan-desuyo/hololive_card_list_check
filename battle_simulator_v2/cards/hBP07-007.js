@@ -10,6 +10,10 @@ export default {
   number: 'hBP07-007',
   oshiSkill: {
     name: 'スーパーねぽらぼエナジー',
+    aiSkip: (engine, idx) => {
+      const p = engine.state.players[idx];
+      return !p.archive.some((c) => c.kind === 'cheer') || !engine._stageHolomems(p).some((h) => engine._hasBloomLevel(h, '2nd') && (h.stack[0].tags || []).includes('5期生'));
+    },
     ai: { value: 65, cheerGain: 2 },
     *run(ctx) {
       const targets = ctx.findHolomems('self', TARGET_5TH_2ND);
@@ -24,7 +28,11 @@ export default {
   },
   spOshiSkill: {
     name: 'ねねちの大・暴・走！',
-    ai: { value: 80 },
+    aiSkip: (engine, idx) => {
+      const p = engine.state.players[idx];
+      return p.deck.length === 0 || engine._stageCount(p) >= 6;
+    },
+    ai: { value: ({ engine, player }) => (engine._stageCount(player) <= 3 ? 85 : 35) },
     *run(ctx) {
       yield* ctx.searchDeckToStage({
         match: DEBUT_NENE, min: 1, max: 4,

@@ -4,7 +4,7 @@
  */
 export default {
   number: 'hBP07-036',
-  ai: { collabValue: () => 75 },
+  ai: { collabValue: ({ engine, player }) => { const i = engine.state.players.indexOf(player); return (engine.state.firstPlayer != null && i >= 0 && i !== engine.state.firstPlayer && player.turnCount === 1) && player.deck.length > 0 && engine._stageCount(player) < 6 ? 75 : 0; } },
   collabEffect: {
     name: 'AKAI HAATO VS HAACHAMA',
     canUse: (ctx) => ctx.isFirstTurnGoingSecond(),

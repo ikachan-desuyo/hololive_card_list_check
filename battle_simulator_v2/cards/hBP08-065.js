@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP08-065',
-  ai: { bloomValue: 50 },
+  ai: { bloomValue: ({ engine, player, holomem }) => (holomem && engine._zoneOf(holomem) === 'center' && player.hand.length >= 2 && player.deck.length > 0 ? 50 : 0) },
   bloomEffect: {
     name: '大穴きちゃーーー！',
     zone: ['center'],

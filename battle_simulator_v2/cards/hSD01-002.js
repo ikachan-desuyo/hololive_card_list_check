@@ -4,6 +4,7 @@ export default {
   ai: { roleTags: ['ramp'] },
   oshiSkill: {
     name: '左手に地図',
+    aiSkip: (engine, idx) => !((p) => [...p.hand, ...[p.center, p.collab, ...(p.back || [])].filter(Boolean).map((h) => h.stack[0])].some((c) => /サイコロ/.test(JSON.stringify(c?.keywords || '') + (c?.supportText || '') + (c?.arts || []).map((a) => a.text || '').join(''))))(engine.state.players[idx]),
     *run(ctx) {
       const value = yield {
         kind: 'confirm', player: ctx.playerIdx,

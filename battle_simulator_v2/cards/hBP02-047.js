@@ -9,15 +9,22 @@ export default {
       if (oppMembers.length < 2 || !oppMembers.some((e) => e.holomem.cheers.length > 0)) return;
       const ok = yield ctx.confirm('サイコロを振りますか？（4以上で相手のエール1枚を付け替える）');
       if (!ok || (yield* ctx.rollDice()) < 4) return;
-      const cheerChoices = oppMembers.flatMap(({ holomem }) => holomem.cheers.map((cheer) => ({ cheer, from: holomem })));
+      const cheerChoices = oppMembers.flatMap(({ holomem, pos }) => holomem.cheers.map((cheer) => ({ cheer, from: holomem, pos })));
       if (cheerChoices.length === 0) return;
-      const pickedCheer = yield ctx.chooseCard({ cards: cheerChoices.map((c) => c.cheer), title: '付け替える相手のエールを選択' });
+      const pickedCheer = yield ctx.chooseCard({
+        cards: cheerChoices.map((c) => c.cheer),
+        title: '付け替える相手のエールを選択',
+        intent: 'cheerSource',
+        cheerSourcePos: cheerChoices.map((c) => c.pos),
+        side: 'opp',
+      });
       if (!pickedCheer) return;
       const src = cheerChoices.find((c) => c.cheer === pickedCheer);
       const dest = yield ctx.chooseHolomem({
         side: 'opp',
         filter: (e) => e.holomem !== src.from,
         title: 'エールの付け替え先（相手のホロメン）を選択',
+        intent: 'cheerTarget',
       });
       if (dest) ctx.moveCheer(pickedCheer, src.from, dest.holomem);
     },

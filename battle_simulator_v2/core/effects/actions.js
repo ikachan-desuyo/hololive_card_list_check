@@ -1009,6 +1009,7 @@ export function* searchCheerDeckAndSend(ctx, opts = {}) {
           side,
           filter: (e) => matchHolomem(ctx, e, target) && (!eachTarget || !usedTargets.has(e.holomem)),
           title: 'エールを送るホロメンを選択',
+          intent: 'cheerTarget',
         });
       }
       if (!destEntry) break;
@@ -1067,6 +1068,7 @@ export function* lookTopCheerDeckAndSend(ctx, opts = {}) {
         side,
         filter: (e) => matchHolomem(ctx, e, target),
         title: `${cheer.name} を送るホロメンを選択`,
+        intent: 'cheerTarget',
       });
       if (!entry) break;
       removeFromArray(pool, cheer);
@@ -1203,7 +1205,7 @@ export function* returnCheerToCheerDeckBottom(ctx, opts = {}) {
       const pairs = [];
       for (const e of entries) {
         for (const c of e.holomem.cheers) {
-          if (matchCard(ctx, c, match)) pairs.push({ cheer: c, holomem: e.holomem });
+          if (matchCard(ctx, c, match)) pairs.push({ cheer: c, holomem: e.holomem, pos: e.pos });
         }
       }
       if (pairs.length > 0) {
@@ -1215,7 +1217,9 @@ export function* returnCheerToCheerDeckBottom(ctx, opts = {}) {
           max: effMax,
           allowEmpty: optional,
           title: `エールデッキの下に戻すエールを選択（${effMin === effMax ? effMax : `${effMin}〜${effMax}`}枚）`,
-          intent: 'discard',
+          intent: 'cheerSource',
+          cheerSourcePos: pairs.map((pr) => pr.pos),
+          side,
           skipLabel: '戻さない',
         });
         if (chooser === 'opp') req.player = 1 - ctx.playerIdx;
@@ -1234,7 +1238,7 @@ export function* returnCheerToCheerDeckBottom(ctx, opts = {}) {
         const pairs = [];
         for (const e of entries) {
           for (const c of e.holomem.cheers) {
-            if (matchCard(ctx, c, match)) pairs.push({ cheer: c, holomem: e.holomem });
+            if (matchCard(ctx, c, match)) pairs.push({ cheer: c, holomem: e.holomem, pos: e.pos });
           }
         }
         if (pairs.length === 0) break;
@@ -1243,6 +1247,9 @@ export function* returnCheerToCheerDeckBottom(ctx, opts = {}) {
           title: `エールデッキの下に戻すエールを選択（${i + 1}/${max}）`,
           optional: optional || i >= min,
           skipLabel: '終了する',
+          intent: 'cheerSource',
+          cheerSourcePos: pairs.map((pr) => pr.pos),
+          side,
         });
         if (chooser === 'opp') req.player = 1 - ctx.playerIdx;
         const c = yield req;
@@ -1512,6 +1519,7 @@ export function* sendCheerFromArchive(ctx, opts = {}) {
           side,
           filter: (e) => matchHolomem(ctx, e, target) && (!eachTarget || !usedTargets.has(e.holomem)),
           title: `${cheer.name} を送るホロメンを選択`,
+          intent: 'cheerTarget',
         }));
       if (!entry) break;
       if (singleTarget) fixedEntry = entry;
@@ -1545,6 +1553,7 @@ export function* sendCheerFromArchive(ctx, opts = {}) {
         side,
         filter: (e) => matchHolomem(ctx, e, target) && (!eachTarget || !usedTargets.has(e.holomem)),
         title: 'エールを送るホロメンを選択',
+        intent: 'cheerTarget',
       });
     if (!entry) break;
     if (singleTarget) fixedEntry = entry;
@@ -1704,7 +1713,7 @@ export function* moveCheers(ctx, opts = {}) {
       for (const cheer of se.holomem.cheers) {
         if (!matchCard(ctx, cheer, match)) continue;
         if (excludeSameHost && !destEntriesAll.some((de) => de.holomem !== se.holomem)) continue;
-        pairs.push({ cheer, from: se.holomem });
+        pairs.push({ cheer, from: se.holomem, pos: se.pos });
       }
     }
     if (pairs.length === 0) break;
@@ -1713,6 +1722,9 @@ export function* moveCheers(ctx, opts = {}) {
       title: max > 1 ? `${title}（${i + 1}/${max}）` : title,
       optional: optional || i >= min,
       skipLabel: '付け替えない',
+      intent: 'cheerSource',
+      cheerSourcePos: pairs.map((pr) => pr.pos),
+      side: 'self',
     });
     if (!cheer) break;
     const pair = pairs.find((pr) => pr.cheer === cheer);
@@ -1723,6 +1735,7 @@ export function* moveCheers(ctx, opts = {}) {
         side: 'self',
         filter: (e) => matchHolomem(ctx, e, to) && (!excludeSameHost || e.holomem !== pair.from),
         title: '付け替え先のホロメンを選択',
+        intent: 'cheerTarget',
       });
     if (!destEntry) break;
     if (!distribute && opts.singleTarget) fixedTo = destEntry;
@@ -1826,14 +1839,18 @@ export function* payCost(ctx, spec = {}) {
 
   if (type === 'selfCheer' || type === 'stageCheer') {
     const getHosts = () => {
-      if (type === 'selfCheer') return ctx.sourceHolomem ? [{ holomem: ctx.sourceHolomem }] : [];
+      if (type === 'selfCheer') {
+        if (!ctx.sourceHolomem) return [];
+        const entry = ctx.holomems('self').find((e) => e.holomem === ctx.sourceHolomem);
+        return entry ? [entry] : [{ holomem: ctx.sourceHolomem, pos: null }];
+      }
       return filterHolomems(ctx, ctx.holomems('self'), from);
     };
     const allPairs = () => {
       const out = [];
       for (const h of getHosts()) {
         for (const c of h.holomem.cheers || []) {
-          if (matchCard(ctx, c, match)) out.push({ cheer: c, holomem: h.holomem });
+          if (matchCard(ctx, c, match)) out.push({ cheer: c, holomem: h.holomem, pos: h.pos || null });
         }
       }
       return out;
@@ -1880,7 +1897,9 @@ export function* payCost(ctx, spec = {}) {
         min: effMin,
         max: effMax,
         title: title || `アーカイブするエールを選択（${effMin === effMax ? effMax : `${effMin}〜${effMax}`}枚）`,
-        intent: 'discard',
+        intent: 'cheerSource',
+        cheerSourcePos: initial.map((pr) => pr.pos),
+        side: 'self',
       });
       const remPairs = [...initial];
       for (const cheer of toList(chosen)) {
@@ -1921,7 +1940,9 @@ export function* payCost(ctx, spec = {}) {
         title: title || `アーカイブするエールを選択（${counted}/${max}）`,
         optional: counted >= min,
         skipLabel: 'これ以上払わない',
-        intent: 'discard',
+        intent: 'cheerSource',
+        cheerSourcePos: pool.map((pr) => pr.pos),
+        side: 'self',
       });
       if (!cheer) break;
       const pair = pool.find((pr) => pr.cheer === cheer);

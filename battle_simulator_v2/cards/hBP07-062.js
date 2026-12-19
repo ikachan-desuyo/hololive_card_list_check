@@ -7,7 +7,7 @@ import { getEffectiveCheerCount } from '../core/effects/matchers.js';
 
 export default {
   number: 'hBP07-062',
-  ai: { collabValue: () => 45, cheerGain: 1 },
+  ai: { collabValue: ({ player }) => (player.hand.filter((c) => c.kind === 'support').length >= 2 ? 45 : 0), cheerGain: 1 },
   collabEffect: {
     name: 'A New Crime & A New Me',
     *run(ctx) {

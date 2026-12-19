@@ -31,9 +31,7 @@ export default {
   ai: {
     supportValue({ engine, player }) {
       if (!player.oshi || !engine._nameIs(player.oshi, '一条莉々華')) return 0;
-      let v = 0;
-      if (player.deck.some((c) => nameIs(engine, c, '一条莉々華'))) v += 15;
-      if (player.deck.some((c) => nameIs(engine, c, '限界飯'))) v += 15;
+      let v = player.deck.length > 0 ? 28 : 0;
       const food = player.archive.filter((c) => nameIs(engine, c, '限界飯')).length;
       if (food >= 3 && engine._stageHolomems(player).some((h) => engine._nameIs(h.stack[0], '一条莉々華'))) v += 50;
       return v;

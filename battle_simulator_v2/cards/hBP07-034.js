@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP07-034',
-  ai: { bloomValue: 50 },
+  ai: { bloomValue: ({ engine, player }) => (player.deck.length > 0 && engine._stageHolomems(player).some((h) => h.cheers.length > 0) ? 50 : 0) },
   bloomEffect: {
     name: 'ぶいぶい走らせるぞ！！！',
     *run(ctx) {

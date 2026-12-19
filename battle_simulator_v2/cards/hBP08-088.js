@@ -15,7 +15,7 @@ function* runMellowFlowery(ctx) {
 
 export default {
   number: 'hBP08-088',
-  ai: { collabValue: () => 50 },
+  ai: { collabValue: ({ engine, player }) => { const opp = engine.state.players[1 - engine.state.players.indexOf(player)]; return opp?.center || opp?.collab ? 50 : 0; } },
   collabEffect: {
     name: 'メロゥ・フラワリー',
     run: runMellowFlowery,

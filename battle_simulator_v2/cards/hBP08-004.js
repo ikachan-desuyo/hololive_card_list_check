@@ -9,7 +9,14 @@ export default {
   number: 'hBP08-004',
   oshiSkill: {
     name: 'すうだけ見てたらいいのにね',
-    ai: { value: 35 },
+    aiSkip: (engine, idx) => !engine.state.players[1 - idx].center,
+    ai: {
+      value({ opp, player }) {
+        if (!opp?.center) return -20;
+        if (!player.usedSpOshiSkillThisGame && player.holoPower.length < 3 && (opp.center.cheers || []).length < 2) return -10;
+        return 30;
+      },
+    },
     *run(ctx) {
       const targets = yield* ctx.buffHolomems({
         side: 'opp', target: { zone: 'center' }, kind: 'batonCostReduce',
@@ -23,7 +30,16 @@ export default {
   },
   spOshiSkill: {
     name: 'いけいけどんどん！',
-    ai: { value: 75 },
+    aiSkip(engine, idx) {
+      const opp = engine.state.players[1 - idx];
+      return !opp.center || (opp.center.damage || 0) <= 0 || (opp.back || []).length === 0;
+    },
+    ai: {
+      value({ opp }) {
+        const dmg = opp?.center?.damage || 0;
+        return dmg >= 50 ? 85 : dmg > 0 ? 40 : -20;
+      },
+    },
     *run(ctx) {
       const amount = ctx.opponent.center?.damage || 0;
       if (amount <= 0) return;

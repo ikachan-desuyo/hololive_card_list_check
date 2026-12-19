@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP08-039',
-  ai: { bloomValue: 55 },
+  ai: { bloomValue: ({ engine, player }) => { const i = engine.state.players.indexOf(player); const ctx = engine._effectContext(i); const blue = engine._stageHolomems(player).reduce((s, h) => s + ctx.cheerCountOfColor(h, '青'), 0); return blue >= 6 && engine._stageHolomems(player).some((h) => engine._nameIs(h.stack[0], 'フワワ・アビスガード') && h.rested) ? 55 : 0; } },
   bloomEffect: {
     name: '深淵からの信頼',
     *run(ctx) {
@@ -33,6 +33,7 @@ export default {
           side: 'self',
           filter: (e) => ctx.nameIs(e.top, 'フワワ・アビスガード') && e.holomem !== self,
           title: '青エールの付け替え先〈フワワ・アビスガード〉を選択',
+          intent: 'cheerTarget',
         });
         if (!target) return;
         const blueCheers = self.cheers.filter((c) => ctx.cheerEffectiveColors(self, c).has('青'));

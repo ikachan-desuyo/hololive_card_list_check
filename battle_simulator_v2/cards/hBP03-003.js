@@ -29,6 +29,10 @@ export default {
       const p = engine.state.players[ownerIdx];
       return !!p.center && engine._hasColor(p.center, '赤');
     },
+    aiSkip: (engine, idx) => {
+      const p = engine.state.players[idx];
+      return p.deck.length === 0 || p.hand.length >= 6;
+    },
     *run(ctx) {
       if (ctx.player.hand.length > 0) {
         yield* ctx.returnCardsToDeck({

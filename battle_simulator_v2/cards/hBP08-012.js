@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP08-012',
-  ai: { bloomValue: 45 },
+  ai: { bloomValue: ({ engine, player }) => (player.cheerDeck.length > 0 && engine._stageHolomems(player).some((h) => h.cheers.length > 0) ? 45 : 0) },
   bloomEffect: {
     name: '希望が照らす轍',
     *run(ctx) {

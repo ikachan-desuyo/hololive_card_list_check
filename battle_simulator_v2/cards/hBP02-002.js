@@ -26,10 +26,11 @@ export default {
         side: 'self',
         filter: (e) => (e.holomem.cheers || []).some((c) => ctx.cheerEffectiveColors(e.holomem, c).has('緑')),
         title: 'コスト: 緑エールをアーカイブするホロメンを選ぶ',
+        intent: 'cheerSource',
       });
       if (!fromEntry) return;
       const greens = fromEntry.holomem.cheers.filter((c) => ctx.cheerEffectiveColors(fromEntry.holomem, c).has('緑'));
-      const cheer = yield ctx.chooseCard({ cards: greens, title: 'コスト: アーカイブする緑エールを選ぶ' });
+      const cheer = yield ctx.chooseCard({ cards: greens, title: 'コスト: アーカイブする緑エールを選ぶ', intent: 'cheerSource', cheerSourcePos: greens.map(() => fromEntry.pos), side: 'self' });
       if (!cheer) return;
       yield* ctx.archiveCheer(fromEntry.holomem, cheer);
       yield* ctx.searchCheerDeckAndSend({
@@ -41,6 +42,11 @@ export default {
   },
   spOshiSkill: {
     name: '極彩色の宴',
+    aiSkip(engine, idx) {
+      const p = engine.state.players[idx];
+      if (engine.state.firstPlayer === idx && p.turnCount === 1) return true;
+      return ![p.center, p.collab].some((h) => h && !h.rested && (h.stack[0].tags || []).includes('ID2期生') && h.cheers.length > 0);
+    },
     *run(ctx) {
       const ownerIdx = ctx.playerIdx;
       const targets = ctx.holomems('self', { tag: 'ID2期生' }).map((e) => e.holomem);

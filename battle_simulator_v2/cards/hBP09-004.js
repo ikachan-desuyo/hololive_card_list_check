@@ -23,6 +23,12 @@ export default {
   oshiSkill: {
     name: 'レアアイテムを発見せよ！',
     canUse: () => true,
+    aiSkip(engine, idx) {
+      const p = engine.state.players[idx];
+      const opp = engine.state.players[1 - idx];
+      const arms = engine._stageHolomems(p).reduce((s, h) => s + (h.attachments || []).filter((a) => a.supportType === 'ツール' && (a.tags || []).includes("カエラ'sアームズ")).length, 0);
+      return arms < 2 || ![opp.center, opp.collab].some((h) => h && !engine._hasBloomLevel(h, 'Debut'));
+    },
     *run(ctx) {
       const armsCount = ctx.holomems('self').reduce((s, e) => s + (e.holomem.attachments || []).filter(
         (a) => a.supportType === 'ツール' && ctx.hasTag(a, "カエラ'sアームズ"),

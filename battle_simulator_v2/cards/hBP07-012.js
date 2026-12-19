@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP07-012',
-  ai: { bloomValue: 40 },
+  ai: { bloomValue: ({ engine, player }) => { const opp = engine.state.players[1 - engine.state.players.indexOf(player)]; return opp?.center || opp?.collab ? 40 : 0; } },
   bloomEffect: {
     name: 'わたビーーーーーーーム！！！！！！',
     *run(ctx) {

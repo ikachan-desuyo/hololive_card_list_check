@@ -3,7 +3,7 @@ export default {
   number: 'hBP04-095',
   ai: {
     roleTags: ['search'],
-    supportValue: ({ player }) => player.deck.some((c) => c.kind === 'support' && c.supportType === 'マスコット') ? 24 : 0,
+    supportValue: ({ player }) => (player.deck.length > 0 ? 22 : 0),
   },
   support: {
     canUse: (ctx) => ctx.player.deck.length > 0,

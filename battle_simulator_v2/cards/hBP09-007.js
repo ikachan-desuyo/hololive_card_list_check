@@ -24,6 +24,7 @@ export default {
 
   oshiSkill: {
     name: '愛するものに囲まれて',
+    aiSkip: (engine, idx) => engine.state.players[idx].deck.length === 0,
     *run(ctx) {
       yield* ctx.searchDeckToHand({
         match: { kind: 'support', tag: 'ラミィのお酒' },

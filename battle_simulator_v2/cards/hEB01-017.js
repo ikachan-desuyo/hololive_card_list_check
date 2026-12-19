@@ -50,7 +50,7 @@ export default {
     },
   },
   ai: {
-    bloomValue: 18,
+    bloomValue: ({ player }) => (player.archive.some((c) => c.kind === 'cheer') ? 18 : 0),
     roleTags: ['ramp', 'finisher', 'removal'],
     synergyWith: { names: ['宝鐘マリン'] },
   },

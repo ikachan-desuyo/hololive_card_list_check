@@ -3,6 +3,11 @@ export default {
   number: 'hBP03-005',
   ai: { roleTags: ['disrupt'], synergyWith: { names: ['常闇トワ'], tags: ['歌'] } },
   oshiSkill: {
+    aiSkip(engine, idx) {
+      const p = engine.state.players[idx];
+      if (engine.state.firstPlayer === idx && p.turnCount === 1) return true;
+      return ![p.center, p.collab].some((h) => h && !h.rested && (h.stack[0].tags || []).includes('歌') && (h.stack[0].arts || []).some((a) => engine._canPayCheers(h.cheers, a.cost)));
+    },
     *run(ctx) {
       // 2026-03-13 裁定: 解決時点でセンター/コラボにいた #歌 ホロメン個体に固定
       const targets = ctx.holomems('self', (e) =>
@@ -44,6 +49,9 @@ export default {
             cards: [...t.holomem.cheers],
             count: pickCount,
             title: `${t.top.name} から戻すエールを選択（${pickCount}枚）`,
+            intent: 'cheerSource',
+            cheerSourcePos: t.holomem.cheers.map(() => t.pos),
+            side: 'opp',
           });
         for (const cheer of picked || []) {
           chosen.push({ cheer, holomem: t.holomem });

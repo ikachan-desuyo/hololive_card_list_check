@@ -5,7 +5,7 @@ export default {
   oshiSkill: {
     name: 'マスコット創造',
     aiSkip(engine, ownerIdx) {
-      return !engine.state.players[ownerIdx].deck.some((c) => c.kind === 'support' && c.supportType === 'マスコット');
+      return engine.state.players[ownerIdx].deck.length === 0;
     },
     *run(ctx) {
       yield* ctx.searchDeckToHand({

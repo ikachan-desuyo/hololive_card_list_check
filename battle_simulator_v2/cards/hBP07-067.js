@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP07-067',
-  ai: { bloomValue: 55 },
+  ai: { bloomValue: ({ player }) => (player.deck.length > 0 ? 55 : 0) },
   bloomEffect: {
     name: 'ROMANTiC NiGHT',
     *run(ctx) {

@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP07-018',
-  ai: { collabValue: () => 45 },
+  ai: { collabValue: ({ player }) => (player.deck.length > 0 ? 45 : 0) },
   collabEffect: {
     name: 'Horse Doko?',
     *run(ctx) {

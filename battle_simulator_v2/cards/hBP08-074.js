@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP08-074',
-  ai: { bloomValue: 60 },
+  ai: { bloomValue: ({ engine, player, holomem }) => { const i = engine.state.players.indexOf(player); return holomem && engine._zoneOf(holomem) === 'center' && player.deck.length > 0 && engine._effectContext(i).findHolomems('opp', { diffColorFrom: 'oppOshi' }).length > 0 ? 60 : 0; } },
   bloomEffect: {
     name: '目覚めよ、赤き眼の黒龍',
     zone: ['center'],

@@ -5,6 +5,12 @@ export default {
   number: 'hBP06-002',
   ai: { roleTags: ['finisher', 'comboPiece'], synergyWith: { tags: ['FLOW', 'GLOW'] } },
   oshiSkill: {
+    aiSkip(engine, idx) {
+      const p = engine.state.players[idx];
+      if (p.deck.length === 0) return true;
+      if (engine.state.firstPlayer === idx && p.turnCount === 1) return false;
+      return ![p.center, p.collab].some((h) => h && !h.rested && isFlowGlowCard(h.stack[0]));
+    },
     *run(ctx) {
       yield* ctx.revealTopDeckAndProcess({ count: 2, useRevealBonus: false, match: () => true, dest: 'archive', rest: 'archive' });
       yield* ctx.addTurnBuff({

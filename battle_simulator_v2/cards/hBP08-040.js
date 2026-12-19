@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP08-040',
-  ai: { collabValue: () => 45 },
+  ai: { collabValue: ({ engine, player, holomem }) => { const opp = engine.state.players[1 - engine.state.players.indexOf(player)]; return holomem && (holomem.attachments || []).some((a) => engine._nameIs(a, '鬼神刀「阿修羅」')) && !opp?.collab && (opp?.back || []).length > 0 ? 45 : 0; } },
   collabEffect: {
     name: '桜の気配に誘われて',
     *run(ctx) {

@@ -24,6 +24,12 @@ export default {
     },
   },
   spOshiSkill: {
+    aiSkip(engine, idx) {
+      const p = engine.state.players[idx];
+      const canBuff = [p.center, p.collab].some((h) => h && !h.rested && nameIs(engine, h.stack[0], '風真いろは'));
+      const canDraw = p.deck.length > 0 && engine._stageHolomems(p).some((h) => !!h.stack[0].buzz);
+      return !canBuff && !canDraw;
+    },
     *run(ctx) {
       const cheerCount = ctx.holomems('self').reduce((s, e) => s + e.holomem.cheers.length, 0);
       if (cheerCount > 0) {

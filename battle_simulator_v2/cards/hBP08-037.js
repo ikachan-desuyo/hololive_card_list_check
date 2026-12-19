@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP08-037',
-  ai: { bloomValue: 45, cheerGain: 1 },
+  ai: { bloomValue: ({ engine, player }) => { const opp = engine.state.players[1 - engine.state.players.indexOf(player)]; return engine._stageHolomems(player).some((h) => engine._nameIs(h.stack[0], 'フワワ・アビスガード')) && (opp?.center || opp?.collab) ? 45 : 0; }, cheerGain: 1 },
   bloomEffect: {
     name: 'トゥインクル・アイドル',
     *run(ctx) {

@@ -4,7 +4,7 @@
  */
 export default {
   number: 'hBP08-048',
-  ai: { collabValue: () => 50 },
+  ai: { collabValue: ({ engine, player }) => (player.deck.length > 0 && engine._stageHolomems(player).some((h) => h.cheers.length > 0) ? 50 : 0) },
   collabEffect: {
     name: 'けはいあり183cm',
     *run(ctx) {

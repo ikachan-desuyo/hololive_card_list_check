@@ -3,6 +3,10 @@ export default {
   number: 'hBP10-003',
   oshiSkill: {
     cost: 2,
+    aiSkip: (engine, idx) => engine.state.players[idx].deck.length === 0,
+    ai: {
+      value: ({ player }) => (!player.usedSpOshiSkillThisGame && player.holoPower.length < 5 && player.hand.some((c) => c.supportType === 'ツール' && (c.tags || []).includes('恐竜')) ? -10 : 28),
+    },
     *run(ctx) {
       yield* ctx.searchDeckToHand({
         match: { supportType: 'ツール', tag: '恐竜' },
@@ -15,6 +19,12 @@ export default {
   spOshiSkill: {
     cost: 3,
     canUse: () => true,
+    aiSkip(engine, idx) {
+      const c = engine.state.players[idx].center;
+      if (!c || !engine._hasBloomLevel(c, '2nd') || !engine._nameIs(c.stack[0], 'アキ・ローゼンタール')) return true;
+      const opp = engine.state.players[1 - idx];
+      return ![opp.center, opp.collab].some((h) => h && !(h.attachments || []).some((a) => a.supportType === 'ツール' && (a.tags || []).includes('恐竜')));
+    },
     *run(ctx) {
       const c = ctx.player.center;
       if (!c || !ctx.isBloomLevel(c, '2nd') || !ctx.nameIs(c.stack[0], 'アキ・ローゼンタール')) return;

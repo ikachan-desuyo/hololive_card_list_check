@@ -4,7 +4,7 @@
  */
 export default {
   number: 'hBP07-082',
-  ai: { collabValue: () => 60 },
+  ai: { collabValue: ({ player }) => (player.deck.length > 0 ? 60 : 0) },
   collabEffect: {
     name: 'ねぽらぼが最強です！！！！！！！！！！！！！',
     *run(ctx) {

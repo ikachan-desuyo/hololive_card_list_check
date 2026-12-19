@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP07-057',
-  ai: { collabValue: () => 45 },
+  ai: { collabValue: ({ engine, player }) => { const opp = engine.state.players[1 - engine.state.players.indexOf(player)]; return engine._stageHolomems(opp).length > 0 ? 45 : 0; } },
   collabEffect: {
     name: '君と遊ぶとドキドキしちゃう…',
     *run(ctx) {

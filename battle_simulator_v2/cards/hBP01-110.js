@@ -19,6 +19,9 @@ export default {
             cards: [...center.holomem.cheers],
             count: 2,
             title: 'アーカイブする相手センターのエールを選択（2枚）',
+            intent: 'cheerSource',
+            cheerSourcePos: center.holomem.cheers.map(() => center.pos),
+            side: 'opp',
           });
           for (const cheer of picked) {
             const idx = center.holomem.cheers.indexOf(cheer);
@@ -37,11 +40,15 @@ export default {
         side: 'opp',
         filter: (e) => e.holomem.cheers.length > 0,
         title: 'エールをアーカイブする相手のホロメンを選択',
+        intent: 'cheerSource',
       });
       if (!target) return;
       const cheer = yield ctx.chooseCard({
         cards: [...target.holomem.cheers],
         title: 'アーカイブする相手のエールを選択',
+        intent: 'cheerSource',
+        cheerSourcePos: target.holomem.cheers.map(() => target.pos),
+        side: 'opp',
       });
       if (!cheer) return;
       const i = target.holomem.cheers.indexOf(cheer);

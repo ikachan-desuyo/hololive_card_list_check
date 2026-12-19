@@ -7,7 +7,7 @@ const FOOD_EVENT = { supportType: 'イベント', tag: '食べ物' };
 
 export default {
   number: 'hBP08-076',
-  ai: { collabValue: () => 60 },
+  ai: { collabValue: ({ player }) => (player.deck.length > 0 ? 60 : 0) },
   collabEffect: {
     name: 'おいしいごはんの夢',
     *run(ctx) {

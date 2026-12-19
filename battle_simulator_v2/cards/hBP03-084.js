@@ -3,12 +3,9 @@ export default {
   number: 'hBP03-084',
   ai: {
     roleTags: ['search'],
-    supportValue({ engine, player }) {
-      const oshi = player.oshi;
-      if (!oshi?.color || player.holoPower.length < 1) return 0;
-      const hits = player.deck.some((c) =>
-        c.kind === 'holomen' && engine._hasBloomLevel(c, '1st') && engine._hasColorCard(c, oshi.color));
-      return hits ? 24 : 0;
+    supportValue({ player }) {
+      if (!player.oshi?.color || player.holoPower.length < 1 || player.deck.length === 0) return 0;
+      return 22;
     },
   },
   support: {

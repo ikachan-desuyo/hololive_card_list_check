@@ -23,6 +23,7 @@ export default {
           side: 'self',
           filter: (e) => e.holomem !== downed,
           title: `緑エール ${cheer.name} を付け替える自分のホロメンを選択`,
+          intent: 'cheerTarget',
         });
         if (!entry) break;
         ctx.moveCheer(cheer, downed, entry.holomem);
@@ -31,6 +32,10 @@ export default {
   },
   spOshiSkill: {
     name: '幸運兎',
+    aiSkip(engine, idx) {
+      const p = engine.state.players[idx];
+      return !((p) => [...p.hand, ...[p.center, p.collab, ...(p.back || [])].filter(Boolean).map((h) => h.stack[0])].some((c) => /サイコロ/.test(JSON.stringify(c?.keywords || '') + (c?.supportText || '') + (c?.arts || []).map((a) => a.text || '').join(''))))(p);
+    },
     *run(ctx) {
       ctx.addTurnModifier({
         kind: 'diceFixed',

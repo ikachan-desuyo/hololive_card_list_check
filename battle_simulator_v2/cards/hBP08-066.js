@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP08-066',
-  ai: { collabValue: () => 40 },
+  ai: { collabValue: ({ player }) => (player.archive.some((c) => c.kind === 'support') ? 40 : 0) },
   collabEffect: {
     name: 'そんなに顔赤い？',
     *run(ctx) {

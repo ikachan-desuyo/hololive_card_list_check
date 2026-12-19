@@ -23,11 +23,16 @@ export default {
     },
   },
   ai: {
-    supportValue({ engine, player }) {
+    supportValue({ engine, idx, player }) {
       if (!player.oshi || !engine._nameIs(player.oshi, '大神ミオ')) return 0;
       if (engine._stageCount(player) === 0 || player.deck.length === 0) return 0;
-      const supports = player.deck.filter((c) => c.kind === 'support').length;
-      return Math.round(Math.min(3, player.deck.length) * (supports / player.deck.length) * 20);
+      const myIdx = idx ?? engine.state.players.indexOf(player);
+      const lookN = Math.min(3, player.deck.length);
+      const knownTop = (engine.state.knowledge?.viewers?.[myIdx]?.zones?.[myIdx]?.deckTop || []).slice(0, lookN);
+      const knownSupports = knownTop.filter((num) => num && engine.cardLibrary?.getByNumber?.(num)?.kind === 'support').length;
+      const unknown = Math.max(0, lookN - knownTop.filter(Boolean).length);
+      // 未知スロットは平均サポート比率（約0.35）で期待値を算出（非公開の山札は覗かない）
+      return Math.round((knownSupports + unknown * 0.35) * 20);
     },
   },
 };

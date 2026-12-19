@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP08-033',
-  ai: { collabValue: () => 60, cheerGain: 2 },
+  ai: { collabValue: ({ engine, player }) => (player.cheerDeck.length > 0 && engine._stageHolomems(player).some((h) => (h.stack[0].tags || []).includes('ID')) ? 60 : 0), cheerGain: 2 },
   collabEffect: {
     name: '監視者の眼差し',
     *run(ctx) {

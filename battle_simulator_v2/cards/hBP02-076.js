@@ -4,10 +4,12 @@ export default {
   ai: {
     roleTags: ['search'],
     supportValue({ engine, player }) {
+      if (player.deck.length === 0) return 0;
       const debuts = player.hand.filter((c) => c.kind === 'holomen' && engine._hasBloomLevel(c, 'Debut'));
-      const hasTarget = debuts.some((d) => player.deck.some((c) =>
-        c.kind === 'holomen' && engine._hasBloomLevel(c, '1st') && !c.buzz && engine._nameIs(c, d.name)));
-      return hasTarget ? 34 : 0;
+      if (debuts.length === 0) return 0;
+      // 公開情報（ステージに同名Debutがいて手札に余剰Debutがある場合）のみ優先評価
+      const hasBase = debuts.some((d) => engine._stageHolomems(player).some((h) => engine._nameIs(h.stack[0], d.name)));
+      return hasBase ? 30 : 12;
     },
   },
   support: {

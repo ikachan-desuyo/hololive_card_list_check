@@ -4,7 +4,7 @@
  */
 export default {
   number: 'hBP08-030',
-  ai: { collabValue: () => 45, cheerGain: 1 },
+  ai: { collabValue: ({ player }) => (player.cheerDeck.length > 0 && (player.back || []).length > 0 && player.hand.some((c) => c.kind === 'holomen' && (c.tags || []).includes('ID2期生')) ? 45 : 0), cheerGain: 1 },
   collabEffect: {
     name: '一歩ずつ',
     *run(ctx) {

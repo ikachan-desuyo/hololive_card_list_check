@@ -19,6 +19,7 @@ export default {
   },
   oshiSkill: {
     name: 'ワールドワイドな最強アイドル！',
+    aiSkip: (engine, idx) => !(engine.state.players[idx].back || []).some((h) => h && engine._nameIs(h.stack[0], '赤井はあと') && engine._hasBloomLevel(h, 'Debut')),
     ai: { value: 50 },
     *run(ctx) {
       yield* ctx.returnCardsToDeck({

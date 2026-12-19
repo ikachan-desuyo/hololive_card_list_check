@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP07-030',
-  ai: { bloomValue: 35 },
+  ai: { bloomValue: ({ engine, player, holomem }) => (holomem?.stack?.[0]?.buzz && engine._stageHolomems(player).some((h) => h.damage > 0) ? 35 : 0) },
   bloomEffect: {
     name: 'holoRêve -いろは-',
     *run(ctx) {

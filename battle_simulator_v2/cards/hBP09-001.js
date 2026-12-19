@@ -19,6 +19,11 @@ export default {
 
   oshiSkill: {
     name: '大空警察出動！',
+    aiSkip(engine, idx) {
+      const p = engine.state.players[idx];
+      const opp = engine.state.players[1 - idx];
+      return p.deck.length === 0 || engine._stageCount(p) >= 6 || engine._stageHolomems(opp).length === 0;
+    },
     *run(ctx) {
       const oppTarget = yield ctx.chooseHolomem({
         side: 'opp',

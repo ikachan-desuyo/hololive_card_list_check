@@ -5,6 +5,12 @@ export default {
   number: 'hBP05-003',
   ai: { roleTags: ['draw', 'search'], synergyWith: { names: ['尾丸ポルカ', '座員'] } },
   oshiSkill: {
+    aiSkip(engine, idx) {
+      const p = engine.state.players[idx];
+      if (p.deck.length === 0) return true;
+      const zain = engine._stageHolomems(p).reduce((s, h) => s + h.attachments.filter((a) => nameIs(engine, a, '座員')).length, 0);
+      return zain <= p.hand.length;
+    },
     *run(ctx) {
       const zainCount = ctx.holomems('self').reduce(
         (s, e) => s + e.holomem.attachments.filter((a) => nameIs(ctx.engine, a, '座員')).length, 0,
@@ -14,6 +20,7 @@ export default {
     },
   },
   spOshiSkill: {
+    aiSkip: (engine, idx) => engine.state.players[idx].deck.length === 0,
     *run(ctx) {
       yield* ctx.lookTopDeckAndPick({
         count: 7,

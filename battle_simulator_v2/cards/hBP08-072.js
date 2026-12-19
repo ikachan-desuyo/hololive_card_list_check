@@ -7,7 +7,7 @@ const MYTH_HOLOMEN = { kind: 'holomen', tag: 'Myth' };
 
 export default {
   number: 'hBP08-072',
-  ai: { bloomValue: 45 },
+  ai: { bloomValue: ({ player }) => (player.archive.filter((c) => c.kind === 'holomen' && (c.tags || []).includes('Myth')).length >= 8 ? 45 : 0) },
   bloomEffect: {
     name: 'Natsu Ina!!',
     *run(ctx) {

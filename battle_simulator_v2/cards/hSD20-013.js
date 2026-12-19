@@ -36,7 +36,12 @@ export default {
     },
   },
   ai: {
-    playValue: ({ opp }) => (opp?.back?.length > 0 ? 45 : 0),
+    playValue: ({ engine, idx, player, opp }) => {
+      const canAttack = [player.center, player.collab].some((h) => h && !h.rested && (h.stack[0].arts || []).some((a) => engine._canPayCheers(h.cheers, a.cost)));
+      const canSwap = !!(opp?.center && opp?.back?.length > 0);
+      if (canSwap && canAttack) return 48;
+      return player.deck.length >= 3 ? 25 : -10;
+    },
     roleTags: ['disrupt', 'draw'],
     synergyWith: { tags: ['アソビ★まわり隊！'] },
   },

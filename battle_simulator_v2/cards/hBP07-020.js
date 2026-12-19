@@ -4,7 +4,7 @@
  */
 export default {
   number: 'hBP07-020',
-  ai: { collabValue: () => 45 },
+  ai: { collabValue: ({ engine, player }) => { const opp = engine.state.players[1 - engine.state.players.indexOf(player)]; return opp?.center && engine._hasBloomLevel(opp.center, '2nd') ? 45 : 0; } },
   collabEffect: {
     name: 'Ya ya ya ya ya～!',
     *run(ctx) {

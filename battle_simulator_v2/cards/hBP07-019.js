@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP07-019',
-  ai: { bloomValue: 60 },
+  ai: { bloomValue: ({ player }) => (player.deck.length > 0 ? 60 : 0) },
   bloomEffect: {
     name: '準備万端！',
     *run(ctx) {

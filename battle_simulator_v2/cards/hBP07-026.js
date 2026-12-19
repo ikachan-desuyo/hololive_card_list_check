@@ -4,7 +4,7 @@
  */
 export default {
   number: 'hBP07-026',
-  ai: { bloomValue: 55 },
+  ai: { bloomValue: ({ player }) => (player.deck.length > 0 ? 55 : 0) },
   bloomEffect: {
     name: '早く来ないかな…',
     *run(ctx) {

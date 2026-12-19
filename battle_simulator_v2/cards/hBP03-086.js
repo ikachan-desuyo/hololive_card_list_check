@@ -11,9 +11,8 @@ export default {
     developSupport: true,
     roleTags: ['search'],
     supportValue({ engine, player }) {
-      if (engine._stageCount(player) >= 6) return 0;
-      const hits = player.deck.filter((c) => isExtraUnlimitedDebut(engine, c)).length;
-      return hits > 0 ? (engine._stageCount(player) <= 4 ? 26 : 16) : 0;
+      if (engine._stageCount(player) >= 6 || player.deck.length === 0) return 0;
+      return engine._stageCount(player) <= 4 ? 26 : 16;
     },
   },
   support: {

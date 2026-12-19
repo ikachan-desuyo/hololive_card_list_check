@@ -18,6 +18,11 @@ export default {
     },
   },
   spOshiSkill: {
+    aiSkip(engine, idx) {
+      const p = engine.state.players[idx];
+      if (engine.state.firstPlayer === idx && p.turnCount === 1) return true;
+      return ![p.center, p.collab].some((h) => h && !h.rested && engine._nameIs(h.stack[0], 'アユンダ・リス') && (h.stack[0].arts || []).some((a) => engine._canPayCheers(h.cheers, a.cost)));
+    },
     *run(ctx) {
       const targets = ctx.holomems('self', (e) => ctx.nameIs(e.top, 'アユンダ・リス')).map((e) => e.holomem);
       if (targets.length === 0) return;

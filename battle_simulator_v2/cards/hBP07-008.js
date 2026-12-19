@@ -4,7 +4,7 @@
  */
 export default {
   number: 'hBP07-008',
-  ai: { collabValue: () => 70 },
+  ai: { collabValue: ({ engine, player }) => { const i = engine.state.players.indexOf(player); return (engine.state.firstPlayer != null && i >= 0 && i !== engine.state.firstPlayer && player.turnCount === 1) ? 70 : 0; } },
   collabEffect: {
     name: 'もういっぺぇ',
     canUse: (ctx) => ctx.isFirstTurnGoingSecond(),

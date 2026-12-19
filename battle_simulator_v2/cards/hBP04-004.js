@@ -30,6 +30,7 @@ export default {
     },
   },
   spOshiSkill: {
+    aiSkip: (engine, idx) => !engine._stageHolomems(engine.state.players[idx]).some((h) => engine._nameIs(h.stack[0], '雪花ラミィ')),
     *run(ctx) {
       const entry = yield ctx.chooseHolomem({
         side: 'self',

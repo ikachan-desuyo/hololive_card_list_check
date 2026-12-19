@@ -3,6 +3,8 @@ export default {
   number: 'hBP02-084',
   ai: {
     roleTags: ['draw', 'search'],
+    keepValue: 70,
+    discardCost: -45,
     supportValue({ player }) {
       if (player.deck.length === 0) return 0;
       return player.deck.length >= 2 ? 30 : 12;

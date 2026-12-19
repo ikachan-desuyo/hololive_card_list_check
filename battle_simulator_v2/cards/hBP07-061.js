@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP07-061',
-  ai: { bloomValue: 55 },
+  ai: { bloomValue: ({ engine, player }) => (player.deck.length > 0 && player.oshi && engine._nameIs(player.oshi, 'シオリ・ノヴェラ') ? 55 : 0) },
   bloomEffect: {
     name: 'A New Chapter Begins!',
     *run(ctx) {

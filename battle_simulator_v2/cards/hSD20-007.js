@@ -28,7 +28,7 @@ export default {
     },
   },
   ai: {
-    bloomValue: 20,
+    bloomValue: ({ engine, player, holomem }) => (holomem && engine._zoneOf(holomem) === 'center' && player.collab ? 20 : 0),
     roleTags: ['finisher'],
     synergyWith: { tags: ['アソビ★まわり隊！'] },
   },

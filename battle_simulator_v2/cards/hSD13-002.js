@@ -5,6 +5,9 @@ export default {
   oshiSkill: {
     name: 'Boat Goes Binted',
     aiSkip: (eng, idx) => { const opp = eng.state.players[1 - idx]; return !opp.center || !opp.collab; },
+    ai: {
+      value: ({ player }) => (!player.usedSpOshiSkillThisGame && player.holoPower.length < 4 ? -10 : 22),
+    },
     *run(ctx) {
       yield* ctx.swapStage('opp', { zone: 'center' }, { zone: 'collab' });
     },

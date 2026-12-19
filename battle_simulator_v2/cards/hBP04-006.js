@@ -12,6 +12,10 @@ export default {
   },
   spOshiSkill: {
     canUse: (engine, ownerIdx) => engine.state.players[ownerIdx].life.length <= 3,
+    aiSkip(engine, idx) {
+      const c = engine.state.players[idx].center;
+      return !c || c.rested || !engine._nameIs(c.stack[0], '大空スバル') || !(c.stack[0].arts || []).some((a) => engine._canPayCheers(c.cheers, a.cost));
+    },
     *run(ctx) {
       const center = ctx.player.center;
       if (!center || !ctx.nameIs(center.stack[0], '大空スバル')) return;

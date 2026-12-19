@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP08-064',
-  ai: { collabValue: () => 50 },
+  ai: { collabValue: ({ engine, player }) => { const opp = engine.state.players[1 - engine.state.players.indexOf(player)]; return player.hand.length >= 1 && (opp?.center || opp?.collab) ? 50 : 0; } },
   collabEffect: {
     name: '荒事上等',
     *run(ctx) {

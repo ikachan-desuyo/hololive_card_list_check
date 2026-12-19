@@ -4,11 +4,20 @@ export default {
   ai: {
     roleTags: ['search', 'draw'],
     synergyWith: { tags: ['Promise'] },
-    supportValue({ player }) {
-      if (player.hand.length - 1 > 6) return 0;
-      const hasPromiseInDeck = player.deck.some(
-        (c) => c.kind === 'holomen' && (c.tags || []).includes('Promise'));
-      return hasPromiseInDeck ? 26 : 8;
+    supportValue({ engine, idx, player }) {
+      if (player.hand.length - 1 > 6 || player.deck.length === 0) return 0;
+      const myIdx = idx ?? engine.state.players.indexOf(player);
+      const knownTop = (engine.state.knowledge?.viewers?.[myIdx]?.zones?.[myIdx]?.deckTop || []).slice(0, 4);
+      const knownHits = knownTop.filter((num) => {
+        const c = num ? engine.cardLibrary?.getByNumber?.(num) : null;
+        return c?.kind === 'holomen' && (c.tags || []).includes('Promise');
+      }).length;
+      const lookN = Math.min(4, player.deck.length);
+      const unknown = Math.max(0, lookN - knownTop.slice(0, lookN).filter(Boolean).length);
+      const stageMatch = engine._stageHolomems(player).some((h) => (h.stack[0].tags || []).includes('Promise'));
+      if (knownHits > 0) return Math.min(30, 20 + knownHits * 4);
+      if (unknown === 0) return 6;
+      return stageMatch ? 22 + Math.min(4, unknown) : 14;
     },
   },
   support: {

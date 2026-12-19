@@ -16,7 +16,7 @@ function* runMySpecial(ctx) {
 
 export default {
   number: 'hBP07-085',
-  ai: { collabValue: () => 55 },
+  ai: { collabValue: ({ player }) => (player.deck.length > 0 ? 55 : 0) },
   collabEffect: {
     name: '私のとっておき！',
     run: runMySpecial,

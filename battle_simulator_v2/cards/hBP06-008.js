@@ -20,6 +20,7 @@ export default {
     },
   },
   oshiSkill: {
+    aiSkip: (engine, idx) => engine.state.players[idx].deck.length === 0,
     *run(ctx) {
       const value = yield* ctx.rollDice();
       const life = ctx.player.life.length;

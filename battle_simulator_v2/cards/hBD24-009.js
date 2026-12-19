@@ -13,7 +13,7 @@ export default {
   spOshiSkill: {
     name: 'Birthday Gift ～Green～',
     canUse: () => true,
-    aiSkip: (eng, idx) => !eng.state.players[idx].deck.some((c) => c?.kind === 'holomen' && eng._hasColorCard(c, '緑')),
+    aiSkip: (eng, idx) => eng.state.players[idx].deck.length === 0,
     *run(ctx) {
       yield* ctx.searchDeckToHand({ match: { kind: 'holomen', color: '緑' }, title: '手札に加える緑ホロメンを選択' });
     },

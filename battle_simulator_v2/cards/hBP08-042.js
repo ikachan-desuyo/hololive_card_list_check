@@ -4,7 +4,7 @@
  */
 export default {
   number: 'hBP08-042',
-  ai: { bloomValue: 35 },
+  ai: { bloomValue: ({ player }) => (player.hand.length >= 2 ? 35 : 0) },
   bloomEffect: {
     name: 'グーテンモルゲン -穏やかな朝-',
     *run(ctx) {

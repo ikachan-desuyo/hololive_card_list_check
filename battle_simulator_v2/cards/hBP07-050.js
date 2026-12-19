@@ -4,7 +4,14 @@
  */
 export default {
   number: 'hBP07-050',
-  ai: { collabValue: () => 70 },
+  ai: { collabValue: ({ engine, player }) => {
+    const i = engine.state.players.indexOf(player);
+    if (!(engine.state.firstPlayer != null && i >= 0 && i !== engine.state.firstPlayer && player.turnCount === 1)) return 0;
+    const c = player.center;
+    if (!c || !engine._nameIs(c.stack[0], 'オーロ・クロニー')) return 0;
+    const canBloom = player.hand.some((card) => card.kind === 'holomen' && engine._hasBloomLevel(card, '1st') && engine._canBloom(c, card, { ignoreFirstTurn: true }));
+    return canBloom ? 70 : 0;
+  } },
   collabEffect: {
     name: 'この日が来た！',
     canUse: (ctx) => ctx.isFirstTurnGoingSecond(),

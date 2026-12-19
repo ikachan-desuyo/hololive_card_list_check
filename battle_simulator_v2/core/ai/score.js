@@ -13,7 +13,7 @@
  * 公平性: 公開情報のみ（相手の手札/山札の中身・順序は見ない）。
  */
 
-import { maxArtDmg, incomingDamageToCenter, unmetCost, cheerBudgetThisTurn, opponentExtraCheerProjection } from './evaluate.js';
+import { maxArtDmg, incomingDamageToCenter, unmetCost, cheerBudgetThisTurn, opponentExtraCheerProjection, expectedLifeLossOf } from './evaluate.js';
 import { planLineBonus, planNeedsColor, gamePlanOf } from './gameplan.js';
 import { distinctKeyOf, isMultiSelectionValid } from '../effects/runner.js';
 
@@ -33,14 +33,49 @@ export function holomenValue(card) {
   return (card.hp || 0) + maxArtDmg(card) * 0.5;
 }
 
-/** 手札に残す価値（ペナルティで戻す時は低い順に捨てる）。デッキプロファイルのキーカードは残す */
+/** 手札に残す価値（ペナルティ戻し・破棄コスト時は低い順に捨てる）。
+ *  - ステージに既に同名土台が2〜3体以上ある時の余剰Debutは大きく価値を下げる
+ *  - 次ターン乗れる1st/2ndや、ai.keepValue の高い切り札サポートは手厚く保護する */
 function cardKeepValue(card, engine = null, idx = -1) {
+  if (!card) return 0;
   let v = 10;
-  if (card.kind === 'holomen') v = card.bloomLevel === 'Debut' ? 50 : 35;
-  else if (card.kind === 'support') v = 25;
+  if (card.kind === 'holomen') {
+    const order = { Debut: 0, Spot: 0, '1st': 1, '2nd': 2 };
+    const lvl = order[card.bloomLevel] ?? 0;
+    if (engine && idx >= 0) {
+      const p = engine.state.players[idx];
+      const sameName = (a, b) => engine._nameIs(a, b.name) || engine._nameIs(b, a.name);
+      const stage = engine._stageHolomems(p);
+      if (lvl === 0) {
+        const sameOnStage = stage.filter((h) => sameName(h.stack[0], card)).length;
+        const sameInHand = (p.hand || []).filter((c) => c.kind === 'holomen' && (order[c.bloomLevel] ?? 0) === 0 && sameName(c, card)).length;
+        if (stage.length === 0 || sameOnStage === 0) v = 65;
+        else if (sameOnStage === 1) v = 45;
+        else if (sameOnStage === 2) v = 20;
+        else v = 10;
+        if (stage.length >= 5) v -= 8;
+        if (sameOnStage + sameInHand >= 4 && (card.hp || 0) <= 80) v -= 6;
+        v += (card.hp || 0) * 0.05;
+      } else {
+        const hasBase = stage.some((h) => (order[h.stack[0].bloomLevel] ?? 0) < lvl && sameName(h.stack[0], card));
+        const dupInHand = (p.hand || []).filter((c) => c !== card && c.number === card.number).length;
+        if (lvl === 1) v = hasBase ? 68 : 30;
+        else v = hasBase ? 78 : 42;
+        if (dupInHand > 0) v -= 16;
+      }
+    } else {
+      v = lvl === 0 ? 50 : lvl === 2 ? 45 : 35;
+    }
+  } else if (card.kind === 'support') {
+    v = 25;
+  }
   if (engine && idx >= 0) {
+    const p = engine.state.players[idx];
+    const def = engine.registry?.get?.(card.number);
+    const kv = resolveHint(def?.ai?.keepValue, { engine, idx, player: p, card });
+    if (kv != null) v = kv;
     const prof = gamePlanOf(engine, idx).profile;
-    if (prof?.keyCards?.includes(card.number)) v += 30; // テーマの要は手放さない
+    if (prof?.keyCards?.includes(card.number)) v += 25; // テーマの要は手放さない
   }
   return v;
 }
@@ -53,6 +88,80 @@ function resolveHint(hint, ctx) {
   return Number.isFinite(n) ? n : null;
 }
 
+/** 手札全戻し・リフレッシュ系サポートか（マネちゃん・ギリわるロボ等） */
+export function isRefreshSupport(card) {
+  if (!card || card.kind !== 'support') return false;
+  const text = card.supportText || '';
+  return /手札[^。]*(戻|引き直)/.test(text);
+}
+
+/** 非LIMITEDの山札上確認・サーチ系サポートか（サブパソコン等 — 純ドローより先に使う） */
+export function isNonLimitedLookSearchSupport(engine, card) {
+  if (!card || card.kind !== 'support' || card.limited) return false;
+  const def = engine.registry?.get?.(card.number);
+  if (!def?.support) return false;
+  if (isDevelopSupport(engine, card)) return false;
+  const text = card.supportText || '';
+  const looksOrSearches = /(デッキの上|山札の上|デッキ(から|の中))/.test(text)
+    && /(手札に加える|公開|見る|確認)/.test(text);
+  if (looksOrSearches && isFreePlaySupport(engine, card)) return true;
+  return def.ai?.freePlay === true && /サーチ|search/.test((def.ai?.roleTags || []).join(','));
+}
+
+/** 推しスキルがカード定義 aiSkip でスキップ推奨か */
+export function isOshiSkillSkipped(engine, idx, skillIndex) {
+  const p = engine.state.players[idx];
+  const skill = p?.oshi?.oshiSkills?.[skillIndex];
+  if (!skill) return false;
+  const odef = engine.registry?.get?.(p.oshi.number);
+  const skillDef = skill.sp ? odef?.spOshiSkill : odef?.oshiSkill;
+  const skipFn = skillDef?.aiSkip || skillDef?.ai?.aiSkip || odef?.ai?.aiSkip;
+  if (!skipFn) return false;
+  return !!(typeof skipFn === 'function' ? skipFn(engine, idx, skill) : skipFn);
+}
+
+/** リフレッシュ系より先に使い切るべき行動（展開・装着・パソコン系）が手札にあるか */
+function hasUsableBeforeRefresh(engine, p, refreshCard) {
+  const stage = engine._stageHolomems(p);
+  const stageCount = stage.length;
+  for (const c of p.hand || []) {
+    if (!c || c === refreshCard) continue;
+    if (c.kind === 'holomen' && c.bloomLevel === 'Debut' && stageCount < 6 && !c.cannotPlayToStage) return true;
+    if (c.kind === 'support') {
+      const def = engine.registry?.get?.(c.number);
+      if (['ツール', 'マスコット', 'ファン'].includes(c.supportType)) {
+        if (stage.some((h) => engine._canAttachSupport(h, c))) return true;
+      }
+      if (!c.limited && def?.support) {
+        if (isDevelopSupport(engine, c) && stageCount < 6 && p.deck.length > 0) return true;
+        if (isNonLimitedLookSearchSupport(engine, c) && p.deck.length > 0) {
+          const sv = supportValue(engine, p, c);
+          if (sv > 6) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/** 手札Debutの place 優先スコア（高HP・有効コラボ効果持ちを先に出す） */
+export function scorePlaceDebut(engine, idx, card) {
+  const p = engine.state.players[idx];
+  const stageCount = engine._stageCount(p);
+  let v = stageCount < 3 ? 52 : stageCount < 5 ? 30 : 12;
+  if (!card) return v;
+  v += holomenValue(card) * 0.08;
+  // 後攻1T目 hBP07-050 等、今ターン有効なコラボ効果を持つDebutは優先して盤面に置く
+  const def = engine.registry?.get?.(card.number);
+  if (def?.ai?.collabValue) {
+    const cv = resolveHint(def.ai.collabValue, {
+      engine, idx, player: p, opp: engine.state.players[1 - idx], card, holomem: { stack: [card], cheers: [], attachments: [], damage: 0 },
+    });
+    if (cv != null && cv > 0) v += Math.min(18, cv * 0.2);
+  }
+  return v;
+}
+
 /** サポートカードの価値（デッキプロファイルのヒント ＞ カード定義 ai.playValue / ai.supportValue ＞ テキスト汎用評価） */
 function supportValue(engine, p, card) {
   const def = engine.registry.get(card.number);
@@ -61,10 +170,19 @@ function supportValue(engine, p, card) {
   // デッキプロファイルの「使いどころ」ヒント（デッキ文脈はカード単体ヒントより強い）
   const prof = gamePlanOf(engine, idx).profile;
   const hint = prof?.supportHints?.[card.number];
-  if (hint != null) return typeof hint === 'function' ? hint({ engine, player: p, card, opp }) : hint;
-  const pv = resolveHint(def?.ai?.playValue, { engine, player: p, card, opp });
-  if (pv != null) return pv;
-  if (def?.ai?.supportValue) return def.ai.supportValue({ engine, player: p, card, opp });
+  let score;
+  if (hint != null) score = typeof hint === 'function' ? hint({ engine, player: p, card, opp }) : hint;
+  else {
+    const pv = resolveHint(def?.ai?.playValue, { engine, player: p, card, opp });
+    if (pv != null) score = pv;
+    else if (def?.ai?.supportValue) score = def.ai.supportValue({ engine, player: p, card, opp });
+  }
+  // 手札全戻し・リフレッシュ系（マネちゃん・ギリわるロボ等）:
+  // 先に使える Debut / 装着サポート(Boros等) / パソコン系が残っている間は必ず後回し
+  if (isRefreshSupport(card) && hasUsableBeforeRefresh(engine, p, card)) {
+    return -1;
+  }
+  if (score != null) return score;
   const text = card.supportText || '';
   // 用途ゲート（ポケカAI Decision Gate の移植・ホロカ流に調整。docs/AI_REFERENCE_POKEMON.md ②）:
   // 引きずり出し系（相手のセンターとバックを交代させる。じゃあ敵だね等）の価値は
@@ -72,8 +190,6 @@ function supportValue(engine, p, card) {
   //   ②相手の育った（エールの乗った）センターを退かす妨害（KOできなくても価値あり）
   // の合成。どちらも無い早撃ちは温存する（LIMITED枠の浪費）。
   if (/相手の.*ホロメン.*交代/.test(text)) {
-    const idx = engine.state.players.indexOf(p);
-    const opp = engine.state.players[1 - idx];
     const fronts = [p.center, p.collab].filter(Boolean);
     const canKOPulled = (opp.back || []).some((b) => {
       const remain = engine.effectiveHp(b) - b.damage;
@@ -86,7 +202,7 @@ function supportValue(engine, p, card) {
     const oppCenterCheers = opp.center ? (opp.center.cheers || []).length : 0;
     return Math.min(30, 8 + oppCenterCheers * 6);
   }
-  let score = 12;
+  score = 12;
   if (/[\d１２３４５６７８９]枚引/.test(text)) score = 24 + Math.max(0, 6 - p.hand.length) * 3;
   if (/デッキから/.test(text) && /(手札に加える|公開し)/.test(text)) score = Math.max(score, 26);
   if (/ステージに出す/.test(text)) score = Math.max(score, engine._stageCount(p) < 4 ? 30 : 8);
@@ -94,14 +210,6 @@ function supportValue(engine, p, card) {
   const sd = text.match(/特殊ダメージ(\d+)/); // 特殊ダメージ系は火力ぶん価値を上げる
   if (sd) score = Math.max(score, 18 + Number(sd[1]) * 0.4);
   if (/回復/.test(text)) score = Math.max(score, 14);
-  // 手札リセット系（マネちゃん等「手札を…戻し…引く」）: 手札に「今すぐ使える装着カード」がある間は後回し
-  // （2026-07 決定監査: 雪民を付ける前にマネちゃんで手札ごと流す順序ミスが観測された）
-  if (/手札[^。]*(戻|引き直)/.test(text)) {
-    const usableFirst = p.hand.some((c) => c !== card && c.kind === 'support'
-      && ['ツール', 'マスコット', 'ファン'].includes(c.supportType)
-      && engine._stageHolomems(p).some((h) => engine._canAttachSupport(h, c)));
-    if (usableFirst) return 6;
-  }
   return score;
 }
 
@@ -159,11 +267,18 @@ function estimateEffectText(text, engine, p) {
 
 /**
  * コラボエフェクトの価値（この形でコラボした時に得られる効果の見積り）。
+ *   collabEffect.canUse が false（例: 後攻1T目限定が2T目以降）なら必ず 0。
  *   カード定義 ai.collabValue 優先 → 効果テキスト(コラボエフェクト)からの汎用推定 → フックのみある場合の保険(18)。
  */
 function collabValueOf(engine, p, card, holomem) {
   const def = engine.registry.get(card.number);
-  if (def?.ai?.collabValue) return def.ai.collabValue({ engine, player: p, card, holomem });
+  const idx = engine.state.players.indexOf(p);
+  const opp = idx >= 0 ? engine.state.players[1 - idx] : null;
+  if (def?.collabEffect?.canUse && idx >= 0) {
+    const cctx = engine._effectContext(idx, { sourceCard: card, sourceHolomem: holomem });
+    if (!def.collabEffect.canUse(cctx)) return 0;
+  }
+  if (def?.ai?.collabValue) return def.ai.collabValue({ engine, idx, player: p, opp, card, holomem });
   const kw = (card.keywords || []).find((k) => /コラボ/.test(k.subtype || ''));
   if (kw) return estimateEffectText(kw.text, engine, p);
   return def?.collabEffect ? 18 : 0;
@@ -229,8 +344,10 @@ export function scoreOptions(engine, idx, pending = engine.state.pending) {
       }
       break;
     case 'attachCheer':
-    case 'attachLifeCheer':
       scoreCheerTargets(engine, idx, pending, out);
+      break;
+    case 'attachLifeCheer':
+      scoreLifeCheerTargets(engine, idx, pending, out);
       break;
     case 'main':
       scoreMainActions(engine, idx, pending, out);
@@ -255,7 +372,114 @@ export function scoreOptions(engine, idx, pending = engine.state.pending) {
   return out;
 }
 
-/** エールの送り先スコア（アーツ解放・前進・過剰投資・リーサル到達） */
+/** 自分の手札にこのホロメンから進化できる2ndカードがあるか（公開/自情報のみ） */
+function hasMatching2ndInHand(engine, p, holomem) {
+  const top = holomem?.stack?.[0];
+  if (!top) return false;
+  return (p.hand || []).some((c) => c.kind === 'holomen'
+    && engine._hasBloomLevel(c, '2nd')
+    && engine._canBloom(holomem, c, { ignoreFirstTurn: true }));
+}
+
+/** ライフ減少時のエール貼り先専用評価（attachLifeCheer）:
+ *  相手ターン攻撃中（または次リセット直前）に貼るため、
+ *  「追撃で落ちる前衛」や「次リセットでお休みになる低HPコラボDebut」を強く避け、
+ *  生き残るバックの本命 1st/2nd または相手ターンを耐えて返せるセンター主力を最優先する。 */
+function scoreLifeCheerTargets(engine, idx, pending, out) {
+  const p = engine.state.players[idx];
+  const opp = engine.state.players[1 - idx];
+  const cheer = pending.cheer;
+  const oppIdx = 1 - idx;
+  const oppExtra = opponentExtraCheerProjection(engine, oppIdx);
+  const noCheerNames = gamePlanOf(engine, idx).profile?.noCheerNames || [];
+
+  const bestEffDmg = (h, cheers) => {
+    const saved = h.cheers; h.cheers = cheers; let d = 0;
+    try {
+      for (const a of (h.stack[0].arts || [])) {
+        if (engine._canPayCheers(cheers, a.cost)) d = Math.max(d, engine._artEffectiveDamage(h, a, idx));
+      }
+    } finally { h.cheers = saved; }
+    return d;
+  };
+
+  for (const opt of pending.options) {
+    const h = engine._holomemAt(p, opt.pos);
+    if (!h) { out[opt.id] = -Infinity; continue; }
+    const top = h.stack[0];
+    const arts = top.arts || [];
+    const allArts = [...arts, ...engine._higherFormArts(top)];
+    const cap = Math.max(0, ...allArts.map((a) => (a.cost || []).length));
+    const afterCheers = cheer ? [...h.cheers, cheer] : [...h.cheers];
+    const dmgNow = bestEffDmg(h, h.cheers);
+    const dmgAfter = cheer ? bestEffDmg(h, afterCheers) : dmgNow;
+    const gain = Math.max(0, dmgAfter - dmgNow);
+    const hpRemain = Math.max(0, engine.effectiveHp(h) - h.damage);
+    const lifeLoss = expectedLifeLossOf(h);
+    const zone = opt.pos.zone;
+    const lvl = top.bloomLevel;
+    const isFollowupDanger = (zone === 'center' || zone === 'collab') && (
+      incomingDamageToCenter(engine, opp, oppIdx, h, { extraCheers: engine.state.turnPlayer === oppIdx ? 0 : oppExtra, includeBackAttackers: engine.state.turnPlayer !== oppIdx }) >= hpRemain
+      || hpRemain <= 80
+    );
+
+    let score = 0;
+    // 上限超過・エール禁止は最優先で回避
+    if (cheer && h.cheers.length >= cap && gain === 0) {
+      score -= 100 + (h.cheers.length - cap) * 20;
+      out[opt.id] = score;
+      continue;
+    }
+    if (noCheerNames.includes(top.name)) {
+      score -= 25;
+    }
+
+    // ゾーン別の生存・行動可能性ベース
+    if (zone === 'back') {
+      if (lvl === '2nd') score += 58;
+      else if (lvl === '1st') {
+        score += 50;
+        if (hasMatching2ndInHand(engine, p, h)) score += 14;
+        else if (allArts.some((a) => (a.dmg || 0) >= 100)) score += 8;
+      } else {
+        score += hpRemain <= 80 ? 4 : 16;
+      }
+      score += Math.min(8, Math.max(0, hpRemain - 70) * 0.06);
+    } else if (zone === 'center') {
+      if (isFollowupDanger) {
+        // このあと追撃で落ちるセンター（特にBuzz）には貼らない
+        score -= 45 * Math.max(1, lifeLoss);
+      } else {
+        // 相手ターンを耐えきって返しに殴れる健康なセンター主力
+        if (lvl === '2nd') score += 62;
+        else if (lvl === '1st') score += 52;
+        else score += 22;
+        if (gain >= 80) score += 16;
+        else if (gain > 0) score += Math.min(12, gain * 0.12);
+      }
+    } else if (zone === 'collab') {
+      // 次リセットでお休みになってバックへ下がるコラボ（特に低HP Debut / 追撃落ち）は強く避ける
+      score -= 22;
+      if (lvl === 'Debut' || lvl === 'Spot') score -= 18;
+      if (hpRemain <= 100) score -= 18;
+      if (isFollowupDanger) score -= 30 * Math.max(1, lifeLoss);
+    }
+
+    // 将来の大技に向けた色前進
+    const big = allArts.reduce((m, a) => ((a.dmg || 0) > ((m && m.dmg) || 0) ? a : m), null);
+    if (big && cheer && unmetCost(afterCheers, big.cost) < unmetCost(h.cheers, big.cost)) {
+      score += 4 + Math.min(18, (big.dmg || 0) * 0.08);
+    }
+    if (cheer && afterCheers.length <= cap && planNeedsColor(engine, idx, top, cheer.color)) {
+      const lvlW = lvl === '2nd' ? 1 : lvl === '1st' ? 0.9 : 0.4;
+      score += planLineBonus(engine, idx, top, 12, 7) * lvlW;
+    }
+
+    out[opt.id] = score;
+  }
+}
+
+/** エールの送り先スコア（アーツ解放・前進・過剰投資・リーサル到達・確定ダウン回避・バック本命育成） */
 function scoreCheerTargets(engine, idx, pending, out) {
   const p = engine.state.players[idx];
   const opp = engine.state.players[1 - idx];
@@ -263,15 +487,15 @@ function scoreCheerTargets(engine, idx, pending, out) {
   const oppCenter = opp.center;
   const oppCenterRemain = oppCenter ? Math.max(0, engine.effectiveHp(oppCenter) - oppCenter.damage) : 0;
   const oppColor = oppCenter ? oppCenter.stack[0].color : null;
-  // 自センターが次の相手ターンに倒され得るか（蓄積の正味価値判定用）。倒される体に大技用エールを貯めても
-  // ダウンで全て失う＝大損。脅威下では「貯め投資」を抑え、即火力/別の体へ回す（死ぬ体に注がない）。
-  const myCenter = p.center;
-  const myCenterRemain = myCenter ? Math.max(0, engine.effectiveHp(myCenter) - myCenter.damage) : 0;
-  const oppThreatToMyCenter = myCenter
-    ? incomingDamageToCenter(engine, opp, 1 - idx, myCenter,
-      { extraCheers: opponentExtraCheerProjection(engine, 1 - idx), includeBackAttackers: true })
-    : 0;
-  const myCenterDoomed = !!myCenter && oppThreatToMyCenter > 0 && oppThreatToMyCenter >= myCenterRemain;
+  const oppExtra = opponentExtraCheerProjection(engine, 1 - idx);
+  const isDoomedHost = (h) => {
+    if (!h) return false;
+    const rem = Math.max(0, engine.effectiveHp(h) - h.damage);
+    const thr = incomingDamageToCenter(engine, opp, 1 - idx, h, { extraCheers: oppExtra, includeBackAttackers: true });
+    return thr > 0 && thr >= rem;
+  };
+  const myCenterDoomed = isDoomedHost(p.center);
+  const myCollabDoomed = isDoomedHost(p.collab);
   const artDmgVs = (h, a) => {
     let v = (a.dmg || 0) + Math.max(0, engine.effects.artsBonus(h, idx));
     for (const tk of a.tokkou || []) if (oppColor === tk.color) v += tk.value;
@@ -301,14 +525,17 @@ function scoreCheerTargets(engine, idx, pending, out) {
   for (const opt of pending.options) {
     const h = engine._holomemAt(p, opt.pos);
     if (!h) { out[opt.id] = -Infinity; continue; }
-    const arts = h.stack[0].arts || [];
+    const top = h.stack[0];
+    const arts = top.arts || [];
     const isActive = opt.pos.zone === 'center' || opt.pos.zone === 'collab'; // 攻撃できる前衛か
+    const isDoomed = (opt.pos.zone === 'center' && myCenterDoomed) || (opt.pos.zone === 'collab' && myCollabDoomed);
+    const hpRemain = Math.max(0, engine.effectiveHp(h) - h.damage);
     let score = 0;
     if (arts.length > 0 && cheer) {
       const afterCheers = [...h.cheers, cheer];
       // 使い切れるエール上限(cap)＝現フォーム＋同名ブルーム後フォームのアーツの最大コスト枚数。
       // これを超えるエールは（火力が伸びる/色が前進する等のメリットが無い限り）純粋な過剰付与。
-      const allArts = [...arts, ...engine._higherFormArts(h.stack[0])];
+      const allArts = [...arts, ...engine._higherFormArts(top)];
       const cap = Math.max(0, ...allArts.map((a) => (a.cost || []).length));
       let useful = false;
       // 実効火力の伸び（解放＋枚数依存スケールを一般的に捕捉。カード番号は見ない）
@@ -316,84 +543,109 @@ function scoreCheerTargets(engine, idx, pending, out) {
       const dmgAfter = bestEffDmg(h, afterCheers);
       const gain = dmgAfter - dmgNow;
       // オーバーキル抑制: この前衛が「既に」相手センターを倒せるなら、さらに火力を盛ってもライフは増えない（KOは1回ぶん）。
-      // 余剰火力の価値を大きく下げ、エールを2体目のアタッカーや色の前進へ回させる（手数＝継続攻撃を増やす）。
       const alreadyLethal = !!oppCenter && isActive && oppCenterRemain > 0 && dmgNow >= oppCenterRemain;
+      // 逆転KO到達判定（死にゆく前衛でも、この1枚で相手センター/コラボを倒し切れるなら例外的に投資OK）
+      let unlocksReverseKO = false;
+      let reverseKOBonus = 0;
+      if (oppCenter && isActive) {
+        const others = [p.center, p.collab].filter((x) => x && x !== h);
+        const otherDmg = others.reduce((s, x) => s + bestEffDmg(x, x.cheers), 0);
+        if (dmgAfter + otherDmg >= oppCenterRemain && dmgNow + otherDmg < oppCenterRemain) {
+          unlocksReverseKO = true;
+          reverseKOBonus = 60 + Math.max(0, expectedLifeLossOf(oppCenter) - 1) * 25;
+        } else if (opp.collab) {
+          const oppCollabRem = Math.max(0, engine.effectiveHp(opp.collab) - opp.collab.damage);
+          if (dmgAfter >= oppCollabRem && dmgNow < oppCollabRem) {
+            unlocksReverseKO = true;
+            reverseKOBonus = 45 + Math.max(0, expectedLifeLossOf(opp.collab) - 1) * 25;
+          }
+        }
+        if (!unlocksReverseKO && budget > 0) {
+          const otherReach = others.reduce((s, x) => s + bestReachableDmg(x, x.cheers, budget), 0);
+          const reachAfter = bestReachableDmg(h, afterCheers, budget) + otherReach;
+          const reachBefore = bestReachableDmg(h, h.cheers, budget) + otherReach;
+          if (reachAfter >= oppCenterRemain && reachBefore < oppCenterRemain) {
+            unlocksReverseKO = true;
+            reverseKOBonus = 25;
+          }
+        }
+      }
+
       if (gain > 0) {
-        // このエールで火力が増える（解放 or 枚数依存で上昇）＝価値。前衛は厚く、バックは攻撃不可なので薄く。
         useful = true;
-        if (alreadyLethal) score += isActive ? 4 : 2; // 既に倒せる＝オーバーキル。追いエールはほぼ無価値
-        else score += isActive ? Math.min(70, 18 + gain * 0.35) : Math.min(20, 6 + gain * 0.08);
+        if (alreadyLethal) score += isActive ? 4 : 2;
+        else if (isActive) {
+          score += isDoomed && !unlocksReverseKO
+            ? Math.min(8, gain * 0.05) // 確定ダウン寸前の前衛への投資は大幅抑制
+            : Math.min(70, 18 + gain * 0.35);
+        } else {
+          // バックは今ターン殴れないため、10点小突きアーツ解放を過大評価しない
+          score += Math.min(18, gain * 0.12);
+        }
       } else {
-        // 火力は増えないが、未解放アーツへ色が前進したか（将来の解放準備）。
-        // 現フォームだけでなく「同名の上位フォーム（Bloom後）のアーツ」への前進も数える＝
-        // 主役2ndの大技に向けて土台Debut/1stの段階から正しい色を貯められる（ゲームプラン層と対）。
         let advanced = false;
         for (const a of allArts) {
           if (engine._canPayCheers(h.cheers, a.cost)) continue;
           if (unmetCost(afterCheers, a.cost) < unmetCost(h.cheers, a.cost)) { advanced = true; break; }
         }
-        if (advanced) { useful = true; score += isActive ? 12 : 5; }
-        else if (h.cheers.length >= cap) {
-          // 過剰付与の禁止: 使い切れる上限(cap)に達した体へ、火力も伸びず色も前進しないエールを足すのは無意味＝強く禁止。
-          // 超過枚数が増えるほど重く罰し、別の体（空きのある前衛/バック）へ回させる。「効果としてメリットがある」場合は
-          // gain>0 や advanced 側に入るのでここには来ない（＝メリットがある余剰だけが許される）。
+        if (advanced) {
+          useful = true;
+          score += isActive ? (isDoomed && !unlocksReverseKO ? 2 : 12) : 5;
+        } else if (h.cheers.length >= cap) {
           score -= 100 + (h.cheers.length - cap) * 20;
-        }
-        else score += 2 - h.cheers.length * 0.3; // 色が噛み合わず前進しない（最小限。空いてる体を優先＝散らす）
-      }
-      // 位置ボーナスは「有用なエール」のときだけ＝攻撃できる前衛に集中。無駄な色を位置目的で前衛に置かない。
-      // センターは「毎ターン居座る唯一の持続アタッカー」＝エールを貯める先として最優先。コラボは次の自ターン開始時に
-      // お休み（バックへ移動）＝積んでも1回しか使えず持続しないので、蓄積先としては低く評価する（即リーサルは別途加点）。
-      if (useful) {
-        // センターが脅威下（次ターン倒され得る）なら集約先としての優先度を下げる（死ぬ体に貯めない）。
-        if (opt.pos.zone === 'center') score += myCenterDoomed ? 8 : 20;
-        else if (opt.pos.zone === 'collab') score += 6;
-      }
-      // 集約ボーナス: 1ターンに殴れるのは前衛(センター+コラボ)中心なので、
-      // 「弱い体を量産」より「最強の1体を伸ばす」方が正しい。このエールでチーム最強前衛の
-      // 実効火力がどれだけ上がるかを重く評価する（既に強い主力＝スケールするアーツに積むほど高い）。
-      // 持続性で重み付け: センター=満額（毎ターン殴れる）／コラボ=半減（次ターンお休みで1回限り）。
-      if (isActive && dmgAfter > 0 && !alreadyLethal) {
-        const fronts = [p.center, p.collab].filter(Boolean);
-        const teamBestBefore = Math.max(0, ...fronts.map((x) => bestEffDmg(x, x.cheers)));
-        const lift = Math.max(0, dmgAfter - teamBestBefore); // h にこのエールを足して最強前衛火力が増えるぶん
-        const sustainW = opt.pos.zone === 'center' ? 1 : 0.5;
-        if (lift > 0) score += Math.min(50, lift * 0.5) * sustainW;
-      }
-      // センター継続蓄積: センターの「最大火力アーツ（=貯め大技）」へエールを近づける置き方を、
-      // 後で必ず使える投資として加点する。1枚/ターンしか増えない細い供給を、循環して下がる体に散らさず
-      // 持続アタッカー(センター)へ貯め続けて大技を解放する方向に寄せる（FUWAMOCO等の貯め大技・継続火力に必須）。
-      if (opt.pos.zone === 'center' && afterCheers.length <= cap && !alreadyLethal && !myCenterDoomed) {
-        const big = allArts.reduce((m, a) => ((a.dmg || 0) > ((m && m.dmg) || 0) ? a : m), null);
-        if (big && unmetCost(afterCheers, big.cost) < unmetCost(h.cheers, big.cost)) score += 12;
-      }
-      // ゲームプラン一致ボーナス: 主役ライン（デッキ火力解析/プロファイルで導出）のホロメンへ、
-      // 主役アーツが必要とする色のエールを送る配分を優先する（序盤の方向付け。過剰付与には足さない）。
-      // プロファイルが「エールを付けない」と指定する名前（コストを払えないサブライン等）は逆に避ける。
-      const noCheer = gamePlanOf(engine, idx).profile?.noCheerNames?.includes(h.stack[0].name);
-      if (noCheer) {
-        score -= 8;
-      } else if (afterCheers.length <= cap && planNeedsColor(engine, idx, h.stack[0], cheer?.color)) {
-        // 成長段階でスケール: 同名ライン内では育った個体（2nd>1st>Debut）へ寄せる。
-        // 使い捨てのDebut（コラボ燃料等）に同名2ndのコスト上限ぶんエールを死蔵する事故を抑える
-        // （2026-07 決定検分: 使い捨てDebutジジに黄4枚が死蔵された）。序盤にDebutしか居ない間は×0.6でも十分機能する。
-        const lvlW = h.stack[0].bloomLevel === '2nd' ? 1 : h.stack[0].bloomLevel === '1st' ? 0.8 : 0.6;
-        score += planLineBonus(engine, idx, h.stack[0], 10, 6) * lvlW;
-      }
-      // リーサル到達（前衛のみ）。センター＋コラボの「合算」実効火力で判定する＝
-      // 1体に盛るより両前衛に振った方が合計火力が高く倒し切れる、というケースも拾う。
-      if (oppCenter && isActive) {
-        const others = [p.center, p.collab].filter((x) => x && x !== h);
-        const otherDmg = others.reduce((s, x) => s + bestEffDmg(x, x.cheers), 0);
-        if (dmgAfter + otherDmg >= oppCenterRemain && dmgNow + otherDmg < oppCenterRemain) {
-          score += 60; // このエールで（合算）リーサル到達
-        } else if (budget > 0) {
-          const otherReach = others.reduce((s, x) => s + bestReachableDmg(x, x.cheers, budget), 0);
-          const reachAfter = bestReachableDmg(h, afterCheers, budget) + otherReach;
-          const reachBefore = bestReachableDmg(h, h.cheers, budget) + otherReach;
-          if (reachAfter >= oppCenterRemain && reachBefore < oppCenterRemain) score += 25;
+        } else {
+          score += 2 - h.cheers.length * 0.3;
         }
       }
+
+      // 確定ダウン寸前の前衛（逆転KOにならない場合）は位置ボーナス・集約・planLineをカットし重罰
+      if (isDoomed && !unlocksReverseKO) {
+        score -= 35 * Math.max(1, expectedLifeLossOf(h));
+      } else {
+        if (useful) {
+          if (opt.pos.zone === 'center') score += 20;
+          else if (opt.pos.zone === 'collab') score += 6;
+        }
+        if (isActive && dmgAfter > 0 && !alreadyLethal) {
+          const fronts = [p.center, p.collab].filter(Boolean);
+          const teamBestBefore = Math.max(0, ...fronts.map((x) => bestEffDmg(x, x.cheers)));
+          const lift = Math.max(0, dmgAfter - teamBestBefore);
+          const sustainW = opt.pos.zone === 'center' ? 1 : 0.5;
+          if (lift > 0) score += Math.min(50, lift * 0.5) * sustainW;
+        }
+        if (opt.pos.zone === 'center' && afterCheers.length <= cap && !alreadyLethal) {
+          const big = allArts.reduce((m, a) => ((a.dmg || 0) > ((m && m.dmg) || 0) ? a : m), null);
+          if (big && unmetCost(afterCheers, big.cost) < unmetCost(h.cheers, big.cost)) score += 12;
+        }
+        // バック育成: 10点Debutではなく「次ターン2ndに乗れる本命1st／大技持ち2nd」へ優先先貼り
+        // （ただし前衛がまだ未充足で投資を必要としている時は、前衛の集中投資を優先するバランス）
+        if (opt.pos.zone === 'back' && afterCheers.length <= cap) {
+          const lvl = top.bloomLevel;
+          if (lvl === '2nd') {
+            score += 18;
+          } else if (lvl === '1st') {
+            score += 14;
+            if (hasMatching2ndInHand(engine, p, h)) score += 10;
+            else if (allArts.some((a) => (a.dmg || 0) >= 100)) score += 3;
+          } else if ((top.hp || 0) <= 80) {
+            score -= 4; // HP70 Debut は壁にも育成株にも向かない
+          }
+          const big = allArts.reduce((m, a) => ((a.dmg || 0) > ((m && m.dmg) || 0) ? a : m), null);
+          if (big && unmetCost(afterCheers, big.cost) < unmetCost(h.cheers, big.cost)) {
+            score += Math.min(10, (big.dmg || 0) * 0.04);
+          }
+          score += Math.min(4, Math.max(0, hpRemain - 70) * 0.04);
+        }
+        const noCheer = gamePlanOf(engine, idx).profile?.noCheerNames?.includes(top.name);
+        if (noCheer) {
+          score -= 8;
+        } else if (afterCheers.length <= cap && planNeedsColor(engine, idx, top, cheer?.color)) {
+          const lvlW = top.bloomLevel === '2nd' ? 1 : top.bloomLevel === '1st' ? 0.9 : 0.45;
+          score += planLineBonus(engine, idx, top, 12, 7) * lvlW;
+        }
+      }
+
+      if (reverseKOBonus > 0) score += reverseKOBonus;
     }
     out[opt.id] = score;
   }
@@ -424,9 +676,15 @@ function scoreMainActions(engine, idx, pending, out) {
         const top = h.stack[0];
         const hpGain = (newCard.hp || 0) - (top.hp || 0);
         const bdef = engine.registry.get(newCard.number);
-        // ブルームエフェクトの価値: カード定義 ai.bloomValue（数値または関数）優先、無ければ「効果あり=+40」
-        const bv = resolveHint(bdef?.ai?.bloomValue, { engine, player: p, card: newCard, holomem: h });
-        const effVal = bv != null ? bv : (bdef?.bloomEffect ? 40 : 0);
+        // ブルームエフェクトの価値: canUse が false なら必ず 0。
+        // そうでなければカード定義 ai.bloomValue（数値または関数）優先、無ければ「効果あり=+40」
+        let effVal = 0;
+        const bloomCanUse = !bdef?.bloomEffect?.canUse
+          || bdef.bloomEffect.canUse(engine._effectContext(idx, { sourceCard: newCard, sourceHolomem: h }));
+        if (bloomCanUse) {
+          const bv = resolveHint(bdef?.ai?.bloomValue, { engine, idx, player: p, opp, card: newCard, holomem: h });
+          effVal = bv != null ? bv : (bdef?.bloomEffect ? 40 : 0);
+        }
         // 火力の伸びは「今のエールで実際に出せる火力(即)」を重く、「火力上限(将来)」を軽く評価する。
         // → 燃料の無い大型2ndへの過大評価（ブルームしても撃てない）を防ぎつつ、育成の布石も少し評価。
         const bestEff = (card, arts) => {
@@ -455,50 +713,132 @@ function scoreMainActions(engine, idx, pending, out) {
         break;
       }
       case 'place': {
-        const stageCount = engine._stageCount(p);
-        score = stageCount < 3 ? 50 : stageCount < 5 ? 25 : 8;
+        score = scorePlaceDebut(engine, idx, p.hand[opt.handIndex]);
         break;
       }
       case 'collab': {
         const h = p.back[opt.backIndex];
         if (!h) break;
         const top = h.stack[0];
+        const s = engine.state;
+        const isFirstTurnGoingFirst = s.firstPlayer != null && idx === s.firstPlayer && s.turn === 1 && !p.forcePerformanceStep;
+        const canAttackThisTurn = !isFirstTurnGoingFirst;
         const curCollab = collabValueOf(engine, p, top, h);
-        score = 22 + curCollab;
-        // バックは攻撃できないので、コラボは「攻撃枠を増やす」行為。今払えるアーツの火力で重み付けし、
-        // 強いアタッカー（センター/コラボ限定の大型アーツ持ち等）を優先コラボする。
-        const payableArts = (top.arts || []).filter((a) => engine._canPayCheers(h.cheers, a.cost));
-        if (payableArts.length) score += 15 + Math.max(...payableArts.map((a) => a.dmg || 0)) * 0.08;
-        // コラボ↔Bloomの順序判断: 今ターンこのバックをBloomでき、Bloom後の形のコラボ効果の方が
-        // 価値が高いなら、先にBloomしてから（より良い形で）コラボするため今のコラボは後回しにする。
-        // （コラボは1回限り・Bloom効果はどちらの順でも誘発・本体は最終的に同じ形になるため、差は
-        //  「どちらのコラボ効果が誘発するか」だけ）。逆（現形の方が上）ならそのままコラボを優先。
-        if (p.turnCount > 1) {
-          const bloomCard = p.hand.find((c) => c.kind === 'holomen' && engine._canBloom(h, c));
-          if (bloomCard && collabValueOf(engine, p, bloomCard, h) > curCollab + 3) {
-            score = Math.min(score, 6); // 先にBloomさせる（このコラボは後回し）
+
+        // --- リターン ---
+        let ret = curCollab; // ① 有効な collabEffect (canUse=falseなら0)
+
+        // ② 今ターン実際にアーツで攻撃でき、KO獲得／有効打点に貢献する
+        const rawCollabAtk = bestPayableEffDmg(engine, h, idx);
+        const collabAtk = canAttackThisTurn ? rawCollabAtk : 0;
+        if (collabAtk > 0) {
+          ret += 14 + Math.min(40, collabAtk * 0.18);
+          if (opp.center) {
+            const oppCRem = Math.max(0, engine.effectiveHp(opp.center) - opp.center.damage);
+            const cLife = expectedLifeLossOf(opp.center);
+            const centerAtk = (myCenter && !myCenter.rested) ? bestPayableEffDmg(engine, myCenter, idx) : 0;
+            if (collabAtk >= oppCRem || (centerAtk < oppCRem && centerAtk + collabAtk >= oppCRem)) {
+              ret += 18 + Math.max(0, cLife - 1) * 15;
+            }
+          }
+          if (opp.collab) {
+            const oppLRem = Math.max(0, engine.effectiveHp(opp.collab) - opp.collab.damage);
+            if (collabAtk >= oppLRem) {
+              ret += 14 + Math.max(0, expectedLifeLossOf(opp.collab) - 1) * 15;
+            }
+          }
+        } else if (rawCollabAtk > 0) {
+          // 攻撃不可ターンでも候補間の相対順序（高火力＞低火力）は保つ極小タイブレーク（無意味コラボ自体は負のまま）
+          ret += Math.min(2, rawCollabAtk * 0.02);
+        }
+
+        // ③ 推しステージスキル／センター・他カードのコラボ存在条件を満たす（FUWAMOCO/ござる/ルイ等）
+        const oshiStageText = p.oshi?.oshiStageText || '';
+        if (/コラボ/.test(oshiStageText)) ret += 18;
+        if (canAttackThisTurn) {
+          const checkCollabSynergy = (hol) => {
+            if (!hol) return false;
+            const cTop = hol.stack[0];
+            if ((cTop.arts || []).some((a) => /コラボ/.test(a.text || ''))) return true;
+            if ((cTop.keywords || []).some((kw) => /コラボ/.test(kw.text || '') && !/コラボ/.test(kw.subtype || ''))) return true;
+            return false;
+          };
+          if (checkCollabSynergy(myCenter) || checkCollabSynergy(h)) ret += 15;
+        }
+
+        // ④ 未消費の推しスキル／SP推しスキルの必要ホロパワーに向けたホロパワー+1価値
+        const spSkill = (p.oshi?.oshiSkills || []).find((sk) => sk.sp);
+        const hasNormalOshi = (p.oshi?.oshiSkills || []).some((sk) => !sk.sp);
+        const spCostNum = spSkill && !p.usedSpOshiSkillThisGame
+          ? (spSkill.cost === 'X' ? 4 : Math.max(1, Number(spSkill.cost) || 3))
+          : 0;
+        let hpGainVal = 0;
+        if (spCostNum > 0 && p.holoPower.length < spCostNum) {
+          const rem = spCostNum - p.holoPower.length;
+          hpGainVal = isFirstTurnGoingFirst ? 4 : (rem === 1 ? 10 : rem === 2 ? 7 : 5);
+        } else if (hasNormalOshi && !isFirstTurnGoingFirst) {
+          hpGainVal = 3;
+        }
+        ret += hpGainVal;
+
+        // --- コスト（リスク）---
+        // 相手次ターンの予測火力（現在エール＋次ターン通常エール1枚＋特攻+50込み）でワンパンされるリスク
+        // × expectedLifeLoss（Buzzなら2ライフ喪失重罰！）＋ 次ターンお休みテンポ損
+        const collabRemain = Math.max(0, engine.effectiveHp(h) - h.damage);
+        const oppBasicThreat = incomingDamageToCenter(engine, opp, oppIdx, h,
+          { extraCheers: Math.max(1, opponentExtraCheerProjection(engine, oppIdx)), includeBackAttackers: true });
+        // 既に到達可能なアーツで特攻一致が加算されていなければ、未知/特攻リスクとして +50 を保守加算
+        const oppBasicExtra = Math.max(1, opponentExtraCheerProjection(engine, oppIdx));
+        const oppStages = [opp.center, opp.collab, ...(opp.back || [])].filter((x) => x && !x.rested);
+        const hasReachableTokkouMatch = oppStages.some((x) => [...(x.stack[0].arts || []), ...engine._higherFormArts(x.stack[0])]
+          .some((a) => (engine._canPayCheers(x.cheers, a.cost) || unmetCost(x.cheers, a.cost) <= oppBasicExtra)
+            && (a.tokkou || []).some((tk) => tk.color === top.color)));
+        const threatWithTokkou = oppBasicThreat > 0
+          ? oppBasicThreat + (hasReachableTokkouMatch ? 0 : 50)
+          : (opp.center ? 50 : 0);
+        let oneShotRisk = 0;
+        if (collabRemain > 0) {
+          if (threatWithTokkou >= collabRemain) {
+            oneShotRisk = oppBasicThreat >= collabRemain ? 1.0 : 0.72;
+          } else if (threatWithTokkou >= collabRemain * 0.7) {
+            oneShotRisk = 0.25;
           }
         }
-        // コラボの諸刃: コラボは前衛をもう1枚さらす＝相手はセンターとこのコラボの2枚を倒し得る（コラボも攻撃対象）。
-        // 不利（相手が次ターンに自センターをKOし得る＝underLethal）な時、攻撃の上積みも無いのに脆い体をコラボに出すと、
-        // 相手に2枚目のKO（ライフもう1枚）を献上する損になる。
-        //   ・コラボした体が今ターンKO/有効打を出すなら攻撃価値で相殺→減点しない。
-        //   ・有利・互角（underLethalでない）なら減点しない。
-        // ＝「KOに繋がるコラボ」「攻めるべき時のコラボ」は普通に打ち、不利時に“的だけ増やす脆いコラボ”だけ抑制（消極化を避ける）。
-        if (score > 0 && underLethal) {
-          const collabRemain = engine.effectiveHp(h) - h.damage;
-          const collabAtk = bestPayableEffDmg(engine, h, idx);
-          const koSomething = opp.center && collabAtk >= (engine.effectiveHp(opp.center) - opp.center.damage);
-          if (collabRemain <= oppThreat && !koSomething) score -= 35;
+        const lifeLoss = expectedLifeLossOf(h);
+        const restTempoCost = (top.bloomLevel === '2nd' ? 11 : top.bloomLevel === '1st' ? 9 : 8);
+        const risk = oneShotRisk * 32 * Math.max(1, lifeLoss) + restTempoCost;
+
+        score = ret - risk;
+
+        // コラボ↔Bloomの順序判断: 今ターンこのバックをBloomでき、Bloom後のコラボ効果の方が価値が高いなら後回し
+        if (p.turnCount > 1 && score > 6) {
+          const bloomCard = p.hand.find((c) => c.kind === 'holomen' && engine._canBloom(h, c));
+          if (bloomCard && collabValueOf(engine, p, bloomCard, h) > curCollab + 3) {
+            score = 6;
+          }
         }
         break;
       }
       case 'support': {
         const card = p.hand[opt.handIndex];
-        if (!engine.registry.get(card.number)?.support) break; // 効果未実装は温存
-        // ノーリスクのドロー/サーチは「先に打って情報を増やす」= 配置・ブルームより優先（70）。
-        // 緊急の防御（リーサル回避の bloom +80 等）はそれより上なので、危機時は防御が先になる。
-        score = isFreePlaySupport(engine, card) ? 70 : supportValue(engine, p, card);
+        const def = engine.registry.get(card.number);
+        if (!def?.support) break; // 効果未実装は温存
+        // プレイ順序: 圧縮展開サポート(92/78) → 非LIMITED山確認サーチ(82) → 純ドロー(70) → リフレッシュ(<= -1 while usableFirst)
+        const pv = resolveHint(def.ai?.playValue, { engine, player: p, card, opp });
+        if (pv != null) {
+          score = (isRefreshSupport(card) && hasUsableBeforeRefresh(engine, p, card)) ? -1 : pv;
+        } else if (isRefreshSupport(card) && hasUsableBeforeRefresh(engine, p, card)) {
+          score = -1;
+        } else if (isDevelopSupport(engine, card) && p.deck.length > 0 && engine._stageCount(p) < 6) {
+          score = engine._stageCount(p) < 5 ? 92 : 78;
+        } else if (isNonLimitedLookSearchSupport(engine, card) && p.deck.length > 0) {
+          const sv = supportValue(engine, p, card);
+          score = sv <= 6 ? sv : 82;
+        } else if (isFreePlaySupport(engine, card) && p.deck.length > 0) {
+          score = 70;
+        } else {
+          score = supportValue(engine, p, card);
+        }
         break;
       }
       case 'supportAttach': {
@@ -558,9 +898,25 @@ function scoreMainActions(engine, idx, pending, out) {
         if (skipFn && (typeof skipFn === 'function' ? skipFn(engine, idx, skill) : !!skipFn)) break;
         // カード定義 ai.playValue / ai.value（数値または関数）優先。無ければ既定:
         //   通常推しスキル(ターンに1回・再利用可)=18 / SP推しスキル(ゲームに1回・温存したい)=12。
-        const opp = engine.state.players[1 - idx];
         const sv = resolveHint(skillDef?.ai?.playValue ?? skillDef?.ai?.value, { engine, idx, player: p, opp, card: p.oshi });
-        score = sv != null ? sv : (skill?.sp ? 12 : 18);
+        if (sv != null) {
+          score = sv;
+        } else if (skill?.sp) {
+          // 未ヒントSPはゲーム1回なので通常スキルより常に温存寄り
+          score = 2;
+        } else {
+          // 汎用SP温存ガード: 未消費SPがあり、この通常スキル消費で holoPower < spCost になるなら抑制（ただし未ヒントSPよりは上）
+          const spSkill = (p.oshi.oshiSkills || []).find((sk) => sk.sp);
+          const spCostNum = spSkill && !p.usedSpOshiSkillThisGame
+            ? (spSkill.cost === 'X' ? 4 : Math.max(1, Number(spSkill.cost) || 3))
+            : 0;
+          const effCost = skill?.cost === 'X' ? 1 : engine._effectiveOshiCost(skill, idx);
+          if (spCostNum > 0 && p.holoPower.length - effCost < spCostNum && p.hand.length >= 2) {
+            score = Math.max(4, 18 - effCost * 4);
+          } else {
+            score = 18;
+          }
+        }
         break;
       }
       default:
@@ -679,19 +1035,134 @@ function cardGainValue(engine, idx, card, purpose = 'search') {
   return 12 + searchPriority;
 }
 
-/** 破棄/戻し時の「捨てやすさ」補正（§4.6 discardCost: 高=切ってよい / 低=温存） */
-function cardDiscardBias(engine, idx, card) {
+/** 破棄/戻し時の明示的な ai.discardCost 補正（未指定なら 0） */
+function explicitDiscardCost(engine, idx, card) {
   if (!card) return 0;
   const p = engine.state.players[idx];
   const def = engine.registry?.get?.(card.number);
-  return resolveHint(def?.ai?.discardCost, { engine, player: p, card }) ?? 0;
+  return resolveHint(def?.ai?.discardCost, { engine, idx, player: p, card }) ?? 0;
+}
+
+/**
+ * エール剥がし元スコア（高 = 剥がしてよい / 相手側なら符号反転して主力から剥がす）。
+ * 余剰エール・お休み中・バック・低レベルを優先し、アーツ必要枚数ちょうどのアクティブ前衛（特にセンター）を保護する。
+ */
+export function scoreCheerSource(engine, viewerIdx, ownerIdx, holomem, pos, cheer = null) {
+  if (!holomem) return -Infinity;
+  const owner = engine.state.players[ownerIdx];
+  const top = holomem.stack[0];
+  const arts = top.arts || [];
+  const allArts = [...arts, ...engine._higherFormArts(top)];
+  const cap = Math.max(0, ...allArts.map((a) => (a.cost || []).length));
+  const cheers = holomem.cheers || [];
+  const zone = pos?.zone || engine._zoneOf(holomem);
+  const isFront = zone === 'center' || zone === 'collab';
+  const lvl = top.bloomLevel;
+
+  // 余剰・打点低下判定
+  let score = 0;
+  if (cheers.length > cap) {
+    score += 80 + (cheers.length - cap) * 15;
+  }
+  const bestEff = (arr) => {
+    const saved = holomem.cheers; holomem.cheers = arr; let d = 0;
+    try {
+      for (const a of arts) {
+        if (engine._canPayCheers(arr, a.cost)) d = Math.max(d, engine._artEffectiveDamage(holomem, a, ownerIdx));
+      }
+    } finally { holomem.cheers = saved; }
+    return d;
+  };
+  const dmgNow = bestEff(cheers);
+  const payableCosts = arts.filter((a) => engine._canPayCheers(cheers, a.cost)).map((a) => (a.cost || []).length);
+  const maxPayableCost = payableCosts.length ? Math.max(...payableCosts) : 0;
+
+  let dmgDrop = 0;
+  let breaksNeededColor = false;
+  if (cheer && cheers.includes(cheer)) {
+    const ci = cheers.indexOf(cheer);
+    const without = [...cheers.slice(0, ci), ...cheers.slice(ci + 1)];
+    dmgDrop = Math.max(0, dmgNow - bestEff(without));
+    const bestArt = allArts.reduce((m, a) => ((a.dmg || 0) > ((m && m.dmg) || 0) ? a : m), null);
+    if (bestArt && unmetCost(without, bestArt.cost) > unmetCost(cheers, bestArt.cost)) {
+      breaksNeededColor = true;
+    }
+  } else if (cheers.length > 0) {
+    // 任意1枚を外した時の最良ケース（最悪にならない最小打点低下）
+    const drops = cheers.map((_, ci) => {
+      const without = [...cheers.slice(0, ci), ...cheers.slice(ci + 1)];
+      return Math.max(0, dmgNow - bestEff(without));
+    });
+    dmgDrop = Math.min(...drops);
+  }
+
+  // 攻撃不能（お休み・バック）なら剥がしやすい
+  if (holomem.rested) score += 35;
+  else if (zone === 'back') score += 20;
+  else if (zone === 'collab') score += 2;
+  else if (zone === 'center') score -= 30;
+
+  // 成長段階: 育成中1st/2ndの燃料は残し、Debut/Spotを優先して剥がす
+  if (lvl === 'Debut' || lvl === 'Spot') score += 12;
+  else if (lvl === '2nd') score -= 18;
+  else if (lvl === '1st') score -= 6;
+
+  // 余剰エールあり（最大払えるコストより多い）なら剥がしやすい
+  if (cheers.length > maxPayableCost && maxPayableCost > 0 && dmgDrop === 0) score += 25;
+  // 確定ダウン間近（相手ターンで落とされそう）なら優先的に救出
+  if (ownerIdx === viewerIdx && owner.center === holomem && engine.state.turnPlayer !== ownerIdx) {
+    const opp = engine.state.players[1 - ownerIdx];
+    const threat = incomingDamageToCenter(engine, opp, 1 - ownerIdx, holomem,
+      { extraCheers: opponentExtraCheerProjection(engine, 1 - ownerIdx), includeBackAttackers: true });
+    if (threat > 0 && threat >= engine.effectiveHp(holomem) - holomem.damage) score += 45;
+  }
+
+  // 剥がすとアーツが撃てなくなる／火力が落ちるなら大幅減点（特にアクティブ前衛！）
+  if (dmgDrop > 0) {
+    score -= (isFront && !holomem.rested ? 40 : 12) + Math.min(50, dmgDrop * 0.45);
+  } else if (breaksNeededColor && cheers.length <= cap) {
+    score -= (zone === 'center' && !holomem.rested ? 18 : 8);
+  }
+  return ownerIdx === viewerIdx ? score : -score;
+}
+
+/**
+ * エール付け替え先スコア（高 = 付けたい先 / 相手側なら符号反転して弱い・余剰先へ押し付ける）。
+ */
+function scoreCheerTargetHost(engine, viewerIdx, ownerIdx, holomem, pos) {
+  if (!holomem) return -Infinity;
+  const top = holomem.stack[0];
+  const arts = top.arts || [];
+  const allArts = [...arts, ...engine._higherFormArts(top)];
+  const cap = Math.max(0, ...allArts.map((a) => (a.cost || []).length));
+  const cheers = holomem.cheers || [];
+  const zone = pos?.zone || engine._zoneOf(holomem);
+  const val = holomenValue(top);
+  let score = 10 + val * 0.04;
+  if (cheers.length >= cap && cap > 0) {
+    score -= 80 + (cheers.length - cap) * 15;
+  } else if (cheers.length < cap) {
+    score += 18;
+    const big = allArts.reduce((m, a) => ((a.dmg || 0) > ((m && m.dmg) || 0) ? a : m), null);
+    if (big && cheers.length < (big.cost || []).length) score += 12;
+  }
+  if (zone === 'center') score += holomem.rested ? 8 : 25;
+  else if (zone === 'collab') score += holomem.rested ? 2 : 15;
+  else if (zone === 'back') {
+    score += top.bloomLevel === '2nd' ? 14 : top.bloomLevel === '1st' ? 10 : 2;
+  }
+  if (cheers.length < cap && arts.some((a) => !engine._canPayCheers(cheers, a.cost) && (a.cost || []).length === cheers.length + 1)) {
+    score += 18; // あと1枚でアーツ起動
+  }
+  return ownerIdx === viewerIdx ? score : -score;
 }
 
 /**
  * カード効果内の選択スコア。効果の「意図」(pending.request.intent) を見て、
- * 相手を狙う/自分の利益/自分を失う・得る/捨てる を区別して選ぶ。
+ * 相手を狙う/自分の利益/自分を失う・得る/捨てる/エール元・先 を区別して選ぶ。
  * intent は共通プリミティブ(ctx.chooseCard/chooseHolomem)が付与（既定: 相手=damage, 自分=benefit,
- * デッキサーチ=gain）。個別カードは intent 引数で上書きできる（例: コスト破棄=discard, 退場=sacrifice）。
+ * デッキサーチ=gain）。個別カードは intent 引数で上書きできる（例: コスト破棄=discard, 退場=sacrifice,
+ * エール剥がし元=cheerSource, エール付け先=cheerTarget）。
  */
 function scoreEffect(engine, idx, pending, out) {
   const req = pending.request || {};
@@ -699,10 +1170,13 @@ function scoreEffect(engine, idx, pending, out) {
   const p = engine.state.players[idx];
   const sourceDef = req.sourceNumber ? engine.registry?.get?.(req.sourceNumber) : null;
   // 複数選択(chooseCards): 望ましいカードをトグルで選び、枚数条件を満たしたら確定。
-  // intent: gain=価値の高いものを選ぶ / discard・sacrifice・returnToDeck=価値の低い（不要な）ものを選ぶ。
+  // intent: gain=価値の高いものを選ぶ / discard・sacrifice・returnToDeck=価値の低い（不要な）ものを選ぶ / cheerSource=余剰・非主力から剥がす。
   if (kind === 'chooseCards') {
     const ms = pending.multiSelect || { min: 0, max: pending.options.length, selected: [] };
     const discard = req.intent === 'discard' || req.intent === 'sacrifice' || req.intent === 'returnToDeck';
+    const isCheerSource = req.intent === 'cheerSource';
+    const srcOwnerIdx = req.side === 'opp' ? 1 - idx : idx;
+    const srcOwner = engine.state.players[srcOwnerIdx];
     const byId = new Map(pending.options.map((o) => [o.id, o.value]));
     const pickedValues = ms.selected.map((id) => byId.get(id)).filter((v) => v !== undefined);
     const usedKeys = ms.distinctBy
@@ -710,10 +1184,16 @@ function scoreEffect(engine, idx, pending, out) {
       : null;
     const validNow = isMultiSelectionValid(ms, pending.options);
     const needMore = !validNow && (ms.selected.length < ms.min || !!ms.validateSelection);
-    const wantOf = (card) => {
-      if (discard) return -cardGainValue(engine, idx, card, req.intent || 'discard') + cardDiscardBias(engine, idx, card);
+    const wantOf = (card, optIdx) => {
+      if (isCheerSource) {
+        const pos = req.cheerSourcePos?.[optIdx];
+        const host = pos ? engine._holomemAt(srcOwner, pos) : null;
+        if (host) return scoreCheerSource(engine, idx, srcOwnerIdx, host, pos, card);
+      }
+      if (discard) return -cardKeepValue(card, engine, idx) + explicitDiscardCost(engine, idx, card);
       return cardGainValue(engine, idx, card, req.intent || 'gain');
     };
+    let cardOptIdx = 0;
     for (const opt of pending.options) {
       if (opt.id === 'skip') {
         out[opt.id] = (ms.selected.length === 0 && (ms.min === 0 || ms.allowEmpty)) ? 0 : -Infinity;
@@ -723,6 +1203,7 @@ function scoreEffect(engine, idx, pending, out) {
         out[opt.id] = validNow ? 0 : -Infinity;
         continue;
       }
+      const curCardIdx = cardOptIdx++;
       if (ms.selected.includes(opt.id) || ms.selected.length >= ms.max) {
         out[opt.id] = -Infinity;
         continue;
@@ -740,7 +1221,7 @@ function scoreEffect(engine, idx, pending, out) {
           continue;
         }
       }
-      const w = wantOf(opt.card);
+      const w = wantOf(opt.card, curCardIdx);
       // まだ必須条件（min や validateSelection）を満たしていない時は、負の価値のカードでも選べるよう最低スコアを底上げせず、
       // 単純に最もマシな候補が選ばれるよう confirm(-Infinity) より大きく保つ
       out[opt.id] = needMore ? w + 1000 : w;
@@ -762,16 +1243,33 @@ function scoreEffect(engine, idx, pending, out) {
       const remain = engine.effectiveHp(holomem) - holomem.damage;
       const val = holomenValue(holomem.stack[0]);
       const side = opt.side || (intent === 'damage' ? 'opp' : 'self');
+      const ownerIdx = side === 'opp' ? 1 - idx : idx;
       let score;
-      if (side === 'opp' || intent === 'damage') {
-        // 相手を狙う。今ターン倒せる相手なら「脅威(火力)が最大の個体」を最優先で除去する＝再建しにくい主力2nd等を
-        // 恒久的に奪う（置物を倒すより遥かに有利。じゃあ敵だねで主力2ndを引きずり出して倒す等）。
-        // 倒せないなら従来どおり「最も削りやすい個体（残HP小）」。my火力＝この対象を狙える前衛(センター+コラボ)の今払える実効火力合計。
+      if (intent === 'cheerSource') {
+        score = scoreCheerSource(engine, idx, ownerIdx, holomem, pos);
+      } else if (intent === 'cheerTarget') {
+        score = scoreCheerTargetHost(engine, idx, ownerIdx, holomem, pos);
+      } else if (side === 'opp' || intent === 'damage') {
+        // 相手を狙う。お休みでない前衛(センター/コラボ)の対象色込み実効火力合計でKO判定し、
+        // Buzz(2ライフ損失)や脅威度・投資エールを反映する。
         const me = engine.state.players[idx];
-        const myReach = [me.center, me.collab].filter(Boolean)
-          .reduce((s, h) => s + bestPayableEffDmg(engine, h, idx), 0);
-        if (remain > 0 && myReach >= remain) score = 200 + maxArtDmg(holomem.stack[0]) * 0.2; // 倒せる→脅威が大きいほど除去価値↑
-        else score = 120 - remain * 0.4; // 倒せない→削りやすい個体
+        const targetColor = holomem.stack[0].color;
+        const myReach = [me.center, me.collab].filter((h) => h && !h.rested).reduce((s, h) => {
+          let d = 0;
+          for (const a of (h.stack[0].arts || [])) {
+            if (engine._canPayCheers(h.cheers, a.cost)) {
+              d = Math.max(d, engine._artEffectiveDamage(h, a, idx, targetColor));
+            }
+          }
+          return s + d;
+        }, 0);
+        const lifeLoss = expectedLifeLoss(engine, holomem);
+        const cheers = (holomem.cheers || []).length;
+        if (remain > 0 && myReach >= remain) {
+          score = 200 + lifeLoss * 60 + maxArtDmg(holomem.stack[0]) * 0.2 + cheers * 8;
+        } else {
+          score = 120 - remain * 0.4 + cheers * 4 + (lifeLoss - 1) * 15;
+        }
         if (pos.zone === 'center') score += 10;
       } else if (intent === 'sacrifice' || intent === 'returnToDeck') {
         // 自分を失う系＝価値が低く負傷した個体を差し出し、主力を残す
@@ -798,12 +1296,26 @@ function scoreEffect(engine, idx, pending, out) {
     return;
   }
   if (kind === 'chooseCard') {
-    const intent = req.intent; // 'gain' | 'discard' | 'returnToDeck' | undefined
+    const intent = req.intent; // 'gain' | 'discard' | 'returnToDeck' | 'cheerSource' | undefined
     const isDiscard = intent === 'discard' || intent === 'sacrifice' || intent === 'returnToDeck';
+    const isCheerSource = intent === 'cheerSource';
+    const srcOwnerIdx = req.side === 'opp' ? 1 - idx : idx;
+    const srcOwner = engine.state.players[srcOwnerIdx];
+    let cardOptIdx = 0;
     for (const opt of pending.options) {
-      if (!opt.card) { out[opt.id] = -1; continue; } // skip はカードが無い時のみ
-      const v = cardGainValue(engine, idx, opt.card, intent || 'gain');
-      out[opt.id] = isDiscard ? (-v + cardDiscardBias(engine, idx, opt.card)) : v;
+      if (!opt.card) { out[opt.id] = isCheerSource ? 0 : -1; continue; } // cheerSource の任意スキップは 0
+      if (isCheerSource) {
+        const pos = req.cheerSourcePos?.[cardOptIdx++];
+        const host = pos ? engine._holomemAt(srcOwner, pos) : null;
+        out[opt.id] = host ? scoreCheerSource(engine, idx, srcOwnerIdx, host, pos, opt.card) : 0;
+        continue;
+      }
+      cardOptIdx++;
+      if (isDiscard) {
+        out[opt.id] = -cardKeepValue(opt.card, engine, idx) + explicitDiscardCost(engine, idx, opt.card);
+      } else {
+        out[opt.id] = cardGainValue(engine, idx, opt.card, intent || 'gain');
+      }
     }
     return;
   }

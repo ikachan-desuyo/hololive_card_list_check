@@ -33,6 +33,7 @@ export default {
           side: 'self',
           filter: { name: '不知火フレア' },
           title: 'エールの付け替え先〈不知火フレア〉を選択',
+          intent: 'cheerTarget',
         });
         if (dest) {
           yield* ctx.moveCheers({ to: { only: dest.holomem }, min: 0, max: 5, optional: true, excludeSameHost: true });

@@ -10,7 +10,7 @@ const stageCheerCount = (ctx, side) =>
 
 export default {
   number: 'hBP08-083',
-  ai: { bloomValue: 60, cheerGain: 2 },
+  ai: { bloomValue: ({ engine, player }) => { const f = (side) => { const pl = engine.state.players[side === 'self' ? engine.state.players.indexOf(player) : 1 - engine.state.players.indexOf(player)]; return engine._stageHolomems(pl).reduce((s, h) => s + getEffectiveCheerCount(engine._effectContext(engine.state.players.indexOf(pl)), h), 0); }; return player.archive.some((c) => c.kind === 'cheer') && f('self') <= f('opp') ? 60 : 0; }, cheerGain: 2 },
   bloomEffect: {
     name: 'テンション超アップ！',
     *run(ctx) {

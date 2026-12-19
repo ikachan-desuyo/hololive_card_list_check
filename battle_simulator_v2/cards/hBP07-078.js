@@ -4,7 +4,7 @@
  */
 export default {
   number: 'hBP07-078',
-  ai: { collabValue: () => 55 },
+  ai: { collabValue: ({ player }) => (player.deck.length > 0 ? 55 : 0) },
   collabEffect: {
     name: '君もこっちにおいで～！',
     *run(ctx) {

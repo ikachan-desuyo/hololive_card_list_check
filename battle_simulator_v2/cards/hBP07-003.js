@@ -7,7 +7,14 @@ export default {
   number: 'hBP07-003',
   oshiSkill: {
     name: '神札の導き',
-    ai: { value: 40 },
+    aiSkip: (engine, idx) => engine.state.players[idx].deck.length === 0,
+    ai: {
+      value({ player }) {
+        if (player.deck.length === 0) return -20;
+        if (!player.usedSpOshiSkillThisGame && player.holoPower.length < 3 && player.hand.length >= 4) return -10;
+        return 38;
+      },
+    },
     *run(ctx) {
       yield* ctx.lookTopDeckAndPick({
         count: 2, pick: 1, upTo: false, dest: 'hand', rest: 'top', orderRest: false,
@@ -17,6 +24,10 @@ export default {
   },
   spOshiSkill: {
     name: 'みんなのママ',
+    aiSkip: (engine, idx) => {
+      const p = engine.state.players[idx];
+      return p.deck.length === 0 && !engine._stageHolomems(p).some((h) => h.damage > 0);
+    },
     ai: { value: 90 },
     *run(ctx) {
       yield* ctx.lookTopDeckAndPick({

@@ -17,6 +17,7 @@ export default {
         filter: { zone: 'back', allTags: ['FLOW', 'GLOW'] },
         optional: true,
         title: '手札に戻す#FLOW GLOWを持つバックホロメンを選択（任意）',
+        intent: 'returnToDeck',
       });
       if (!target) return;
       yield* ctx.bounceToHand(target.holomem, { includeStack: true });

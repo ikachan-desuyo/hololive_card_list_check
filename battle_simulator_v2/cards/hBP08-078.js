@@ -4,7 +4,7 @@
  */
 export default {
   number: 'hBP08-078',
-  ai: { collabValue: () => 35 },
+  ai: { collabValue: ({ engine, player }) => (engine._stageHolomems(player).some((h) => engine._hasBloomLevel(h, '2nd') && (h.stack[0].tags || []).includes('歌')) ? 35 : 0) },
   collabEffect: {
     name: '楽しい月曜日だよー！！！！！！！！',
     *run(ctx) {

@@ -33,12 +33,14 @@ export default {
           side: 'self',
           filter: { zone: 'back' },
           title: `${c1.name}（1枚目）の送り先バックホロメンを選択`,
+          intent: 'cheerTarget',
         });
         if (!t1) return;
         const t2 = yield ctx.chooseHolomem({
           side: 'self',
           filter: (e) => e.pos.zone === 'back' && e.holomem !== t1.holomem,
           title: `${c2.name}（2枚目）の送り先バックホロメンを選択（1枚目とは別）`,
+          intent: 'cheerTarget',
         });
         if (!t2) return;
         ctx.moveCheer(c1, self, t1.holomem);

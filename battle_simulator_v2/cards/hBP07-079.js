@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP07-079',
-  ai: { bloomValue: 50, cheerGain: 1 },
+  ai: { bloomValue: ({ player }) => (player.archive.some((c) => c.kind === 'cheer') ? 50 : 0), cheerGain: 1 },
   bloomEffect: {
     name: 'ねねちライブスタート！',
     *run(ctx) {

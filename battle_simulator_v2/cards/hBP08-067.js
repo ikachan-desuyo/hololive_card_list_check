@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP08-067',
-  ai: { bloomValue: 50 },
+  ai: { bloomValue: ({ engine, player, holomem }) => { const opp = engine.state.players[1 - engine.state.players.indexOf(player)]; return holomem && engine._zoneOf(holomem) === 'center' && player.hand.length >= 3 && engine._stageHolomems(opp).length >= 2 && engine._stageHolomems(opp).some((h) => h.cheers.length > 0) ? 50 : 0; } },
   bloomEffect: {
     name: 'ヴァイオレットドミネーション',
     zone: ['center'],
@@ -21,13 +21,21 @@ export default {
       const fromEntry = yield ctx.chooseHolomem({
         side: 'opp', filter: (e) => (e.holomem.cheers || []).length > 0,
         title: '付け替えるエールが付いている相手ホロメンを選択',
+        intent: 'cheerSource',
       });
       if (!fromEntry) return;
-      const cheer = yield ctx.chooseCard({ cards: [...fromEntry.holomem.cheers], title: '付け替えるエールを選択' });
+      const cheer = yield ctx.chooseCard({
+        cards: [...fromEntry.holomem.cheers],
+        title: '付け替えるエールを選択',
+        intent: 'cheerSource',
+        cheerSourcePos: fromEntry.holomem.cheers.map(() => fromEntry.pos),
+        side: 'opp',
+      });
       if (!cheer) return;
       const toEntry = yield ctx.chooseHolomem({
         side: 'opp', filter: (e) => e.holomem !== fromEntry.holomem,
         title: 'エールの付け替え先（相手の別のホロメン）を選択',
+        intent: 'cheerTarget',
       });
       if (toEntry) ctx.moveCheer(cheer, fromEntry.holomem, toEntry.holomem);
     },

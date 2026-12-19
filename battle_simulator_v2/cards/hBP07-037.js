@@ -4,7 +4,7 @@
  */
 export default {
   number: 'hBP07-037',
-  ai: { collabValue: () => 40 },
+  ai: { collabValue: ({ player, engine }) => (player.deck.length > 0 && player.center && engine._nameIs(player.center.stack[0], '赤井はあと') ? 40 : 0) },
   collabEffect: {
     name: 'ちゃまと旅する！',
     *run(ctx) {

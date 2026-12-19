@@ -17,6 +17,7 @@ export default {
     },
   },
   spOshiSkill: {
+    aiSkip: (engine, idx) => engine.state.players[idx].deck.length === 0,
     *run(ctx) {
       ctx.draw(4);
       const take = Math.min(2, ctx.player.hand.length);

@@ -36,7 +36,7 @@ export default {
     },
   },
   ai: {
-    bloomValue: 18,
+    bloomValue: ({ player }) => (player.deck.length > 0 ? 18 : 0),
     roleTags: ['search'],
     synergyWith: { tags: ['アソビ★まわり隊！'] },
   },

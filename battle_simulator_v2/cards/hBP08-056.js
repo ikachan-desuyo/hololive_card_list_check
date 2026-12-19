@@ -4,7 +4,7 @@
  */
 export default {
   number: 'hBP08-056',
-  ai: { collabValue: () => 60 },
+  ai: { collabValue: ({ player }) => (player.deck.length > 0 ? 60 : 0) },
   collabEffect: {
     name: 'ドキドキDoggy -Fuwawa-',
     *run(ctx) {

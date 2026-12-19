@@ -20,6 +20,10 @@ export default {
   },
   spOshiSkill: {
     name: 'ぱちぱちありがとう！',
+    aiSkip(engine, idx) {
+      const p = engine.state.players[idx];
+      return !p.center || !engine._nameIs(p.center.stack[0], '音乃瀬奏') || p.center.rested || p.cheerDeck.length === 0;
+    },
     ai: { value: 80, cheerGain: 3 },
     *run(ctx) {
       const center = ctx.player.center;

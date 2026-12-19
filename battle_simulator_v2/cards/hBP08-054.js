@@ -7,7 +7,7 @@ import { matchCard } from '../core/effects/matchers.js';
 
 export default {
   number: 'hBP08-054',
-  ai: { bloomValue: 65, cheerGain: 2 },
+  ai: { bloomValue: ({ engine, player }) => (player.oshi && ['緑', '青', '黄'].some((col) => engine._hasColorCard(player.oshi, col)) && player.archive.some((c) => c.kind === 'cheer' && engine._hasColorCard(c, '青')) ? 65 : 0), cheerGain: 2 },
   bloomEffect: {
     name: 'この絆が私達！',
     *run(ctx) {

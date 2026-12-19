@@ -7,7 +7,7 @@ import { getEffectiveCheerCount } from '../core/effects/matchers.js';
 
 export default {
   number: 'hBP07-090',
-  ai: { collabValue: () => 60, cheerGain: 2 },
+  ai: { collabValue: ({ engine, player }) => (player.archive.some((c) => c.kind === 'cheer') && engine._stageHolomems(player).some((h) => (h.stack[0].tags || []).includes('FLOW') && (h.stack[0].tags || []).includes('GLOW')) ? 60 : 0), cheerGain: 2 },
   collabEffect: {
     name: 'ここで終わっちゃう虎じゃないんだ！',
     *run(ctx) {

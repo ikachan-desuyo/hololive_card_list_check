@@ -8,6 +8,10 @@ export default {
       const p = engine.state.players[ownerIdx];
       return !!p.center && engine._nameIs(p.center.stack[0], '沙花叉クロヱ');
     },
+    aiSkip: (engine, idx) => engine.state.players[idx].deck.length === 0,
+    ai: {
+      value: ({ player }) => (!player.usedSpOshiSkillThisGame && player.holoPower.length < 4 && player.hand.length >= 4 ? -10 : 20),
+    },
     *run(ctx) {
       const seen = ctx.lookTopDeck(3);
       if (seen.length === 0) return;
@@ -32,6 +36,10 @@ export default {
   },
   spOshiSkill: {
     name: '人生リセットボタン',
+    aiSkip(engine, idx) {
+      const p = engine.state.players[idx];
+      return p.hand.length === 0 && !p.archive.some((c) => c.kind === 'holomen');
+    },
     *run(ctx) {
       const handCount = ctx.player.hand.length;
       ctx.returnHandToDeck();

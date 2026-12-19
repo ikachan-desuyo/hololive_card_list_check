@@ -3,9 +3,16 @@ export default {
   number: 'hBP03-090',
   ai: {
     roleTags: ['search', 'draw'],
-    supportValue({ engine, player }) {
-      const hits = player.deck.filter((c) => c.kind === 'holomen' && engine._hasBloomLevel(c, 'Debut')).length;
-      return hits > 0 ? Math.min(22, 8 + hits) : 2;
+    supportValue({ engine, idx, player }) {
+      if (player.deck.length === 0) return 0;
+      const myIdx = idx ?? engine.state.players.indexOf(player);
+      const knownTop = (engine.state.knowledge?.viewers?.[myIdx]?.zones?.[myIdx]?.deckTop || []).slice(0, 4);
+      const knownHits = knownTop.filter((num) => {
+        const c = num ? engine.cardLibrary?.getByNumber?.(num) : null;
+        return c?.kind === 'holomen' && engine._hasBloomLevel(c, 'Debut');
+      }).length;
+      if (knownHits > 0) return Math.min(26, 14 + knownHits * 4);
+      return engine._stageCount(player) < 4 ? 20 : 12;
     },
   },
   support: {

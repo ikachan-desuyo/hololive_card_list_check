@@ -5,7 +5,7 @@ export default {
     roleTags: ['search'],
     confirmValue: ({ engine, idx }) => {
       const p = engine.state.players[idx];
-      return p.hand.length >= 1 && p.deck.some((c) => c.supportType === 'マスコット') ? 10 : -10;
+      return p.hand.length >= 1 && p.deck.length > 0 ? 6 : -10;
     },
   },
   collabEffect: {

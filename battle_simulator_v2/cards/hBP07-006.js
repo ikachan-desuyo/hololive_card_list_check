@@ -15,6 +15,10 @@ export default {
   },
   oshiSkill: {
     name: '行くよ、開拓者。',
+    aiSkip: (engine, idx) => {
+      const p = engine.state.players[idx];
+      return p.deck.length === 0 || (p.downedCardsLastOppTurn || []).length === 0;
+    },
     ai: { value: 45 },
     *run(ctx) {
       if ((ctx.player.downedCardsLastOppTurn || []).length === 0) return;

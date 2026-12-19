@@ -7,7 +7,7 @@ import { getEffectiveCheerCount } from '../core/effects/matchers.js';
 
 export default {
   number: 'hBP07-013',
-  ai: { collabValue: () => 65 },
+  ai: { collabValue: ({ engine, player }) => { const i = engine.state.players.indexOf(player); const c = player.center; const has6 = c && getEffectiveCheerCount(engine._effectContext(i), c) >= 6; return has6 ? 65 : 30; } },
   collabEffect: {
     name: 'はばないすでーい！！！',
     *run(ctx) {

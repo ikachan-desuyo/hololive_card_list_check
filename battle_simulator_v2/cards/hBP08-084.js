@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP08-084',
-  ai: { collabValue: () => 45 },
+  ai: { collabValue: ({ engine, player }) => (player.life.length <= 3 && engine._stageHolomems(player).some((h) => (h.stack[0].tags || []).includes('1期生')) ? 45 : 0) },
   collabEffect: {
     name: '優雅なてぃーたいむ！',
     *run(ctx) {

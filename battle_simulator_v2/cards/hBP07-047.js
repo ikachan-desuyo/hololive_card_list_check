@@ -4,7 +4,7 @@
  */
 export default {
   number: 'hBP07-047',
-  ai: { collabValue: () => 45 },
+  ai: { collabValue: ({ engine, player }) => (player.deck.length > 0 && player.oshi && engine._nameIs(player.oshi, 'エリザベス・ローズ・ブラッドフレイム') ? 45 : 0) },
   collabEffect: {
     name: '…Very well.',
     *run(ctx) {

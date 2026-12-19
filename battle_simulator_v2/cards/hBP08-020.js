@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP08-020',
-  ai: { collabValue: () => 55 },
+  ai: { collabValue: ({ player }) => (player.deck.length >= 2 ? 55 : player.deck.length === 1 ? 30 : 0) },
   collabEffect: {
     name: 'セクシーダンスクィーン',
     *run(ctx) {

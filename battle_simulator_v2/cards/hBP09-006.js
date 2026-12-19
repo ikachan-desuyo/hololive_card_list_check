@@ -11,6 +11,10 @@ export default {
 
   oshiSkill: {
     name: '伝説の美（ヴィ）',
+    aiSkip: (engine, idx) => engine.state.players[idx].deck.length === 0,
+    ai: {
+      value: ({ player }) => (!player.usedSpOshiSkillThisGame && player.holoPower.length < 5 && player.hand.length >= 3 ? -10 : 28),
+    },
     *run(ctx) {
       ctx.draw(3);
       ctx.draw(2, { side: 'opp' });
@@ -20,6 +24,10 @@ export default {
   spOshiSkill: {
     name: 'ナイヴィヴィ！イケヴィヴィ！カッコヴィヴィ！',
     canUse: () => true,
+    aiSkip(engine, idx) {
+      const c = engine.state.players[idx].center;
+      return !c || !engine._hasBloomLevel(c, '2nd') || !engine._nameIs(c.stack[0], '綺々羅々ヴィヴィ');
+    },
     *run(ctx) {
       const c = ctx.player.center;
       if (!c || !ctx.isBloomLevel(c, '2nd') || !ctx.nameIs(c.stack[0], '綺々羅々ヴィヴィ')) return;

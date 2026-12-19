@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP07-058',
-  ai: { bloomValue: 55, cheerGain: 1 },
+  ai: { bloomValue: ({ player }) => (player.cheerDeck.length > 0 ? 55 : 0), cheerGain: 1 },
   bloomEffect: {
     name: 'Happy For You',
     *run(ctx) {

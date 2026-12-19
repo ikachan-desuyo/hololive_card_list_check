@@ -4,7 +4,7 @@
  */
 export default {
   number: 'hBP08-025',
-  ai: { collabValue: () => 45 },
+  ai: { collabValue: ({ engine, player }) => (engine._stageHolomems(player).filter((h) => h.rested && (h.stack[0].tags || []).includes('Justice')).length >= 2 ? 45 : 0) },
   collabEffect: {
     name: '喫茶の時間',
     *run(ctx) {

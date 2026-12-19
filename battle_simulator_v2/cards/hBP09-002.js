@@ -21,6 +21,12 @@ export default {
 
   oshiSkill: {
     name: 'ウケたらなお好し、スベるも好し',
+    aiSkip(engine, idx) {
+      const p = engine.state.players[idx];
+      const c = p.center;
+      if (engine.state.firstPlayer === idx && p.turnCount === 1) return true;
+      return !c || c.rested || !engine._nameIs(c.stack[0], '轟はじめ') || p.holoPower.length < 1;
+    },
     *run(ctx) {
       const x = ctx.payX || 0;
       const center = ctx.player.center;

@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP07-081',
-  ai: { collabValue: () => 45 },
+  ai: { collabValue: ({ engine, player }) => { const opp = engine.state.players[1 - engine.state.players.indexOf(player)]; return player.holoPower.length >= 4 && !opp?.collab && (opp?.back || []).length > 0 ? 45 : 0; } },
   collabEffect: {
     name: '桃鈴ねねは昆虫博士になる！',
     *run(ctx) {

@@ -79,41 +79,30 @@ export function stochasticChoose(engine, idx, rng, margin = ROLLOUT_RANDOM_MARGI
   if (!Number.isFinite(bestScore)) return baseline ? baseline.id : opts[0].id;
   const near = opts.filter((o) => {
     const sc = scores[o.id] ?? -Infinity;
-    return sc >= bestScore - margin && sc >= baseScore;
+    if (sc < bestScore - margin) return false;
+    // パス相当(baseScore)と同値(例: aiSkip=0のSP空撃ち)は確率選択で誤発動させない
+    if (baseline && o.id === baseline.id) return sc >= baseScore;
+    return sc > baseScore;
   });
   if (near.length <= 1) return near.length === 1 ? near[0].id : (baseline ? baseline.id : opts[0].id);
   return near[Math.floor(rng() * near.length) % near.length].id;
 }
 
 /**
- * 決定化済み（または再生済み）シミュレーション盤面 sim 上で candidateId を適用し、
- * turns ターン分のロールアウトを実行して期待勝率 winProb ∈ [0, 1] と生スコアを返す。
- *
- * 終端局面: 勝ち=1.0 / 引き分け=0.5 / 負け=0.0
- * 未決着局面: evaluateState(sim, viewerIdx) のスコアをシグモイド変換（WIN_PROB_SCALE 整合）
+ * 候補適用済みシミュレーション盤面 sim から残り turns ターン分をロールアウトして
+ * 期待勝率 winProb ∈ [0, 1] と生スコアを返す（ISMCTS葉ノード評価と共用）。
  */
-export function runRollout(sim, viewerIdx, candidateId, opts = {}) {
+export function finishRollout(sim, viewerIdx, opts = {}) {
   const turns = Math.max(1, opts.turns || 1);
   const maxRolloutMoves = Math.max(10, opts.maxRolloutMoves || 80);
   const rng = typeof opts.rng === 'function' ? opts.rng : null;
   const winProbScale = opts.winProbScale ?? WIN_PROB_SCALE;
   const evalOpts = opts.evalOpts || {};
-
-  if (!sim?.state?.pending || !sim.state.pending.options.some((o) => o.id === candidateId)) {
-    return { winProb: -Infinity, score: -Infinity, ended: false, winner: null, moves: 0 };
-  }
-
-  // 基準ターンプレイヤーは候補適用前に取得（ターン終了手の地平線バイアス防止）
-  let prev = sim.state.turnPlayer;
-  try {
-    sim.apply(candidateId);
-  } catch {
-    return { winProb: -Infinity, score: -Infinity, ended: false, winner: null, moves: 0 };
-  }
+  let prev = opts.prevTurnPlayer != null ? opts.prevTurnPlayer : sim.state.turnPlayer;
+  let transitions = opts.initialTransitions || 0;
 
   const ais = [new HeuristicAI(0), new HeuristicAI(1)];
   const cap = maxRolloutMoves * turns;
-  let transitions = 0;
   let moves = 0;
 
   while (sim.state.phase !== 'ended' && sim.state.pending && moves < cap) {
@@ -133,8 +122,9 @@ export function runRollout(sim, viewerIdx, candidateId, opts = {}) {
 
   if (sim.state.phase === 'ended') {
     const winner = sim.state.winner;
-    const winProb = winner === viewerIdx ? 1.0 : winner == null ? 0.5 : 0.0;
-    const score = winner === viewerIdx ? 10000 : winner == null ? 0 : -10000;
+    const isDraw = winner == null || winner === 'draw';
+    const winProb = winner === viewerIdx ? 1.0 : isDraw ? 0.5 : 0.0;
+    const score = winner === viewerIdx ? 10000 : isDraw ? 0 : -10000;
     return { winProb, score, ended: true, winner, moves };
   }
 
@@ -146,4 +136,26 @@ export function runRollout(sim, viewerIdx, candidateId, opts = {}) {
     winner: null,
     moves,
   };
+}
+
+/**
+ * 決定化済み（または再生済み）シミュレーション盤面 sim 上で candidateId を適用し、
+ * turns ターン分のロールアウトを実行して期待勝率 winProb ∈ [0, 1] と生スコアを返す。
+ *
+ * 終端局面: 勝ち=1.0 / 引き分け=0.5 / 負け=0.0
+ * 未決着局面: evaluateState(sim, viewerIdx) のスコアをシグモイド変換（WIN_PROB_SCALE 整合）
+ */
+export function runRollout(sim, viewerIdx, candidateId, opts = {}) {
+  if (!sim?.state?.pending || !sim.state.pending.options.some((o) => o.id === candidateId)) {
+    return { winProb: -Infinity, score: -Infinity, ended: false, winner: null, moves: 0 };
+  }
+
+  // 基準ターンプレイヤーは候補適用前に取得（ターン終了手の地平線バイアス防止）
+  const prev = sim.state.turnPlayer;
+  try {
+    sim.apply(candidateId);
+  } catch {
+    return { winProb: -Infinity, score: -Infinity, ended: false, winner: null, moves: 0 };
+  }
+  return finishRollout(sim, viewerIdx, { ...opts, prevTurnPlayer: prev, initialTransitions: 0 });
 }

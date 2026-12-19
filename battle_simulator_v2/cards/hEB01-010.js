@@ -55,7 +55,7 @@ export default {
     },
   },
   ai: {
-    bloomValue: 20,
+    bloomValue: ({ engine, player, holomem }) => { const opp = engine.state.players[1 - engine.state.players.indexOf(player)]; return holomem && engine._zoneOf(holomem) === 'center' && (opp?.back || []).length > 0 ? 20 : 0; },
     confirmValue: ({ opp }) => (opp?.back?.length > 0 ? 1 : 0),
     roleTags: ['disrupt', 'finisher'],
     synergyWith: { names: ['ときのそら'] },

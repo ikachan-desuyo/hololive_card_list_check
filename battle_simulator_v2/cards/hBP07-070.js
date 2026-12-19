@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP07-070',
-  ai: { bloomValue: 50 },
+  ai: { bloomValue: ({ player }) => (player.deck.length > 0 ? 50 : 0) },
   bloomEffect: {
     name: '今日のご飯、何がいーい？',
     *run(ctx) {

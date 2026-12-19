@@ -4,7 +4,7 @@
  */
 export default {
   number: 'hBP07-066',
-  ai: { collabValue: () => 40 },
+  ai: { collabValue: ({ engine, player }) => (engine._stageHolomems(player).some((h) => h.damage > 0) ? 40 : 18) },
   collabEffect: {
     name: '仮想世界の伴走する歌姫',
     *run(ctx) {

@@ -7,7 +7,7 @@ import { getEffectiveCheerCount } from '../core/effects/matchers.js';
 
 export default {
   number: 'hBP08-014',
-  ai: { bloomValue: 55 },
+  ai: { bloomValue: ({ engine, player, holomem }) => { const opp = engine.state.players[1 - engine.state.players.indexOf(player)]; const i = engine.state.players.indexOf(player); const hasPurple = holomem && engine._effectContext(i).cheerCountOfColor(holomem, '紫') > 0; return (opp?.center ? 35 : 0) + (opp?.collab && hasPurple ? 25 : 0); } },
   bloomEffect: {
     name: '絶望に残った光',
     *run(ctx) {

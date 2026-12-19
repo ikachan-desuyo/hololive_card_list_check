@@ -7,7 +7,7 @@ import { getEffectiveCheerCount } from '../core/effects/matchers.js';
 
 export default {
   number: 'hBP08-081',
-  ai: { bloomValue: 55, cheerGain: 1 },
+  ai: { bloomValue: ({ engine, player, holomem }) => (holomem && engine._zoneOf(holomem) === 'center' && player.archive.some((c) => c.kind === 'cheer') ? 55 : 0), cheerGain: 1 },
   bloomEffect: {
     name: '音の饗宴',
     *run(ctx) {

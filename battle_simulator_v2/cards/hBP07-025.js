@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP07-025',
-  ai: { collabValue: () => 40, cheerGain: 1 },
+  ai: { collabValue: ({ engine, player }) => (engine._stageHolomems(player).some((h) => (h.stack[0].tags || []).includes('ゲーマーズ') && h.attachments.length >= 1) ? 40 : 0), cheerGain: 1 },
   collabEffect: {
     name: '抹茶パフェ～！きゅんです',
     *run(ctx) {

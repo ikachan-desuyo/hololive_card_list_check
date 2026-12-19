@@ -4,7 +4,7 @@
  */
 export default {
   number: 'hBP08-034',
-  ai: { collabValue: () => 80 },
+  ai: { collabValue: ({ engine, player }) => { const i = engine.state.players.indexOf(player); return (engine.state.firstPlayer != null && i >= 0 && i !== engine.state.firstPlayer && player.turnCount === 1) && player.deck.length > 0 && engine._stageCount(player) < 6 ? 80 : 0; } },
   collabEffect: {
     name: 'FUWAMOCOを信じて！',
     canUse: (ctx) => ctx.isFirstTurnGoingSecond(),

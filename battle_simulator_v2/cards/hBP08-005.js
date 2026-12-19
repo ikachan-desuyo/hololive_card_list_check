@@ -15,6 +15,12 @@ export default {
   },
   oshiSkill: {
     name: 'ホイサホイサ',
+    aiSkip(engine, idx) {
+      const p = engine.state.players[idx];
+      const opp = engine.state.players[1 - idx];
+      if (p.hand.length < 2) return true;
+      return ![opp.center, opp.collab].some((h) => h && !engine._hasBloomLevel(h, 'Debut'));
+    },
     ai: { value: 70 },
     *run(ctx) {
       const paid = yield* ctx.payCost({

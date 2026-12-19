@@ -3,10 +3,13 @@ export default {
   number: 'hBP03-088',
   ai: {
     roleTags: ['disrupt'],
+    keepValue: 60,
+    discardCost: -35,
     supportValue({ engine, player }) {
       const opp = engine.state.players.find((p) => p !== player);
-      if (!opp || player.life.length >= opp.life.length) return 0;
-      return !opp.collab && opp.back.length > 0 ? 18 : 0;
+      if (!opp || player.life.length >= opp.life.length) return -10;
+      const canAttack = [player.center, player.collab].some((h) => h && !h.rested && (h.stack[0].arts || []).some((a) => engine._canPayCheers(h.cheers, a.cost)));
+      return !opp.collab && opp.back.length > 0 && canAttack ? 22 : -10;
     },
   },
   support: {

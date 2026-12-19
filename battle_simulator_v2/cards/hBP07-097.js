@@ -5,7 +5,14 @@
  */
 export default {
   number: 'hBP07-097',
-  ai: { supportValue: () => 34 },
+  ai: {
+    keepValue: 70,
+    discardCost: -45,
+    supportValue: ({ engine, player }) => {
+      const stage = engine._stageHolomems(player);
+      return stage.length > 0 && stage.every((h) => (h.stack[0].tags || []).includes('Promise')) && player.deck.length > 0 ? 34 : 0;
+    },
+  },
   support: {
     canUse(ctx) {
       const all = ctx.holomems('self');

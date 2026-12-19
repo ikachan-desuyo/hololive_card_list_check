@@ -8,7 +8,7 @@ const isExtraUnlimitedDebut = (c, ctx) =>
 
 export default {
   number: 'hBP08-062',
-  ai: { collabValue: () => 55 },
+  ai: { collabValue: ({ engine, player }) => (player.hand.length >= 1 && player.deck.length > 0 && engine._stageCount(player) < 6 ? 55 : 0) },
   collabEffect: {
     name: 'ダウンさせられる覚悟',
     *run(ctx) {

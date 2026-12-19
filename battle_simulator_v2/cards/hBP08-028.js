@@ -7,7 +7,7 @@ const TOOL_MATCH = { supportType: 'ツール' };
 
 export default {
   number: 'hBP08-028',
-  ai: { bloomValue: 45 },
+  ai: { bloomValue: ({ engine, player }) => (engine._stageHolomems(player).some((h) => engine._nameIs(h.stack[0], 'アキ・ローゼンタール') && h.attachments.some((a) => a.supportType === 'ツール')) ? 45 : 0) },
   bloomEffect: {
     name: 'ホロナツ大盛りパフェ',
     *run(ctx) {

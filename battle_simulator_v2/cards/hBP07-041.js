@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP07-041',
-  ai: { collabValue: () => 55 },
+  ai: { collabValue: ({ engine, player }) => { const opp = engine.state.players[1 - engine.state.players.indexOf(player)]; return opp?.collab ? 55 : 0; } },
   collabEffect: {
     name: 'EVERYBODY SAY HENTAI',
     *run(ctx) {

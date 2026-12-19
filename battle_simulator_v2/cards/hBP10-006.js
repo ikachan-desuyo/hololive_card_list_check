@@ -3,11 +3,17 @@ export default {
   number: 'hBP10-006',
   oshiSkill: {
     cost: 2,
+    aiSkip(engine, idx) {
+      const p = engine.state.players[idx];
+      const opp = engine.state.players[1 - idx];
+      return p.deck.length === 0 || opp.cheerDeck.length === 0 || engine._stageHolomems(opp).length === 0;
+    },
     *run(ctx) {
       if (ctx.opponent.cheerDeck.length === 0) return;
       const entry = yield ctx.chooseHolomem({
         side: 'opp',
         title: '相手のエールデッキからエール2枚を送る相手ホロメンを選択',
+        intent: 'cheerTarget',
       });
       if (!entry) return;
       const sent = ctx.sendCheersFromCheerDeckTop(entry.holomem, { count: 2, side: 'opp' });
@@ -16,6 +22,10 @@ export default {
   },
   spOshiSkill: {
     cost: 2,
+    aiSkip(engine, idx) {
+      const opp = engine.state.players[1 - idx];
+      return !engine._stageHolomems(opp).some((h) => h.cheers.length > 0);
+    },
     *run(ctx) {
       const entry = yield ctx.chooseHolomem({
         side: 'opp',

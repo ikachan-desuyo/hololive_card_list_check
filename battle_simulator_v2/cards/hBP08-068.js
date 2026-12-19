@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP08-068',
-  ai: { collabValue: () => 45 },
+  ai: { collabValue: ({ engine, player }) => { const i = engine.state.players.indexOf(player); const opp = engine.state.players[1 - i]; return (engine.state.firstPlayer != null && i >= 0 && i !== engine.state.firstPlayer && player.turnCount === 1 && engine._stageHolomems(opp).length > 0) ? 45 : 0; } },
   collabEffect: {
     name: 'きタコれ！',
     canUse: (ctx) => ctx.isFirstTurnGoingSecond(),

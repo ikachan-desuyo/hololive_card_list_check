@@ -6,7 +6,7 @@ import { popHoloPowerOne } from '../core/zones.js';
 
 export default {
   number: 'hBP08-061',
-  ai: { collabValue: () => 50 },
+  ai: { collabValue: ({ engine, player }) => { const i = engine.state.players.indexOf(player); const opp = engine.state.players[1 - i]; return (engine.state.firstPlayer != null && i >= 0 && i !== engine.state.firstPlayer && player.turnCount === 1 && player.oshi && engine._nameIs(player.oshi, '鷹嶺ルイ') && opp.holoPower.length > 0) ? 50 : 0; } },
   collabEffect: {
     name: '秘密結社のおもてなし',
     canUse: (ctx) => ctx.isFirstTurnGoingSecond() && !!ctx.player.oshi && ctx.nameIs(ctx.player.oshi, '鷹嶺ルイ'),

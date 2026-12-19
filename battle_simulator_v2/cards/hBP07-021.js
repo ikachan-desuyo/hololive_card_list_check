@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP07-021',
-  ai: { bloomValue: 60 },
+  ai: { bloomValue: ({ engine, player }) => (player.archive.some((c) => c.kind === 'support' && (engine._nameIs(c, 'BAZO') || engine._nameIs(c, 'Zecretary'))) ? 60 : 0) },
   bloomEffect: {
     name: '任務手伝ってくれる？',
     *run(ctx) {

@@ -10,6 +10,13 @@ export default {
   },
   oshiSkill: {
     cost: 5,
+    aiSkip(engine, idx) {
+      const p = engine.state.players[idx];
+      const hasCheer = !!p.center && p.archive.some((c) => c.kind === 'cheer' && ['緑', '青', '黄'].includes(c.color));
+      const total = engine._stageHolomems(p).reduce((s, h) => s + engine._cheerCountValue(h, idx), 0);
+      const hasBuff = total >= 10 && engine._stageHolomems(p).some((h) => engine._nameIs(h.stack[0], 'アユンダ・リス'));
+      return !hasCheer && !hasBuff;
+    },
     *run(ctx) {
       if (ctx.player.center) {
         yield* ctx.sendCheerFromArchive({

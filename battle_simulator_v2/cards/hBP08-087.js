@@ -4,7 +4,7 @@
  */
 export default {
   number: 'hBP08-087',
-  ai: { collabValue: () => 55, cheerGain: 2 },
+  ai: { collabValue: ({ engine, player }) => (player.center && (engine._nameIs(player.center.stack[0], '不知火フレア') || (player.center.stack[0].tags || []).includes('EN')) && player.archive.some((c) => c.kind === 'cheer') ? 55 : 0), cheerGain: 2 },
   collabEffect: {
     name: 'ドリーミングエール',
     *run(ctx) {

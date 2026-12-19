@@ -9,6 +9,7 @@ export default {
   ai: {
     roleTags: ['search'],
     supportValue({ engine, player }) {
+      if (player.deck.length === 0) return 0;
       const colors = [...new Set(
         engine._stageHolomems(player)
           .map((h) => getCardColors(h.stack[0]))
@@ -16,9 +17,7 @@ export default {
           .map((cs) => cs[0]),
       )];
       if (colors.length < 2) return 0;
-      const hits = colors.filter((col) => player.deck.some((c) =>
-        c.kind === 'holomen' && hasBloomLevel(engine, c, '1st') && !c.buzz && hasColorCard(engine, c, col))).length;
-      return hits > 0 ? 28 + hits * 4 : 0;
+      return 28 + Math.min(2, colors.length) * 4;
     },
   },
   support: {

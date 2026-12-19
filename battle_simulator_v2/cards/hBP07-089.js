@@ -4,7 +4,7 @@
  */
 export default {
   number: 'hBP07-089',
-  ai: { bloomValue: 55 },
+  ai: { bloomValue: ({ player }) => (player.deck.length > 0 && (player.downedCardsLastOppTurn || []).some((c) => (c.tags || []).includes('FLOW') && (c.tags || []).includes('GLOW')) ? 55 : 0) },
   bloomEffect: {
     name: 'っしゃ反撃抜刀',
     *run(ctx) {

@@ -21,6 +21,7 @@ export default {
   },
   oshiSkill: {
     name: "Ina'nisの色彩",
+    aiSkip: (engine, idx) => engine._stageHolomems(engine.state.players[1 - idx]).length === 0,
     ai: { value: 45 },
     canUse(engine, idx) {
       return engine.state.players[idx].holoPower.length > 0;

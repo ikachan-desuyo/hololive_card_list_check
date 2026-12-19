@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP07-059',
-  ai: { collabValue: () => 65 },
+  ai: { collabValue: ({ engine, player }) => { const i = engine.state.players.indexOf(player); return (engine.state.firstPlayer != null && i >= 0 && i !== engine.state.firstPlayer && player.turnCount === 1) && player.archive.some((c) => c.kind === 'support') ? 65 : 0; } },
   collabEffect: {
     name: "It's Time to Play Dress-up!",
     canUse: (ctx) => ctx.isFirstTurnGoingSecond(),

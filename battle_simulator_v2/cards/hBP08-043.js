@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP08-043',
-  ai: { collabValue: () => 45 },
+  ai: { collabValue: ({ player }) => (player.archive.filter((c) => c.kind === 'holomen').length >= 10 ? 45 : 0) },
   collabEffect: {
     name: '火ノ鳥剣舞',
     *run(ctx) {

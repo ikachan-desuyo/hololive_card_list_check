@@ -4,7 +4,7 @@
  */
 export default {
   number: 'hBP07-010',
-  ai: { collabValue: () => 55 },
+  ai: { collabValue: ({ player }) => (player.deck.length > 0 || player.holoPower.length > 0 ? 55 : 0) },
   collabEffect: {
     name: 'みんなー！ 楽しむぞおおー！！！！！',
     *run(ctx) {

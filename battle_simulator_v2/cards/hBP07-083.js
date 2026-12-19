@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP07-083',
-  ai: { bloomValue: 60 },
+  ai: { bloomValue: ({ engine, holomem }) => (holomem && engine._zoneOf(holomem) === 'center' ? 60 : 0) },
   bloomEffect: {
     name: 'みんなのエナジードリンク',
     *run(ctx) {
@@ -29,6 +29,7 @@ export default {
           side: 'opp',
           filter: (e) => (e.pos.zone === 'center' || e.pos.zone === 'collab') && e.holomem.cheers.length > 0,
           title: 'エールをエールデッキの下に戻す相手ホロメンを選択（センターかコラボ）',
+          intent: 'cheerSource',
         });
         if (!target) return;
         yield* ctx.returnCheerToCheerDeckBottom({

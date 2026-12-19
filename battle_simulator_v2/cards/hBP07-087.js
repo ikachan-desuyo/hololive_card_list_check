@@ -4,7 +4,7 @@
  */
 export default {
   number: 'hBP07-087',
-  ai: { collabValue: () => 45 },
+  ai: { collabValue: ({ engine, player }) => { const i = engine.state.players.indexOf(player); return (engine.state.firstPlayer != null && i >= 0 && i !== engine.state.firstPlayer && player.turnCount === 1) && player.cheerDeck.length >= 2 && engine._stageHolomems(player).some((h) => (h.stack[0].tags || []).includes('FLOW') && (h.stack[0].tags || []).includes('GLOW')) ? 45 : 0; } },
   collabEffect: {
     name: 'ニコたん出動！',
     canUse: (ctx) => ctx.isFirstTurnGoingSecond(),

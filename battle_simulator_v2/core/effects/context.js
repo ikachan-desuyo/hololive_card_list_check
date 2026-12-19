@@ -233,7 +233,7 @@ export class EffectContext {
    * deckSearch:true を明示してもよい。確認したら効果完了時に必ずシャッフルされる
    * （_deckViewedNeedsShuffle フラグ→engine._runEffect で flush。ctx.shuffleDeck() で明示シャッフル済みなら二重シャッフルしない）。
    */
-  chooseCard({ cards, title, optional = false, skipLabel = '選ばない', displayCards = [], deckSearch = undefined, intent = undefined }) {
+  chooseCard({ cards, title, optional = false, skipLabel = '選ばない', displayCards = [], deckSearch = undefined, intent = undefined, cheerSourcePos = undefined, side = undefined }) {
     const deck = this.player.deck;
     // デッキサーチ判定: 明示指定 / deckCards(...) のタグ付き配列 / 候補が全てデッキ内
     const isDeckSearch = deckSearch === true
@@ -249,9 +249,12 @@ export class EffectContext {
       title,
       sourceMeta: this._buildSourceMeta(),
       deckSearch: isDeckSearch,
-      // AI用の意図ヒント: 'gain'(手札/盤面に得る=最有用を選ぶ) / 'discard'(コスト破棄=最も不要を選ぶ)。
+      // AI用の意図ヒント: 'gain'(手札/盤面に得る=最有用を選ぶ) / 'discard'(コスト破棄=最も不要を選ぶ)
+      //  / 'cheerSource'(付け替え・除去元エール選択=cheerSourcePosで元のホロメン位置を通知)。
       // 未指定ならデッキサーチは得る前提で 'gain'。それ以外は汎用（カード価値で選ぶ）。
       intent: intent || (isDeckSearch ? 'gain' : undefined),
+      ...(cheerSourcePos ? { cheerSourcePos } : {}),
+      ...(side ? { side } : {}),
       displayCards: displayCards.filter((c) => !cards.includes(c)),
       buildOptions: () => [
         ...cards.map((c, i) => ({ id: `card_${i}`, label: c.name, card: c, value: c })),
@@ -274,6 +277,8 @@ export class EffectContext {
     max = undefined,
     title,
     intent = undefined,
+    cheerSourcePos = undefined,
+    side = undefined,
     deckSearch = undefined,
     displayCards = [],
     distinctBy = null,
@@ -306,6 +311,8 @@ export class EffectContext {
       title,
       sourceMeta: this._buildSourceMeta(),
       intent,
+      ...(cheerSourcePos ? { cheerSourcePos } : {}),
+      ...(side ? { side } : {}),
       deckSearch: isDeckSearch,
       min: lo,
       max: hi,

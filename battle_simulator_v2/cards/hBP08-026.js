@@ -4,7 +4,7 @@
  */
 export default {
   number: 'hBP08-026',
-  ai: { collabValue: () => 50 },
+  ai: { collabValue: ({ engine, player }) => (engine._stageHolomems(player).filter((h) => h.rested && (h.stack[0].tags || []).includes('Justice')).length >= 2 ? 50 : 0) },
   collabEffect: {
     name: '機巧のシュトライヒ',
     *run(ctx) {

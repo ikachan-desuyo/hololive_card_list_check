@@ -26,6 +26,7 @@ export default {
           side: 'self',
           filter: (e) => ctx.hasTag(e.top, 'Promise'),
           title: 'エールデッキの上から1枚を送る #Promise ホロメンを選択',
+          intent: 'cheerTarget',
         });
         if (target) ctx.sendCheerFromCheerDeckTop(target.holomem);
       },

@@ -7,7 +7,7 @@ import { matchCard } from '../core/effects/matchers.js';
 
 export default {
   number: 'hBP07-031',
-  ai: { bloomValue: 55 },
+  ai: { bloomValue: ({ player }) => (player.holoPower.length >= 2 && player.deck.length >= 2 ? 55 : 0) },
   bloomEffect: {
     name: 'この輝きが私達！',
     *run(ctx) {

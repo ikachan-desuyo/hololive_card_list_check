@@ -6,6 +6,10 @@ export default {
   ai: { roleTags: ['search', 'wall'], synergyWith: { names: ['ラオーラ・パンテーラ'] } },
   spOshiSkill: {
     name: 'BIG TROUBLE!!',
+    aiSkip(engine, idx) {
+      const p = engine.state.players[idx];
+      return !engine._stageHolomems(p).some((h) => nameIs(engine, h.stack[0], 'ラオーラ・パンテーラ'));
+    },
     *run(ctx) {
       ctx.addTurnModifier({
         kind: 'noRestOnReset',
@@ -20,8 +24,7 @@ export default {
     name: 'BIG CAT means…',
     aiSkip(engine, ownerIdx) {
       const p = engine.state.players[ownerIdx];
-      if (!p.center || !nameIs(engine, p.center.stack[0], 'ラオーラ・パンテーラ') || !p.collab) return true;
-      return !p.deck.some((c) => c.kind === 'holomen' && nameIs(engine, c, p.collab.stack[0].name));
+      return p.deck.length === 0 || !p.center || !nameIs(engine, p.center.stack[0], 'ラオーラ・パンテーラ') || !p.collab;
     },
     *run(ctx) {
       if (!ctx.player.center || !ctx.nameIs(ctx.player.center.stack[0], 'ラオーラ・パンテーラ')) return;

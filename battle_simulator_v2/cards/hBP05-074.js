@@ -6,7 +6,11 @@ const isUnlimitedDebut = (card, ctx) => hasBloomLevel(ctx?.engine, card, 'Debut'
 
 export default {
   number: 'hBP05-074',
-  ai: { roleTags: ['search'] },
+  ai: {
+    roleTags: ['search'],
+    keepValue: ({ engine, player }) => (engine._stageCount(player) < 4 ? 65 : 30),
+    discardCost: ({ engine, player }) => (engine._stageCount(player) < 4 ? -40 : 0),
+  },
   support: {
     canUse: (ctx) => ctx.player.deck.length > 0 && ctx.engine._stageCount(ctx.player) < 6,
     *run(ctx) {

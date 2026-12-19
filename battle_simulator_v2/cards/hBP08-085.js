@@ -6,7 +6,7 @@ const RETURNABLE = { kind: 'holomen', level: ['Debut', '1st', 'Spot'] };
 
 export default {
   number: 'hBP08-085',
-  ai: { collabValue: () => 50 },
+  ai: { collabValue: ({ engine, player }) => (player.hand.length >= 1 && player.archive.some((c) => c.kind === 'holomen' && (engine._hasBloomLevel(c, 'Debut') || engine._hasBloomLevel(c, '1st') || engine._hasBloomLevel(c, 'Spot'))) ? 50 : 0) },
   collabEffect: {
     name: '手、繋いでいると温かいね',
     *run(ctx) {

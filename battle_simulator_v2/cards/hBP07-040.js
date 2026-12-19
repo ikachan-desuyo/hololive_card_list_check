@@ -4,7 +4,7 @@
  */
 export default {
   number: 'hBP07-040',
-  ai: { collabValue: () => 60 },
+  ai: { collabValue: ({ engine, player }) => (player.deck.length > 0 && (player.back || []).some((h) => h && engine._nameIs(h.stack[0], '赤井はあと') && engine._hasBloomLevel(h, 'Debut')) ? 60 : 0) },
   collabEffect: {
     name: 'Haachama ♥ Restaurant',
     *run(ctx) {
@@ -13,6 +13,7 @@ export default {
         filter: (e) => e.pos.zone === 'back' && ctx.nameIs(e.top, '赤井はあと') && ctx.isBloomLevel(e.holomem, 'Debut'),
         title: 'デッキの下に戻すバックの Debut〈赤井はあと〉を選択（戻すと効果発動）',
         optional: true,
+        intent: 'returnToDeck',
       });
       if (!back) return;
       yield* ctx.returnHolomemToDeck(back.holomem, { bottom: true });

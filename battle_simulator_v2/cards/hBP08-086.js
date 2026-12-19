@@ -7,7 +7,7 @@ const isFlareOrEN = (ctx, card) => ctx.nameIs(card, '不知火フレア') || ctx
 
 export default {
   number: 'hBP08-086',
-  ai: { bloomValue: 50, cheerGain: 1 },
+  ai: { bloomValue: ({ player }) => (player.cheerDeck.length > 0 ? 50 : 0), cheerGain: 1 },
   bloomEffect: {
     name: '俺のイナー！',
     *run(ctx) {

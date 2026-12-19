@@ -5,8 +5,7 @@ export default {
   oshiSkill: {
     name: 'パソコンならわかるのら',
     aiSkip(engine, ownerIdx) {
-      return !engine.state.players[ownerIdx].deck.some((c) =>
-        c.kind === 'support' && c.supportType === 'アイテム' && (c.name || '').includes('パソコン'));
+      return engine.state.players[ownerIdx].deck.length === 0;
     },
     *run(ctx) {
       yield* ctx.searchDeckToHand({
@@ -22,7 +21,8 @@ export default {
       return !!p.center && engine._nameIs(p.center.stack[0], '姫森ルーナ');
     },
     aiSkip(engine, ownerIdx) {
-      return !engine.state.players[ownerIdx].deck.some((c) => engine._nameIs(c, 'ルーナイト'));
+      const p = engine.state.players[ownerIdx];
+      return p.deck.length === 0 || !engine._stageHolomems(p).some((h) => engine._nameIs(h.stack[0], '姫森ルーナ'));
     },
     *run(ctx) {
       if (ctx.holomems('self', { name: '姫森ルーナ' }).length === 0) {

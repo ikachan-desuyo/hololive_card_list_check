@@ -36,6 +36,7 @@ export default {
           side: 'self',
           filter: (e) => ctx.nameIs(e.top, 'モココ・アビスガード') && e.holomem !== self,
           title: '赤エールの付け替え先〈モココ・アビスガード〉を選択',
+          intent: 'cheerTarget',
         });
         if (!target) return;
         const redCheers = self.cheers.filter((c) => ctx.cheerEffectiveColors(self, c).has('赤'));

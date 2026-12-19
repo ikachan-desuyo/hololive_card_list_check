@@ -11,6 +11,7 @@ export default {
     reduce() { return 50; },
   },
   spOshiSkill: {
+    aiSkip: (engine, idx) => engine.state.players[idx].deck.length === 0,
     *run(ctx) {
       yield* ctx.searchDeckToHand({
         match: { supportType: 'イベント' },

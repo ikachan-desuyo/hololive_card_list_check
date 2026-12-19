@@ -1380,7 +1380,12 @@ export async function runTests() {
     const skillAct = e.actions().find((a) => a.kind === 'oshiSkill');
     assert(skillAct, '対象（パソコン）不在でも推しスキルが宣言できない（Q296違反）');
     const def = e.registry.get('hBP03-001');
-    assert(def.oshiSkill.aiSkip(e, 0) === true, 'パソコン不在で aiSkip=true でない（AIが無駄撃ちしうる）');
+    // 非チート規約: 山札の中身を覗き見ず、山札0枚(公開情報)で aiSkip=true / 山札ありなら宣言可能(false)
+    assert(def.oshiSkill.aiSkip(e, 0) === false, '山札あり(中身は非公開)では覗き見スキップしない');
+    const savedDeck = p0.deck;
+    p0.deck = [];
+    assert(def.oshiSkill.aiSkip(e, 0) === true, '山札0枚で aiSkip=true でない');
+    p0.deck = savedDeck;
     p0.deck.push({ number: 'x', name: 'ゲーミングパソコン', kind: 'support', supportType: 'アイテム' });
     assert(def.oshiSkill.aiSkip(e, 0) === false, 'パソコンがあるのに aiSkip=true になっている');
   });

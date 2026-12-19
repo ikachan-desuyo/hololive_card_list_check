@@ -4,6 +4,10 @@ export default {
   ai: { roleTags: ['draw', 'removal'] },
   oshiSkill: {
     name: '鬼閻魔',
+    aiSkip(engine, idx) {
+      const p = engine.state.players[idx];
+      return p.cheerDeck.length === 0 || p.deck.length === 0;
+    },
     *run(ctx) {
       const max = Math.min(2, ctx.player.cheerDeck.length);
       if (max === 0) return;
@@ -23,6 +27,11 @@ export default {
   },
   spOshiSkill: {
     name: '二刀一閃！ 鬼神斬り',
+    aiSkip(engine, idx) {
+      const opp = engine.state.players[1 - idx];
+      const ctx = engine._effectContext(idx);
+      return ctx.countCards('archive', { kind: 'cheer', color: '赤' }) === 0 || (!opp.center && !opp.collab);
+    },
     *run(ctx) {
       const amount = ctx.countCards('archive', { kind: 'cheer', color: '赤' }) * 20;
       if (amount === 0) return;

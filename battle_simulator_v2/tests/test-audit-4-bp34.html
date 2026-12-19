@@ -238,7 +238,10 @@
       e.state.players[0].deck = [fakeCard({ name: '別カード' })];
       e.state.players[0].cheerDeck = [];
       assert(!def.oshiSkill.canUse || def.oshiSkill.canUse(e, 0), 'Q306: usable with 0 fans in deck');
-      assert(def.oshiSkill.aiSkip(e, 0) === true, 'oshiSkill aiSkip with 0 fans');
+      // 非チート規約: 山札の中身を覗き見ず、山札0枚(公開情報)で aiSkip=true
+      assert(def.oshiSkill.aiSkip(e, 0) === false, 'oshiSkill does not peek non-empty deck');
+      e.state.players[0].deck = [];
+      assert(def.oshiSkill.aiSkip(e, 0) === true, 'oshiSkill aiSkip when deck is empty');
       assert(!def.spOshiSkill.canUse || def.spOshiSkill.canUse(e, 0), 'spOshiSkill usable w/o cheerDeck/Watame');
       assert(def.spOshiSkill.aiSkip(e, 0) === true, 'spOshiSkill aiSkip');
     });

@@ -4,7 +4,7 @@
  */
 export default {
   number: 'hBP07-032',
-  ai: { collabValue: () => 75 },
+  ai: { collabValue: ({ engine, player }) => { const i = engine.state.players.indexOf(player); return (engine.state.firstPlayer != null && i >= 0 && i !== engine.state.firstPlayer && player.turnCount === 1) && player.deck.length > 0 ? 75 : 0; } },
   collabEffect: {
     name: 'ドライブ行こうよ',
     canUse: (ctx) => ctx.isFirstTurnGoingSecond(),

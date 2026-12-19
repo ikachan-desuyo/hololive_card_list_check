@@ -24,7 +24,7 @@ export default {
     aiSkip(engine, ownerIdx) {
       const p = engine.state.players[ownerIdx];
       const cheerCount = engine._stageHolomems(p).reduce((s, h) => s + h.cheers.length, 0);
-      return cheerCount < 2 || !p.deck.some((c) => c.kind === 'holomen' && (c.tags || []).includes('ID1期生'));
+      return cheerCount < 2 || p.deck.length === 0;
     },
     *run(ctx) {
       const paid = yield* ctx.payCost({

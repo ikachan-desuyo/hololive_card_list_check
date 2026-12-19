@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP07-027',
-  ai: { bloomValue: 40 },
+  ai: { bloomValue: ({ player, holomem }) => ((player.back || []).some((h) => h && h !== holomem) ? 40 : 0) },
   bloomEffect: {
     name: 'ハートの女王の采配',
     *run(ctx) {

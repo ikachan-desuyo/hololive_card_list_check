@@ -6,7 +6,7 @@ import { matchCard } from '../core/effects/matchers.js';
 
 export default {
   number: 'hBP08-038',
-  ai: { collabValue: () => 55 },
+  ai: { collabValue: ({ engine, player }) => (player.oshi && engine._nameIs(player.oshi, 'FUWAMOCO') && engine._hasColorCard(player.oshi, '青') && player.archive.some((c) => c.kind === 'holomen' && (c.tags || []).includes('Advent')) ? 55 : 0) },
   collabEffect: {
     name: '魔法の武器だもん！',
     *run(ctx) {

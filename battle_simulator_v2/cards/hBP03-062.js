@@ -4,10 +4,10 @@ export default {
   ai: {
     roleTags: ['search'],
     synergyWith: { tags: ['ゲーマーズ'] },
-    confirmValue: ({ engine, idx }) => (
-      engine.state.players[idx].deck.some((c) => c.kind === 'holomen' && engine._hasBloomLevel(c, 'Debut') && (c.tags || []).includes('ゲーマーズ'))
-        ? 4 : -10
-    ),
+    confirmValue: ({ engine, idx }) => {
+      const p = engine.state.players[idx];
+      return p.deck.length > 0 && engine._stageCount(p) < 4 ? 4 : -10;
+    },
   },
   collabEffect: {
     name: 'ころねダイナー',

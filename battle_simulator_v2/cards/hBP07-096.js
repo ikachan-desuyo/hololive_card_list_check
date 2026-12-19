@@ -12,6 +12,7 @@ export default {
         side: 'self',
         filter: (e) => e.pos.zone === 'back' && ctx.nameIs(e.top, '赤井はあと'),
         title: 'デッキの下に戻す〈赤井はあと〉（バック）を選択',
+        intent: 'returnToDeck',
       });
       if (target) {
         const h = target.holomem;

@@ -7,7 +7,7 @@ import { pushHoloPower } from '../core/zones.js';
 
 export default {
   number: 'hBP07-076',
-  ai: { collabValue: () => 45 },
+  ai: { collabValue: ({ engine, player }) => (player.deck.length > 0 && player.oshi && engine._nameIs(player.oshi, 'ネリッサ・レイヴンクロフト') ? 45 : 0) },
   collabEffect: {
     name: 'SUGOISUGOIDEKAI',
     *run(ctx) {

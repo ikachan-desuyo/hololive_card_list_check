@@ -15,6 +15,10 @@ export default {
   },
   oshiSkill: {
     name: 'SPIN TO WIN!',
+    aiSkip(engine, idx) {
+      const p = engine.state.players[idx];
+      return p.cheerDeck.length === 0 || !engine._stageHolomems(p).some((h) => h.rested && engine._nameIs(h.stack[0], 'セシリア・イマーグリーン'));
+    },
     ai: { value: 65, cheerGain: 2 },
     *run(ctx) {
       const targeted = new Set();

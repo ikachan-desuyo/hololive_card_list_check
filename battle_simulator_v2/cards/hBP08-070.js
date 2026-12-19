@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP08-070',
-  ai: { collabValue: () => 55 },
+  ai: { collabValue: ({ player }) => (player.deck.length > 0 ? 55 : 0) },
   collabEffect: {
     name: 'イナ・イマジネーション',
     *run(ctx) {

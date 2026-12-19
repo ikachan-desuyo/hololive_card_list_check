@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP08-011',
-  ai: { collabValue: () => 40 },
+  ai: { collabValue: ({ engine, player, holomem }) => { const i = engine.state.players.indexOf(player); return player.deck.length > 0 && holomem && engine._effectContext(i).cheerCountOfColor(holomem, '白') > 0 ? 40 : 0; } },
   collabEffect: {
     name: 'The Hot Pink One',
     *run(ctx) {

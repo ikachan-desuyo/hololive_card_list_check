@@ -5,11 +5,9 @@ export default {
   number: 'hBP06-085',
   ai: {
     roleTags: ['search'],
-    supportValue({ engine, player }) {
-      const debuts = player.deck.filter((c) => c.kind === 'holomen' && hasBloomLevel(engine, c, 'Debut'));
-      const hasPair = debuts.some((d) => player.deck.some((c) => c.kind === 'holomen' && c.buzz && nameIs(engine, c, d.name)));
-      const hasBuzzGoods = player.deck.some((c) => c.kind === 'support' && (c.tags || []).includes('Buzzグッズ'));
-      return (hasPair ? 30 : 0) + (hasBuzzGoods ? 8 : 0);
+    supportValue({ player }) {
+      if (player.deck.length === 0) return 0;
+      return player.deck.length >= 2 ? 26 : 10;
     },
   },
   support: {

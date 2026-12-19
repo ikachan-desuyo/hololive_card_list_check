@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP07-035',
-  ai: { collabValue: () => 60, cheerGain: 2 },
+  ai: { collabValue: ({ engine, player }) => (player.cheerDeck.length > 0 && engine._stageHolomems(player).some((h) => h.bloomedTurn === engine.state.turn && (h.stack[0].tags || []).includes('FLOW') && (h.stack[0].tags || []).includes('GLOW')) ? 60 : 0), cheerGain: 2 },
   collabEffect: {
     name: 'Give Me Hype!!',
     *run(ctx) {

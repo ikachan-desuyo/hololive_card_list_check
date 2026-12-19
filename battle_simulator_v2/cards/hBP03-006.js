@@ -8,6 +8,9 @@ export default {
     aiSkip(engine, ownerIdx) {
       return !engine._stageHolomems(engine.state.players[ownerIdx]).some((h) => restingKorone(h, engine));
     },
+    ai: {
+      value: ({ player }) => (!player.usedSpOshiSkillThisGame && player.holoPower.length < 5 ? -10 : 22),
+    },
     *run(ctx) {
       const entry = yield ctx.chooseHolomem({
         side: 'self',
@@ -48,6 +51,7 @@ export default {
             side: 'self',
             filter: (e) => e.holomem !== downed,
             title: `${cheer.name} を付け替える自分のホロメンを選択`,
+            intent: 'cheerTarget',
           });
           if (entry) ctx.moveCheer(cheer, downed, entry.holomem);
         }

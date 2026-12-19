@@ -3,6 +3,10 @@ export default {
   number: 'hBP04-007',
   ai: { roleTags: ['search', 'ramp'], synergyWith: { names: ['古代武器'] } },
   oshiSkill: {
+    aiSkip: (engine, idx) => {
+      const p = engine.state.players[idx];
+      return p.deck.length === 0 || engine._stageCount(p) === 0;
+    },
     *run(ctx) {
       yield* ctx.searchDeckToAttach({
         match: { name: '古代武器' },
@@ -12,6 +16,10 @@ export default {
     },
   },
   spOshiSkill: {
+    aiSkip: (engine, idx) => {
+      const p = engine.state.players[idx];
+      return !p.archive.some((c) => c.kind === 'cheer') || !engine._stageHolomems(p).some((h) => h.attachments.some((a) => engine._nameIs(a, '古代武器')));
+    },
     *run(ctx) {
       const count = ctx.findHolomems('self', { hasAttachment: { name: '古代武器' } }).length;
       if (count === 0) return;

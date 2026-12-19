@@ -5,7 +5,7 @@
  */
 export default {
   number: 'hBP07-086',
-  ai: { collabValue: () => 45 },
+  ai: { collabValue: ({ engine, player }) => { const opp = engine.state.players[1 - engine.state.players.indexOf(player)]; return (opp?.back || []).some((h) => h && h.damage > 0) ? 45 : 0; } },
   collabEffect: {
     name: '執念のチェイサー',
     *run(ctx) {

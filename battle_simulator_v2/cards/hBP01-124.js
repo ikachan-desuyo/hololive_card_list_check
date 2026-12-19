@@ -26,6 +26,7 @@ export default {
           side: 'self',
           filter: (e) => e.holomem !== host,
           title: 'エールの付け替え先を選択（自分の他のホロメン）',
+          intent: 'cheerTarget',
         });
       if (dest) ctx.moveCheer(cheer, host, dest.holomem);
     },

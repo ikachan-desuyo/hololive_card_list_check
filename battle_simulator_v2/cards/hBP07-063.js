@@ -4,7 +4,7 @@
  */
 export default {
   number: 'hBP07-063',
-  ai: { collabValue: () => 65 },
+  ai: { collabValue: ({ engine, player }) => { const i = engine.state.players.indexOf(player); const opp = engine.state.players[1 - i]; return (engine.state.firstPlayer != null && i >= 0 && i !== engine.state.firstPlayer && player.turnCount === 1 && player.oshi && engine._nameIs(player.oshi, 'AZKi') && engine._stageHolomems(opp).some((h) => h.cheers.length > 0)) ? 65 : 0; } },
   collabEffect: {
     name: 'ドキドキ夜キャンプ…',
     canUse: (ctx) => ctx.isFirstTurnGoingSecond() && !!ctx.player.oshi && ctx.nameIs(ctx.player.oshi, 'AZKi'),
