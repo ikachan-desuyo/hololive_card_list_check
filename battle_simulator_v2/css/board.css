@@ -60,8 +60,55 @@ html, body {
 }
 
 #app { height: 100%; display: flex; flex-direction: column; }
-#game-screen { user-select: none; }
+#game-screen { user-select: none; -webkit-user-select: none; }
 #game-screen img { -webkit-user-drag: none; }
+.card, .holomem-group, .mini-card, .pregame-card, .archive-grid-card, .choice-order-option {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.rights-label-short { display: none; }
+.pregame-card-img-wrap { position: relative; }
+.pregame-card .inspect-btn { top: 4px; bottom: auto; right: 4px; width: 20px; height: 20px; opacity: 0.72; }
+.choice-card-img-wrap .inspect-btn { top: 4px; bottom: auto; right: 4px; width: 22px; height: 22px; opacity: 0.85; z-index: 6; }
+#chooser-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(4, 6, 18, 0.56);
+  z-index: 94;
+}
+#chooser-backdrop.active { display: block; }
+.chooser-sheet-handle {
+  width: 40px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(160, 178, 240, 0.45);
+  margin: 0 auto 6px;
+  flex-shrink: 0;
+}
+.chooser-sheet-title {
+  font-size: 0.92em;
+  font-weight: bold;
+  color: #eef3ff;
+  text-align: center;
+  padding: 2px 6px 6px;
+  border-bottom: 1px solid #2c3162;
+  margin-bottom: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chooser-close-item {
+  margin-top: 2px;
+  text-align: center !important;
+  justify-content: center;
+  align-items: center;
+  background: #1a1e3c !important;
+  border-color: #464e8a !important;
+  color: #c5cef0 !important;
+  font-weight: bold;
+}
 
 /* ===== セットアップ画面（全解像度で縦スクロール対応・PC横幅は2カラム） ===== */
 #setup-screen {
@@ -2181,116 +2228,183 @@ body.choice-bar-open #turn-rights-hud {
 .mobile-only { display: none; }
 
 /* =========================================================================
- * スマホ（縦・狭幅）レイアウト
+ * スマホ（縦・狭幅 および 横画面低高さ）レイアウト
  * 方針: 盤面を全画面に。右の固定サイドパネルは既定で隠し、📋 ボタンで
- *       下からせり上がるシート表示にする。一番使う「次へ進む」操作は
- *       ▶ ボタンとして常設（設定ボタンの隣）。ターン/ステップ等の概要は
- *       盤外の上部に常時表示する。
- * 注: PCレイアウトの多くは「右320pxパネル」を見込んで calc(50% - 160px)
- *     で中央寄せしているため、全幅化に合わせて左右オフセットを打ち消す。
+ *       下からせり上がるシート表示にする。上部はコンパクトな2段バー（横画面は1段）で
+ *       ターン/ステップ・ターン権HUD・相手手札・戻る/次へを一切重ねず配置。
  * ========================================================================= */
-@media (max-width: 768px) {
+@media (max-width: 768px), (max-height: 500px) and (orientation: landscape) {
   .mobile-only { display: block; }
-  /* hidden 属性での非表示を効かせる（.mobile-only{display:block} が [hidden] のUA既定を上書きしてしまうため）。
-     これが無いと「▶次へ」ボタンが不要な場面でも消えずに残る。 */
   .mobile-only[hidden] { display: none !important; }
+  .rights-label-full { display: none; }
+  .rights-label-short { display: inline; }
 
-  /* 盤面カードを少し小さくして、バック5体でも横に収まるようにする
-     （バック5体 = 5×84 + gap が archive と重ならない幅に収める） */
-  :root { --card-w: 84px; --card-h: 117px; --mini-w: 30px; --mini-h: 42px; --attach-w: 34px; --attach-h: 48px; }
+  /* 盤面カード・ミニカード（縦画面デフォルト: バック5体＋ツール＋エール＋お休みでも非重複） */
+  :root {
+    --card-w: 74px;
+    --card-h: 104px;
+    --mini-w: 28px;
+    --mini-h: 39px;
+    --attach-w: 32px;
+    --attach-h: 45px;
+    --rested-scale: 0.71;
+    --mobile-hand-w: 68px;
+    --mobile-hand-h: 95px;
+  }
 
-  /* 項目（リプレイ/オンライン等）が増えて縦にはみ出すため、setup-screen 自体をスクロール領域にする。
-     - 100dvh = 動的ビューポート高さ（モバイルのブラウザ上下バーが出ても可視範囲に収まる）。未対応ブラウザ向けに 100vh をフォールバック。
-     - margin を上寄せにして（中央寄せだと溢れた時に上が切れる）、下部はセーフエリア(ホームインジケータ)＋ブラウザ下部バー分の余白を確保。 */
+  /* セットアップ画面: ホームボタン回避・16px入力でiOS自動ズーム防止・押しやすいタップサイズ */
   #setup-screen {
     min-width: 0;
-    min-height: 0; /* flexアイテムの自動最小高さでmax-heightが無効化されるのを防ぐ */
-    width: min(92vw, 420px);
+    min-height: 0;
+    width: min(94vw, 440px);
     margin: 0 auto;
     max-height: 100vh;
     max-height: 100dvh;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
     box-sizing: border-box;
-    padding: 16px 18px;
-    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 72px);
+    padding: 14px 16px calc(env(safe-area-inset-bottom, 0px) + 56px);
   }
+  .setup-header {
+    padding-left: 46px;
+    min-height: 40px;
+    align-items: center;
+  }
+  #setup-screen h1 { font-size: 1.12em; line-height: 1.25; }
+  #setup-screen select,
+  #setup-screen input,
+  #online-panel input[type="text"] {
+    font-size: 16px;
+    min-height: 44px;
+    padding: 9px 11px;
+  }
+  #setup-screen button { min-height: 44px; }
+  #setup-ai-buttons button,
+  #setup-difficulty-buttons button,
+  #setup-first-player-buttons button { min-height: 44px; }
 
   /* 盤面シーンを全幅に（右パネル分の余白を無くす） */
-  .scene { right: 0; perspective-origin: 50% 38%; }
+  .scene { right: 0; perspective-origin: 50% 42%; }
 
-  /* 盤面の拡大: 横長レイアウトを縦画面向けに詰めて、テーブル自体を縮める。
-     ゾーンを左右の死スペースを削って再配置し、テーブル幅を 1060→760 に縮小する。
-     これにより updateBoardScale の拡大率が上がり、盤面が大きく見える。 */
-  .table { width: 664px; height: 720px; --board-lift: 0px; } /* スマホは盤面の持ち上げなし（従来位置） */
-  .zone.life      { left: 4px;   top: 40px;  min-width: 92px;  min-height: 150px; }
-  .zone.cheerdeck { left: 4px;   top: 214px; }
-  .zone.collab    { left: 104px; top: 18px; }
-  .zone.center    { left: 212px; top: 18px; }
-  .zone.oshi      { left: 320px; top: 18px; }
-  .zone.revealed  { left: 428px; top: 150px; }
-  .zone.holopower { left: 432px; top: 6px; }
-  .zone.deck      { left: 556px; top: 18px; }
-  .zone.backs     { left: 104px; top: 200px; width: auto; min-width: 430px; min-height: 124px; gap: 4px; padding-left: 6px; justify-content: center; --rested-scale: 0.72; }
-  .zone.archive   { left: 560px; top: 196px; }
-  .cheer-fan      { bottom: -20px; }
-  .attach-fan     { left: calc(100% - 16px); top: 16px; }
-  .cheer-summary  { bottom: -32px; }
+  /* モバイル縦画面の専用テーブル（720x920、rotateXを14degに緩和して視認性＆左右収まりを最適化） */
+  .table {
+    width: 720px;
+    height: 920px;
+    transform: translateY(var(--board-lift, 0px)) translate(-50%, -50%) rotateX(14deg) scale(var(--board-scale, 0.5));
+  }
+  .zone { padding: 4px; }
+  .zone .zone-label { font-size: 12px; }
+  .pile-count { font-size: 15px; padding: 1px 6px; }
+  .pile-count.life-count { font-size: 13px; padding: 1px 7px; }
+  .zone.life      { left: 6px;   top: 44px;  min-width: 88px;  min-height: 158px; }
+  .life-slot { width: 72px; height: 52px; margin-top: -36px; }
+  .life-slot .life-inner { width: 52px; height: 72px; }
+  .zone.collab    { left: 112px; top: 40px; }
+  .zone.center    { left: 280px; top: 40px; }
+  .zone.oshi      { left: 448px; top: 40px; }
+  .zone.revealed  { left: 112px; top: 162px; }
+  .zone.holopower { left: 616px; top: 18px;  min-width: 96px; min-height: 76px; }
+  .pile.landscape { width: 84px; height: 60px; }
+  .pile.landscape .pile-rot { width: 60px; height: 84px; }
+  .zone.deck      { left: 620px; top: 114px; }
+  .zone.cheerdeck { left: 6px;   top: 256px; }
+  .zone.backs     { left: 102px; top: 256px; width: 516px; min-width: 516px; min-height: 122px; gap: 26px; padding: 6px 14px; justify-content: center; --rested-scale: 0.71; --attach-w: 30px; --attach-h: 42px; }
+  .zone.archive   { left: 622px; top: 256px; }
+  .cheer-fan      { bottom: -24px; }
+  .cheer-mini     { left: 0; }
+  .zone.backs .attach-fan,
+  .attach-fan     { left: calc(100% - 14px); top: 8px; width: 58px; height: 74px; }
+  .attach-mini    { margin-left: 0; }
+  .zone.backs .attach-mini:nth-child(2) { transform: translateX(-10px); }
+  .zone.backs .attach-mini:nth-child(3) { transform: translateX(-20px); }
+  .zone.backs .attach-mini:nth-child(4) { transform: translateX(-30px); }
+  .zone.backs .holomem-group.rested .cheer-fan { bottom: -18px; }
+  .zone.backs .holomem-group.rested > .cheer-summary { bottom: -34px; }
+  .cheer-summary  { bottom: -40px; padding: 1px 6px; gap: 4px; }
+  .cheer-summary-item { font-size: 11.5px; }
+  .badge.damage { top: -21px; right: -4px; padding: 2px 5px; min-width: 52px; }
+  .badge.damage .hp-text { font-size: 12.5px; }
+  .badge.damage .hp-gauge { height: 5px; }
+  .status-badges { top: 30px; left: -18px; gap: 2px; }
+  .status-badges .badge { font-size: 11px; padding: 1px 4px; }
+  .attach-type-icon { font-size: 11px; padding: 1px 2px; }
+  .inspect-btn { width: 23px; height: 23px; font-size: 12.5px; opacity: 0.85; }
+  .choice-pill { top: -46px; font-size: 13px; padding: 3px 10px; }
 
   /* 右の固定パネル → 下からのボトムシート */
   #side-panel {
     top: auto;
     left: 0; right: 0; bottom: 0;
     width: auto;
-    z-index: 50; /* 開いた時に ▶/手札 を覆う */
-    max-height: 72vh;
+    z-index: 50;
+    max-height: 74dvh;
     border-left: none;
-    border-top: 1px solid #34386b;
+    border-top: 1px solid #3c4485;
     border-radius: 16px 16px 0 0;
     transform: translateY(100%);
     transition: transform 0.25s ease;
-    box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.7);
+    box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.72);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
   }
   #side-panel.mobile-open { transform: translateY(0); }
   #panel-sheet-handle {
     text-align: center;
-    padding: 10px;
-    color: #aab;
+    padding: 12px;
+    color: #c5cef0;
     font-weight: bold;
     border-bottom: 1px solid #2c2f5c;
     cursor: pointer;
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
   }
-  #log { height: 26vh; }
+  #log { height: 28dvh; }
 
-  /* 盤外に常時表示する概要ステータス（上部） */
+  /* ===== 上部コンパクトバー（縦画面: 1段目=ホーム/状態/ログ/設定, 2段目=ターン権HUD, 3段目=戻す/相手手札/次へ） ===== */
+  #home-button {
+    top: 5px;
+    left: 6px;
+    width: 36px;
+    height: 36px;
+    font-size: 1.08em;
+  }
   #mobile-status {
     position: absolute;
-    top: 8px;
-    left: 56px;
-    right: 56px;
+    top: 5px;
+    left: 46px;
+    right: 90px;
+    height: 36px;
     z-index: 44;
-    text-align: center;
-    font-size: 0.78em;
-    line-height: 1.4;
-    color: #cdd4ff;
-    background: rgba(12, 13, 30, 0.82);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    font-size: 12px;
+    line-height: 1.1;
+    color: #dce3ff;
+    background: rgba(12, 14, 34, 0.9);
     border: 1px solid #34386b;
     border-radius: 10px;
-    padding: 4px 8px;
+    padding: 0 8px;
     pointer-events: none;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   #mobile-status .ms-turn { font-weight: bold; color: var(--accent); }
-  #mobile-status .ms-pending { color: #ffd98a; }
+  #mobile-status .ms-player { display: inline-flex; align-items: center; gap: 3px; font-weight: 600; }
+  #mobile-status .ms-fp { font-size: 10px; padding: 0 4px; border-radius: 4px; font-weight: 800; }
+  #mobile-status .ms-fp.is-first { background: rgba(140, 88, 12, 0.92); color: #fff3c4; border: 1px solid #ffd454; }
+  #mobile-status .ms-fp.is-second { background: rgba(24, 72, 120, 0.92); color: #d8ecff; border: 1px solid #75b8ff; }
+  #mobile-status .ms-pending { color: #ffd98a; font-weight: 700; }
 
-  /* スマホ用ボタン群（右上に縦並び） */
-  #settings-button { top: 8px; right: 8px; }
-  /* 1手戻すはホーム🏠(top:10,left:10)の真下に置く。重ねるとホームのタップを奪うため離す */
-  #undo-button { top: 58px; right: auto; left: 8px; height: 36px; padding: 0 12px; font-size: 0.85em; z-index: 48; }
+  #settings-button { top: 5px; right: 6px; width: 36px; height: 36px; font-size: 1.15em; }
   #panel-toggle-button {
     position: absolute;
-    top: 56px; right: 8px;
-    width: 40px; height: 40px;
-    font-size: 1.2em;
+    top: 5px; right: 46px;
+    width: 36px; height: 36px;
+    font-size: 1.08em;
     background: rgba(14, 16, 38, 0.9);
     border: 1px solid #34386b;
     border-radius: 50%;
@@ -2301,60 +2415,429 @@ body.choice-bar-open #turn-rights-hud {
   #panel-toggle-button.has-actions {
     border-color: #ffc850;
     color: #ffe9b0;
-    box-shadow: 0 0 12px rgba(255, 200, 80, 0.5);
+    box-shadow: 0 0 10px rgba(255, 200, 80, 0.55);
   }
-  /* 一番使う「次へ進む」操作 = 設定/📋 の右列に常設（手札と被らない上部） */
+
+  /* ステップバーは #mobile-status に集約、ターン権HUDはコンパクト1行で常時表示 */
+  #step-bar { display: none; }
+  #turn-rights-hud {
+    top: 45px;
+    left: 6px;
+    right: 6px;
+    transform: none;
+    max-width: none;
+    justify-content: center;
+    gap: 3px;
+    padding: 2px 6px;
+    border-radius: 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  #turn-rights-hud::-webkit-scrollbar { display: none; }
+  .rights-group { gap: 2px; flex-shrink: 0; }
+  .rights-sep { font-size: 9px; margin: 0 1px; }
+  .rights-player { font-size: 8.5px; padding: 0 3px; margin-right: 0; }
+  .rights-fp-badge { font-size: 8px; padding: 0 2px; margin-right: 0; }
+  .rights-pill { font-size: 8.5px; padding: 1px 3px; gap: 2px; }
+  .rights-dot { width: 5px; height: 5px; }
+  .rights-used-mark { font-size: 7.5px; }
+
+  /* 3段目: 左=1手戻す / 中央=相手手札 / 右=次へ */
+  #undo-button {
+    top: 76px;
+    left: 6px;
+    right: auto;
+    height: 32px;
+    padding: 0 10px;
+    font-size: 12px;
+    z-index: 46;
+  }
+  #opp-hand {
+    top: 77px;
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: calc(100vw - 188px);
+    gap: 2px;
+    justify-content: center;
+    overflow: hidden;
+  }
+  #opp-hand .mini-back,
+  #opp-hand .mini-face {
+    flex: 0 1 21px;
+    min-width: 10px;
+    width: 21px;
+    height: 30px;
+  }
   #mobile-advance {
     position: absolute;
-    top: 104px; right: 8px;
-    padding: 10px 14px;
-    font-size: 0.95em;
+    top: 76px;
+    right: 6px;
+    height: 32px;
+    padding: 0 12px;
+    font-size: 12.5px;
     font-weight: bold;
     background: linear-gradient(135deg, #2a4a8f, #4a3a9f);
     border: 1px solid var(--accent);
     color: #fff;
-    border-radius: 12px;
+    border-radius: 999px;
     cursor: pointer;
-    z-index: 47;
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6);
+    z-index: 46;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
+    white-space: nowrap;
   }
   #mobile-advance[hidden] { display: none; }
 
-  /* 設定パネルは画面幅に合わせる。上端が下がるぶん高さ上限も下げてはみ出さないように */
-  #settings-panel { top: 104px; right: 8px; left: 8px; width: auto; max-height: calc(100vh - 118px); }
+  /* 盤面対象選択モード時は 2〜3段目を一時非表示にして #choice-bar に専用スロットを譲る */
+  body.choice-bar-open #turn-rights-hud,
+  body.choice-bar-open #opp-hand,
+  body.choice-bar-open #undo-button,
+  body.choice-bar-open #mobile-advance {
+    opacity: 0;
+    pointer-events: none;
+  }
+  #choice-bar {
+    top: 46px;
+    left: 6px;
+    right: 6px;
+    transform: none;
+    max-width: none;
+    min-height: 44px;
+    font-size: 12px;
+    padding: 4px 10px;
+    gap: 8px;
+  }
+  #choice-bar span { flex: 1 1 auto; min-width: 0; }
+  #choice-bar button { min-height: 34px; padding: 4px 10px; }
 
-  /* 右パネル(320px)を見込んだ中央寄せオフセットを全幅用に打ち消す */
-  #hand { transform: translateX(-50%); max-width: 96%; gap: 4px; bottom: 6px; padding: 6px 2px 0; overflow-x: auto; overflow-y: hidden; }
+  /* 設定パネルは画面幅に収める */
+  #settings-panel {
+    top: 48px;
+    right: 8px;
+    left: 8px;
+    width: auto;
+    max-height: calc(100dvh - 60px);
+  }
+
+  /* 手札: セーフエリア考慮・横スクロール共存（少ない時は中央、溢れたら左端からスクロール） */
+  #hand {
+    left: 0;
+    right: 0;
+    transform: none;
+    max-width: 100%;
+    width: 100%;
+    justify-content: center;
+    gap: 6px;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 4px);
+    padding: 4px 8px 6px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  #hand::-webkit-scrollbar { height: 0; }
+  #hand.is-scrollable { justify-content: flex-start; }
   #hand.is-accordion .card + .card { margin-left: 0; }
-  #hand .card { width: 66px; height: 92px; }
-  #hand .card:hover img { transform: none; box-shadow: none; } /* タッチではホバー拡大しない */
+  #hand .card { width: var(--mobile-hand-w); height: var(--mobile-hand-h); }
+  #hand .card .inspect-btn { width: 22px; height: 22px; bottom: 4px; right: 3px; opacity: 0.85; }
+  #hand .card:hover img { transform: none; box-shadow: none; }
   #hand .card:hover .act-tag { transform: translateX(-50%); }
-  #opp-hand { transform: translateX(-50%); top: 52px; }
-  #hand-owner { transform: translateX(-50%); bottom: 110px; font-size: 0.8em; }
-  /* ステップ進行は概要バー(#mobile-status)に出るのでステップバー/ターン権HUDは隠す */
-  #step-bar { display: none; }
-  #turn-rights-hud { display: none; }
+  #hand .act-tag { font-size: 9px; padding: 1px 5px; bottom: 0; }
+  #hand-owner {
+    transform: translateX(-50%);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 4px + var(--mobile-hand-h) + 18px);
+    font-size: 11.5px;
+    padding: 2px 12px;
+  }
+
+  /* トースト・カットイン・オーバーレイ */
   #step-toast,
   #dice-overlay,
   #reveal-overlay,
-  #turn-toast,
-  #choice-bar { left: 50%; }
+  #turn-toast { left: 50%; }
   #step-toast {
-    top: 48px;
+    top: 114px;
     left: 50%;
     transform: translateX(-50%);
-    max-width: 90vw;
-    font-size: 0.85em;
-    padding: 5px 14px;
+    max-width: 88vw;
+    font-size: 0.78em;
+    padding: 4px 12px;
   }
-  #turn-toast { font-size: 1.3em; padding: 16px 28px; }
-  #choice-bar { top: 52px; max-width: 94vw; font-size: 0.8em; padding: 5px 10px; min-height: 38px; }
-  #choice-restore { right: 16px; }
-  #effect-cutin-lane { top: 88px; left: 6px; width: min(210px, 60vw); }
-  #pregame-hand, .pregame-hand { justify-content: flex-start; }
+  #turn-toast {
+    width: min(88vw, 340px);
+    font-size: 1em;
+    line-height: 1.4;
+    padding: 10px 16px;
+    text-align: center;
+    top: 44%;
+  }
+  #turn-toast.start-banner { font-size: 0.96em; padding: 10px 14px; }
+  #effect-cutin-lane,
+  #game-screen #effect-cutin-lane {
+    top: 114px;
+    left: 8px;
+    width: min(228px, 62vw);
+    gap: 5px;
+  }
+  body.choice-bar-open #game-screen #effect-cutin-lane,
+  body.choice-bar-open #effect-cutin-lane { top: 96px; }
+  .effect-cutin { padding: 4px 8px; gap: 6px; border-radius: 8px; }
+  .cutin-thumb { width: 30px; height: 42px; }
+  .cutin-card-name { font-size: 0.78em; }
+  .cutin-skill-name { font-size: 0.68em; }
+  #choice-restore { right: 12px; bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); min-height: 44px; }
 
-  /* ホバー前提のプレビューはタッチでは出さない */
+  /* ボトムシート型アクションメニュー（#chooser） */
+  #chooser.is-bottom-sheet {
+    position: fixed;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    top: auto !important;
+    width: 100%;
+    max-width: none;
+    max-height: 64dvh;
+    overflow-y: auto;
+    border-radius: 16px 16px 0 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    padding: 10px 14px calc(14px + env(safe-area-inset-bottom, 0px));
+    gap: 7px;
+    z-index: 95;
+    box-shadow: 0 -14px 40px rgba(0, 0, 0, 0.78);
+    animation: sheet-slide-up 0.18s ease-out;
+  }
+  @keyframes sheet-slide-up {
+    from { transform: translateY(24px); opacity: 0.75; }
+    to { transform: translateY(0); opacity: 1; }
+  }
+  #chooser.is-bottom-sheet button {
+    min-height: 46px;
+    padding: 10px 12px;
+    font-size: 0.94em;
+    border-radius: 10px;
+  }
+  #chooser.is-bottom-sheet .chooser-inspect-item { font-size: 0.9em !important; }
+  #chooser.is-bottom-sheet .chooser-info { max-width: none; }
+
+  /* マリガン画面: 4+3 の見やすい2段グリッド（横スクロール無しで7枚全部表示） */
+  #pregame-modal { padding: 10px; }
+  #pregame-content {
+    width: min(96vw, 460px);
+    max-height: 92dvh;
+    padding: 14px 14px calc(14px + env(safe-area-inset-bottom, 0px));
+  }
+  #pregame-content.is-mulligan { width: min(96vw, 460px); }
+  #pregame-title { font-size: 1.08em; margin-bottom: 8px; }
+  .pregame-note { font-size: 0.82em; margin-bottom: 10px; line-height: 1.48; }
+  .pregame-hand {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    overflow-x: visible;
+    margin-bottom: 12px;
+    padding: 2px 0;
+  }
+  .pregame-card {
+    flex: 0 0 calc((100% - 24px) / 4);
+    min-width: 0;
+    max-width: 102px;
+  }
+  .pregame-card:hover { transform: none; }
+  .pregame-btn { min-height: 44px; padding: 10px 10px; font-size: 0.9em; flex: 1 1 0; white-space: nowrap; }
+
+  /* デッキサーチ・複数選択モーダル: 3列グリッド＋上下固定ヘッダー/フッター */
+  #choice-content {
+    width: min(96vw, 520px);
+    max-height: 88dvh;
+    padding: 12px;
+    overflow: hidden;
+  }
+  .choice-source-bar { padding: 5px 8px; margin-bottom: 6px; gap: 8px; flex-shrink: 0; }
+  .choice-source-bar img { width: 30px; height: 42px; }
+  .choice-source-name { font-size: 0.82em; }
+  #choice-header { margin-bottom: 8px; gap: 8px; flex-shrink: 0; align-items: center; }
+  #choice-title { font-size: 0.9em; line-height: 1.35; }
+  #choice-peek { min-height: 36px; padding: 5px 10px; font-size: 0.78em; white-space: nowrap; }
+  #choice-grid {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    padding: 2px 2px 6px;
+  }
+  #choice-footer {
+    flex-shrink: 0;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid #2c2f5c;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    justify-content: stretch;
+  }
+  #choice-footer button {
+    min-height: 44px;
+    flex: 1 1 auto;
+    padding: 8px 12px;
+    font-size: 0.92em;
+  }
+
+  /* カード詳細インスペクタ / アーカイブ */
+  #inspector-content { width: min(95vw, 680px); max-height: 88dvh; }
+  #inspector-header { padding: 10px 12px; }
+  #inspector-close { min-width: 40px; min-height: 40px; font-size: 1.5em; }
+  #inspector-body { padding: 10px 12px; }
+  .inspector-card { gap: 10px; }
+  .inspector-card img { width: 96px; }
+  .inspector-card-info { font-size: 0.82em; line-height: 1.5; }
+  .archive-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+
+  /* ホバー前提のプレビューはモバイルでは出さない */
   #card-preview { display: none !important; }
+}
+
+/* 小型スマホ縦画面（iPhone SE 375x667 等）: 手札を少し詰めて盤面を大きく確保 */
+@media (max-width: 768px) and (max-height: 700px) and (orientation: portrait) {
+  :root {
+    --mobile-hand-w: 58px;
+    --mobile-hand-h: 81px;
+  }
+}
+
+/* 超狭幅端末（〜340px）は選択グリッドを2列に */
+@media (max-width: 340px) {
+  #choice-grid,
+  .archive-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* スマホ横画面（844x390 等）: 1段ウルトラ細バー＋横長ワイドテーブル＋コンパクト手札 */
+@media (max-height: 500px) and (orientation: landscape) {
+  :root {
+    --card-w: 68px;
+    --card-h: 95px;
+    --mini-w: 24px;
+    --mini-h: 34px;
+    --attach-w: 28px;
+    --attach-h: 39px;
+    --rested-scale: 0.71;
+    --mobile-hand-w: 46px;
+    --mobile-hand-h: 64px;
+  }
+  #home-button { left: 8px; top: 4px; width: 32px; height: 32px; font-size: 1em; }
+  #mobile-status {
+    left: 44px;
+    right: auto;
+    top: 4px;
+    height: 32px;
+    max-width: 158px;
+    font-size: 11px;
+    padding: 0 7px;
+  }
+  #turn-rights-hud {
+    top: 4px;
+    left: 206px;
+    right: 224px;
+    height: 32px;
+    align-items: center;
+    border-radius: 10px;
+    padding: 0 6px;
+  }
+  #undo-button {
+    top: 4px;
+    left: auto;
+    right: 150px;
+    height: 32px;
+    padding: 0 8px;
+    font-size: 11px;
+  }
+  #mobile-advance {
+    top: 4px;
+    right: 80px;
+    height: 32px;
+    padding: 0 9px;
+    font-size: 11.5px;
+  }
+  #panel-toggle-button { top: 4px; right: 44px; width: 32px; height: 32px; font-size: 1em; }
+  #settings-button { top: 4px; right: 8px; width: 32px; height: 32px; font-size: 1.05em; }
+  #opp-hand {
+    top: 39px;
+    left: 50%;
+    max-width: 240px;
+  }
+  #opp-hand .mini-back,
+  #opp-hand .mini-face {
+    width: 18px;
+    height: 25px;
+    flex: 0 1 18px;
+  }
+  #choice-bar { top: 40px; left: 8px; right: 8px; min-height: 36px; }
+  #effect-cutin-lane,
+  #game-screen #effect-cutin-lane { top: 42px; left: 8px; width: min(210px, 34vw); }
+  body.choice-bar-open #game-screen #effect-cutin-lane,
+  body.choice-bar-open #effect-cutin-lane { top: 82px; }
+  #step-toast { top: 42px; }
+  #turn-toast { top: 46%; width: min(60vw, 380px); }
+
+  /* 横画面ワイドテーブル（1080x620） */
+  .table {
+    width: 1080px;
+    height: 620px;
+    transform: translateY(var(--board-lift, 0px)) translate(-50%, -50%) rotateX(12deg) scale(var(--board-scale, 0.38));
+  }
+  .zone.life      { left: 8px;   top: 24px;  min-width: 82px;  min-height: 136px; }
+  .life-slot { width: 64px; height: 46px; margin-top: -32px; }
+  .life-slot .life-inner { width: 46px; height: 64px; }
+  .zone.collab    { left: 196px; top: 18px; }
+  .zone.center    { left: 432px; top: 18px; }
+  .zone.oshi      { left: 668px; top: 18px; }
+  .zone.revealed  { left: 104px; top: 112px; }
+  .zone.holopower { left: 856px; top: 14px;  min-width: 96px; min-height: 70px; }
+  .zone.deck      { left: 974px; top: 18px; }
+  .zone.cheerdeck { left: 8px;   top: 182px; }
+  .zone.backs     { left: 112px; top: 170px; width: 842px; min-width: 842px; min-height: 112px; gap: 64px; padding: 6px 24px; justify-content: center; --rested-scale: 0.71; --attach-w: 28px; --attach-h: 39px; }
+  .zone.archive   { left: 974px; top: 182px; }
+  .cheer-fan      { bottom: -20px; }
+  .cheer-summary  { bottom: -34px; }
+
+  #hand {
+    left: 236px;
+    right: 8px;
+    width: auto;
+    max-width: none;
+    bottom: 2px;
+    padding: 2px 6px;
+    gap: 5px;
+    justify-content: center;
+  }
+  #hand.is-scrollable { justify-content: flex-start; }
+  #hand-owner {
+    left: 10px;
+    right: auto;
+    max-width: 220px;
+    transform: none;
+    bottom: 22px;
+    font-size: 10.5px;
+    padding: 2px 9px;
+  }
+
+  #pregame-content,
+  #pregame-content.is-mulligan { width: min(94vw, 720px); max-height: 94dvh; padding: 10px 14px; }
+  .pregame-hand { flex-wrap: nowrap; overflow-x: auto; gap: 6px; margin-bottom: 8px; }
+  .pregame-card { flex: 0 1 82px; max-width: 84px; }
+  #choice-content { width: min(92vw, 760px); max-height: 92dvh; }
+  #choice-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+
+/* タッチ主体の環境ではサイズに関わらずホバー拡大プレビューを抑止 */
+@media (hover: none), (pointer: coarse) {
+  #card-preview { display: none !important; }
+  .scene .card:hover::after,
+  .holomem-group:hover .holomem-main::after,
+  .mini-card:hover::after { background: rgba(255, 255, 255, 0); }
+  #hand .card:hover img { transform: none; box-shadow: none; }
+  .inspect-btn { opacity: 0.85; }
 }
 
 /* ===== アタック演出（z-index階層整理: モーダル92/インスペクタ94より下！） ===== */
@@ -2567,7 +3050,7 @@ body.choice-bar-open #turn-rights-hud {
   100% { box-shadow: 0 0 4px rgba(255, 215, 80, 0); }
 }
 
-/* ===== 効果発動サイドレーン・カットイン ===== */
+/* ===== 効果発動サイドレーン・カットイン（モーダル92より下に配置し絶対に遮らない） ===== */
 #effect-cutin-lane {
   position: fixed;
   left: 12px;
@@ -2576,9 +3059,13 @@ body.choice-bar-open #turn-rights-hud {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  z-index: 93;
+  z-index: 86;
   pointer-events: none;
   transition: opacity 0.16s ease;
+}
+#game-screen:has(#choice-modal.active) #effect-cutin-lane {
+  opacity: 0;
+  pointer-events: none;
 }
 body.preview-left #effect-cutin-lane { opacity: 0.12; }
 @media (max-width: 1440px) and (min-width: 769px) {
@@ -2598,6 +3085,8 @@ body.preview-left #effect-cutin-lane { opacity: 0.12; }
   box-shadow: 0 8px 26px rgba(0, 0, 0, 0.65);
   animation: cutin-in 0.28s cubic-bezier(0.2, 0.85, 0.3, 1.1) forwards;
   transition: opacity 0.24s ease, transform 0.24s ease;
+  pointer-events: auto;
+  cursor: pointer;
 }
 .effect-cutin.is-leaving { opacity: 0; transform: translateX(-18px); }
 .effect-cutin.p1 { border-left-color: #5b8def; }

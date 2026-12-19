@@ -158,9 +158,54 @@ export function hidePreview() {
 
 /** 選択ポップアップを閉じる */
 let activeChooserOnClose = null;
+const inspectTargetMap = new WeakMap();
+let longPressTriggeredAt = 0;
+let lastTouchAt = 0;
+let lastPointerType = '';
+
+function isTouchOnlyDevice() {
+  return window.matchMedia?.('(hover: none), (pointer: coarse)').matches || false;
+}
+
+export function isMobileSheetMode() {
+  return window.innerWidth <= 768 || (window.innerHeight <= 500 && window.matchMedia?.('(orientation: landscape)').matches);
+}
+
+/** 要素にタッチ長押し詳細表示ターゲットを登録する */
+export function registerInspectTarget(el, getDetail) {
+  if (!el || typeof getDetail !== 'function') return;
+  inspectTargetMap.set(el, getDetail);
+}
+
+/** 直近でタッチ長押し詳細表示が発火したか（直後の click 誤発火抑止用） */
+let suppressNextLongPressClick = false;
+export function wasRecentLongPress(windowMs = 650) {
+  return suppressNextLongPressClick || (longPressTriggeredAt > 0 && (Date.now() - longPressTriggeredAt) < windowMs);
+}
+
+function ensureChooserBackdrop() {
+  let bd = document.getElementById('chooser-backdrop');
+  if (!bd) {
+    bd = document.createElement('div');
+    bd.id = 'chooser-backdrop';
+    const host = document.getElementById('game-screen') || document.body;
+    host.appendChild(bd);
+    bd.addEventListener('click', (e) => {
+      e.stopPropagation();
+      closeChooser();
+    });
+  }
+  return bd;
+}
+
 export function closeChooser() {
   const chooser = document.getElementById('chooser');
-  if (chooser) chooser.style.display = 'none';
+  if (chooser) {
+    chooser.style.display = 'none';
+    chooser.classList.remove('is-bottom-sheet');
+  }
+  const bd = document.getElementById('chooser-backdrop');
+  if (bd) bd.classList.remove('active');
   const cb = activeChooserOnClose;
   activeChooserOnClose = null;
   if (cb) cb();
@@ -293,10 +338,15 @@ export function showArchive(player) {
       c.innerHTML = `<img src="${card.imageUrl || ''}" alt="${escapeText(card.name)}" loading="lazy">${buildCardMiniBadgesHtml(card)}<div class="archive-card-name">${escapeText(card.name)}</div>`;
       const openDetail = (ev) => {
         if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+        if (ev?.type === 'click' && wasRecentLongPress()) return;
         showInspector({ title: card.name, sections: [{ label: 'アーカイブ', cards: [card] }] });
       };
+      registerInspectTarget(c, () => ({ title: card.name, sections: [{ label: 'アーカイブ', cards: [card] }] }));
       c.addEventListener('click', openDetail);
-      c.addEventListener('contextmenu', openDetail);
+      c.addEventListener('contextmenu', (ev) => {
+        if (wasRecentLongPress()) { ev.preventDefault(); ev.stopPropagation(); return; }
+        openDetail(ev);
+      });
       grid.appendChild(c);
     });
     body.appendChild(grid);
@@ -316,8 +366,21 @@ export function showChooser(x, y, options, infoHtml = '', onApply = null, opts =
     prev();
   }
   activeChooserOnClose = opts.onClose || null;
+  const mobileSheet = isMobileSheetMode();
   chooser.innerHTML = '';
   chooser.dataset.sourceKey = opts.sourceKey || '';
+  chooser.classList.toggle('is-bottom-sheet', mobileSheet);
+  if (mobileSheet) {
+    const handle = document.createElement('div');
+    handle.className = 'chooser-sheet-handle';
+    chooser.appendChild(handle);
+    if (opts.title) {
+      const hdr = document.createElement('div');
+      hdr.className = 'chooser-sheet-title';
+      hdr.textContent = opts.title;
+      chooser.appendChild(hdr);
+    }
+  }
   if (infoHtml) {
     const info = document.createElement('div');
     info.className = 'chooser-info';
@@ -332,6 +395,7 @@ export function showChooser(x, y, options, infoHtml = '', onApply = null, opts =
       continue;
     }
     const btn = document.createElement('button');
+    btn.type = 'button';
     if (opt.artMeta) {
       btn.className = 'art-option-btn' + (opt.artMeta.predictedLethal ? ' is-lethal' : '');
       btn.innerHTML = formatArtMetaHtml(opt);
@@ -358,6 +422,24 @@ export function showChooser(x, y, options, infoHtml = '', onApply = null, opts =
     });
     chooser.appendChild(btn);
   }
+  if (mobileSheet) {
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'chooser-close-item';
+    closeBtn.textContent = '✕ 閉じる';
+    closeBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      closeChooser();
+    });
+    chooser.appendChild(closeBtn);
+    chooser.style.left = '';
+    chooser.style.top = '';
+    chooser.style.display = 'flex';
+    ensureChooserBackdrop().classList.add('active');
+    return;
+  }
+  const bd = document.getElementById('chooser-backdrop');
+  if (bd) bd.classList.remove('active');
   chooser.style.display = 'flex';
   const maxRight = window.innerWidth > 768 ? window.innerWidth - 328 : window.innerWidth - 8;
   const cw = Math.min(chooser.offsetWidth || 300, 350);
@@ -427,12 +509,19 @@ export function setupModals() {
   });
 }
 
-/** カードプレビュー（ホバー）を配線する（画面端自動退避・効果要約表示） */
+/** カードプレビュー（ホバー）を配線する（画面端自動退避・効果要約表示・タッチ暴発抑止） */
 export function setupPreview() {
   const preview = document.getElementById('card-preview');
   const img = preview.querySelector('img');
   const name = preview.querySelector('.preview-name');
   const summary = preview.querySelector('.preview-summary');
+
+  function shouldAllowHoverPreview() {
+    if (isTouchOnlyDevice()) return false;
+    if (lastPointerType === 'touch') return false;
+    if (lastTouchAt > 0 && Date.now() - lastTouchAt < 800) return false;
+    return true;
+  }
 
   function positionPreview(cursorX) {
     const sideW = window.innerWidth > 768 ? 320 : 0;
@@ -451,7 +540,21 @@ export function setupPreview() {
     }
   }
 
+  document.addEventListener('pointerdown', (e) => {
+    lastPointerType = e.pointerType || '';
+    if (e.pointerType === 'touch') lastTouchAt = Date.now();
+    hidePreview();
+  }, { passive: true });
+  document.addEventListener('touchstart', () => {
+    lastPointerType = 'touch';
+    lastTouchAt = Date.now();
+    hidePreview();
+  }, { passive: true });
+  document.addEventListener('pointermove', (e) => {
+    if (e.pointerType) lastPointerType = e.pointerType;
+  }, { passive: true });
   document.addEventListener('mouseover', (e) => {
+    if (!shouldAllowHoverPreview()) { hidePreview(); return; }
     if (document.body.classList.contains('dragging')) return;
     if (document.getElementById('inspector-modal')?.classList.contains('active')) return;
     const card = e.target.closest?.('[data-preview]');
@@ -468,6 +571,7 @@ export function setupPreview() {
     }
   });
   document.addEventListener('mousemove', (e) => {
+    if (!shouldAllowHoverPreview()) { hidePreview(); return; }
     if (preview.style.display === 'block') {
       positionPreview(e.clientX);
     }
@@ -478,6 +582,78 @@ export function setupPreview() {
     const toCard = e.relatedTarget?.closest?.('[data-preview]');
     if (toCard !== fromCard) hidePreview();
   });
-  document.addEventListener('pointerdown', hidePreview);
   document.addEventListener('wheel', hidePreview, { passive: true });
+}
+
+/** タッチ長押し（約420ms・指ブレ12px以内）でカード詳細インスペクタを開く */
+export function setupTouchLongPress({ onCancelDrag = () => {} } = {}) {
+  let timer = null;
+  let startX = 0;
+  let startY = 0;
+  let targetFn = null;
+  let activePointerId = null;
+
+  const cancel = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    targetFn = null;
+    activePointerId = null;
+  };
+
+  document.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'touch') return;
+    suppressNextLongPressClick = false;
+    if (e.target.closest?.('.inspect-btn')) return;
+    let n = e.target;
+    let found = null;
+    while (n && n !== document.body) {
+      if (inspectTargetMap.has(n)) {
+        found = inspectTargetMap.get(n);
+        break;
+      }
+      n = n.parentElement;
+    }
+    if (!found) return;
+    cancel();
+    startX = e.clientX;
+    startY = e.clientY;
+    targetFn = found;
+    activePointerId = e.pointerId;
+    timer = setTimeout(() => {
+      const fn = targetFn;
+      cancel();
+      if (!fn) return;
+      longPressTriggeredAt = Date.now();
+      suppressNextLongPressClick = true;
+      hidePreview();
+      onCancelDrag();
+      closeChooser();
+      try { navigator.vibrate?.(10); } catch { /* ignore */ }
+      const detail = fn();
+      if (detail) showInspector(detail);
+    }, 420);
+  }, { passive: true });
+
+  document.addEventListener('pointermove', (e) => {
+    if (!timer || (activePointerId != null && e.pointerId !== activePointerId)) return;
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+    if (dx * dx + dy * dy > 144) cancel(); // 12px以上移動したらスクロール/ドラッグ扱い
+  }, { passive: true });
+
+  document.addEventListener('pointerup', cancel, { passive: true });
+  document.addEventListener('pointercancel', cancel, { passive: true });
+  document.addEventListener('scroll', cancel, { capture: true, passive: true });
+
+  // 長押し直後に発生するブラウザ合成 click を1回だけ握りつぶす
+  document.addEventListener('click', (e) => {
+    if (suppressNextLongPressClick || wasRecentLongPress(650)) {
+      suppressNextLongPressClick = false;
+      longPressTriggeredAt = 0;
+      e.stopPropagation();
+      e.preventDefault();
+    }
+  }, true);
 }

@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <base href="../../">
+  <title>UI モバイル対応＆タッチUX 検証テスト</title>
+  <style>
+    body { font-family: Consolas, monospace; background: #111428; color: #e2e8ff; margin: 12px; }
+    #out { white-space: pre-wrap; line-height: 1.5; }
+    #stage { position: fixed; left: -5000px; top: 0; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <pre id="out">RUNNING...</pre>
+  <div id="stage"></div>
+  <script type="module">
+    import { createDnDController } from './battle_simulator_v2/ui/pointer-dnd.js';
+    import { setupPreview, setupTouchLongPress, registerInspectTarget, showChooser, closeChooser } from './battle_simulator_v2/ui/inspector.js';
+
+    const results = [];
+    let failed = 0;
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg);
+    }
+
+    async function test(name, fn) {
+      try {
+        await fn();
+        results.push(`PASS: ${name}`);
+      } catch (e) {
+        failed++;
+        results.push(`TEST FAIL: ${name} -> ${e.message}`);
+      }
+    }
+
+    function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+    async function waitFor(pred, timeoutMs = 25000, label = 'condition') {
+      const start = Date.now();
+      while (Date.now() - start < timeoutMs) {
+        if (pred()) return;
+        await sleep(60);
+      }
+      throw new Error(`timeout waiting for ${label} (${timeoutMs}ms)`);
+    }
+
+    function rectsOverlap(a, b, tol = 1.0) {
+      if (!a || !b || a.width <= 0 || a.height <= 0 || b.width <= 0 || b.height <= 0) return false;
+      return !(
+        a.right <= b.left + tol ||
+        a.left >= b.right - tol ||
+        a.bottom <= b.top + tol ||
+        a.top >= b.bottom - tol
+      );
+    }
+
+    function rectStr(r) {
+      return `(${Math.round(r.left)},${Math.round(r.top)}-${Math.round(r.right)},${Math.round(r.bottom)} ${Math.round(r.width)}x${Math.round(r.height)})`;
+    }
+
+    function has180Rotation(transformStr) {
+      if (!transformStr || transformStr === 'none') return false;
+      const m3 = transformStr.match(/matrix3d\(([^)]+)\)/);
+      if (m3) {
+        const v = m3[1].split(',').map(Number);
+        return v[0] < -0.9 && v[5] < -0.9;
+      }
+      const m2 = transformStr.match(/matrix\(([^)]+)\)/);
+      if (m2) {
+        const v = m2[1].split(',').map(Number);
+        return v[0] < -0.9 && v[3] < -0.9;
+      }
+      return false;
+    }
+
+    function createIframe(url, width, height) {
+      const stage = document.getElementById('stage');
+      const frame = document.createElement('iframe');
+      frame.style.cssText = `width:${width}px;height:${height}px;border:0;display:block;`;
+      const errors = [];
+      const logs = [];
+      let hooked = false;
+      const hookWin = () => {
+        if (hooked) return;
+        try {
+          const w = frame.contentWindow;
+          if (!w) return;
+          hooked = true;
+          const origErr = w.console.error.bind(w.console);
+          w.console.error = (...args) => {
+            errors.push(`console.error: ${args.map(String).join(' ')}`);
+            origErr(...args);
+          };
+          const origLog = w.console.log.bind(w.console);
+          w.console.log = (...args) => {
+            logs.push(args.map(String).join(' '));
+            origLog(...args);
+          };
+          w.addEventListener('error', (ev) => errors.push(`error: ${ev.message || ev.error}`));
+          w.addEventListener('unhandledrejection', (ev) => errors.push(`unhandledrejection: ${ev.reason?.message || ev.reason}`));
+        } catch { /* ignore */ }
+      };
+      frame.addEventListener('load', hookWin);
+      frame.src = url;
+      stage.appendChild(frame);
+      const hookTimer = setInterval(hookWin, 10);
+      return {
+        frame,
+        errors,
+        logs,
+        doc: () => frame.contentDocument,
+        win: () => frame.contentWindow,
+        cleanup: () => {
+          clearInterval(hookTimer);
+          frame.remove();
+        },
+      };
+    }
+
+    async function checkMobileBoardViewport(width, height) {
+      const orig = localStorage.getItem('bsv2_settings');
+      localStorage.setItem('bsv2_settings', JSON.stringify({ aiPlayers: [false, false], stepSpeed: 'manual' }));
+      const h = createIframe(`battle_simulator_v2.html?autostart=1&seed=42&fillbacks=1&autoplay=12`, width, height);
+      try {
+        await waitFor(() => h.logs.some((l) => l.includes('autostart 完了')), 25000, `mobile board ${width}x${height}`);
+        const doc = h.doc();
+        const win = h.win();
+        await waitFor(() => doc.querySelector('#game-screen.active .table'), 5000, 'table active');
+        win.dispatchEvent(new win.Event('resize'));
+        await sleep(220);
+
+        const vis = (id) => {
+          const el = id.startsWith('.') ? doc.querySelector(id) : doc.getElementById(id);
+          if (!el) return null;
+          const st = win.getComputedStyle(el);
+          if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) return null;
+          const r = el.getBoundingClientRect();
+          return (r.width > 0 && r.height > 0) ? r : null;
+        };
+
+        const boxes = {};
+        for (const id of ['.table', 'mobile-status', 'turn-rights-hud', 'opp-hand', 'hand-owner', 'hand', 'home-button', 'settings-button', 'panel-toggle-button', 'mobile-advance', 'undo-button']) {
+          boxes[id] = vis(id);
+        }
+
+        const table = boxes['.table'];
+        assert(table, `${width}x${height} .table must be visible`);
+        assert(table.left >= -1 && table.right <= width + 1, `${width}x${height} .table X clipped: ${rectStr(table)}`);
+        assert(table.top >= 0 && table.bottom <= height + 1, `${width}x${height} .table Y clipped: ${rectStr(table)}`);
+
+        // Verify Turn-Rights HUD is visible with 5 pills x 2 players on mobile!
+        assert(boxes['turn-rights-hud'], `${width}x${height} #turn-rights-hud must be visible on mobile`);
+        assert(doc.querySelectorAll('#turn-rights-hud .rights-group').length === 2, `${width}x${height} #turn-rights-hud must show 2 groups`);
+        assert(doc.querySelectorAll('#turn-rights-hud .rights-pill').length === 10, `${width}x${height} #turn-rights-hud must show 10 pills`);
+
+        // Verify non-overlap across all visible chrome elements and board
+        const keys = Object.keys(boxes).filter((k) => boxes[k]);
+        for (let i = 0; i < keys.length; i++) {
+          for (let j = i + 1; j < keys.length; j++) {
+            assert(
+              !rectsOverlap(boxes[keys[i]], boxes[keys[j]], 1),
+              `${width}x${height} overlap ${keys[i]}=${rectStr(boxes[keys[i]])} vs ${keys[j]}=${rectStr(boxes[keys[j]])}`
+            );
+          }
+        }
+
+        // Verify 5 back holomems without neighbor overlap
+        for (const sideSel of ['#side-player', '#side-opponent']) {
+          const backs = [...doc.querySelectorAll(`${sideSel} .zone.backs .holomem-group`)];
+          assert(backs.length === 5, `${width}x${height} expected 5 backs in ${sideSel}, got ${backs.length}`);
+          for (let i = 0; i < backs.length - 1; i++) {
+            const r1 = backs[i].getBoundingClientRect();
+            const r2 = backs[i + 1].getBoundingClientRect();
+            assert(!rectsOverlap(r1, r2, 1), `${width}x${height} ${sideSel} back[${i}] overlaps back[${i + 1}]: ${rectStr(r1)} vs ${rectStr(r2)}`);
+          }
+        }
+
+        // Verify opponent side stays 180deg upside-down
+        const oppTf = win.getComputedStyle(doc.getElementById('side-opponent')).transform;
+        assert(has180Rotation(oppTf), `${width}x${height} #side-opponent must maintain 180deg rotation, got ${oppTf}`);
+
+        // Verify #card-preview stays hidden on mobile
+        assert(win.getComputedStyle(doc.getElementById('card-preview')).display === 'none', `${width}x${height} #card-preview must stay hidden`);
+
+        // Verify #effect-cutin-lane sits strictly below #choice-modal z-index
+        const cutinZ = Number(win.getComputedStyle(doc.getElementById('effect-cutin-lane')).zIndex);
+        const choiceZ = Number(win.getComputedStyle(doc.getElementById('choice-modal')).zIndex);
+        assert(cutinZ < choiceZ, `${width}x${height} cutin z-index (${cutinZ}) must be < choice-modal (${choiceZ})`);
+
+        assert(h.errors.length === 0, `${width}x${height} errors: ${h.errors.join(' | ')}`);
+      } finally {
+        h.cleanup();
+        if (orig == null) localStorage.removeItem('bsv2_settings');
+        else localStorage.setItem('bsv2_settings', orig);
+      }
+    }
+
+    async function run() {
+      // 1. Portrait & Landscape mobile board non-overlap checks
+      await test('390x844 mobile portrait board non-overlap, turn-rights HUD, 180deg opponent', () => checkMobileBoardViewport(390, 844));
+      await test('375x667 compact portrait board non-overlap, turn-rights HUD, 180deg opponent', () => checkMobileBoardViewport(375, 667));
+      await test('360x800 android portrait board non-overlap, turn-rights HUD, 180deg opponent', () => checkMobileBoardViewport(360, 800));
+      await test('844x390 mobile landscape board single-row bar & non-overlap', () => checkMobileBoardViewport(844, 390));
+
+      // 2. Setup screen 390x844: home button clearance + 16px inputs (iOS zoom guard)
+      await test('390x844 setup screen home clearance & >=16px select/input fonts', async () => {
+        const h = createIframe('battle_simulator_v2.html', 390, 844);
+        try {
+          await waitFor(() => h.logs.some((l) => l.includes('初期化完了')), 20000, 'setup init');
+          const doc = h.doc();
+          const win = h.win();
+          const homeRect = doc.getElementById('home-button').getBoundingClientRect();
+          const h1Rect = doc.querySelector('#setup-screen h1').getBoundingClientRect();
+          assert(!rectsOverlap(homeRect, h1Rect, 1), `home button overlaps setup h1: ${rectStr(homeRect)} vs ${rectStr(h1Rect)}`);
+          for (const id of ['deck-p1', 'deck-p2', 'seed-input', 'online-name', 'online-join-code']) {
+            const el = doc.getElementById(id);
+            const fs = parseFloat(win.getComputedStyle(el).fontSize);
+            assert(fs >= 16, `#${id} font-size (${fs}px) must be >= 16px on mobile to avoid iOS zoom`);
+          }
+          assert(h.errors.length === 0, `setup errors: ${h.errors.join(' | ')}`);
+        } finally {
+          h.cleanup();
+        }
+      });
+
+      // 3. Mulligan 390x844: 7 cards wrap onto 2 rows (4+3), zero horizontal overflow, inspect button works
+      await test('390x844 mulligan 7 cards 2-row (4+3) without horizontal scroll & inspect opens', async () => {
+        const orig = localStorage.getItem('bsv2_settings');
+        localStorage.setItem('bsv2_settings', JSON.stringify({ aiPlayers: [false, false], stepSpeed: 'manual' }));
+        const h = createIframe('battle_simulator_v2.html?autostart=1&seed=42&autoplay=1', 390, 844);
+        try {
+          await waitFor(() => h.logs.some((l) => l.includes('autostart 完了')), 25000, 'mulligan');
+          const doc = h.doc();
+          const win = h.win();
+          await waitFor(() => doc.querySelector('#pregame-modal.active #pregame-content.is-mulligan'), 8000, 'mulligan modal');
+          const hand = doc.querySelector('.pregame-hand');
+          const cards = [...hand.querySelectorAll('.pregame-card')];
+          assert(cards.length === 7, `expected 7 cards, got ${cards.length}`);
+          assert(hand.scrollWidth <= hand.clientWidth + 2, `mulligan overflowed horizontally: scroll=${hand.scrollWidth} client=${hand.clientWidth}`);
+          const rows = [...new Set(cards.map((c) => Math.round(c.getBoundingClientRect().top / 20)))];
+          assert(rows.length === 2, `expected 2 rows (4+3), got ${rows.length} rows`);
+          assert(cards.every((c) => c.querySelector('.pregame-inspect-btn')), 'each mulligan card needs .pregame-inspect-btn');
+          // Tapping card opens inspector on mobile
+          cards[0].click();
+          await sleep(80);
+          assert(doc.getElementById('inspector-modal').classList.contains('active'), 'mulligan card tap opens inspector');
+          assert(h.errors.length === 0, `mulligan errors: ${h.errors.join(' | ')}`);
+        } finally {
+          h.cleanup();
+          if (orig == null) localStorage.removeItem('bsv2_settings');
+          else localStorage.setItem('bsv2_settings', orig);
+        }
+      });
+
+      // 4. Mobile bottom sheet chooser + inspect button + close button + choice modal 3-col sticky layout
+      await test('390x844 bottom sheet #chooser, inspect action, backdrop close & 3-col sticky #choice-modal', async () => {
+        const orig = localStorage.getItem('bsv2_settings');
+        localStorage.setItem('bsv2_settings', JSON.stringify({ aiPlayers: [false, false], stepSpeed: 'manual' }));
+        const h = createIframe('battle_simulator_v2.html?autostart=1&seed=42&autoplay=3', 390, 844);
+        try {
+          await waitFor(() => h.logs.some((l) => l.includes('autostart 完了')), 25000, 'placement');
+          const doc = h.doc();
+          const win = h.win();
+          const card = doc.querySelector('#hand .card.can-drag');
+          assert(!!card, 'expected actionable Debut .can-drag card at autoplay=3');
+          card.click();
+          await sleep(280);
+          const chooser = doc.getElementById('chooser');
+          assert(win.getComputedStyle(chooser).display !== 'none', '#chooser must open');
+          assert(chooser.classList.contains('is-bottom-sheet'), '#chooser must use .is-bottom-sheet on mobile');
+          const cr = chooser.getBoundingClientRect();
+          assert(Math.abs(cr.bottom - 844) <= 2, `bottom sheet should touch bottom edge: bottom=${cr.bottom}`);
+          assert(chooser.textContent.includes('カード詳細を見る'), 'bottom sheet must include カード詳細を見る');
+          assert(chooser.textContent.includes('閉じる'), 'bottom sheet must include 閉じる');
+          // Click inspect button inside bottom sheet
+          const inspBtn = chooser.querySelector('.chooser-inspect-item');
+          inspBtn.click();
+          await sleep(80);
+          assert(doc.getElementById('inspector-modal').classList.contains('active'), 'inspect button opens inspector');
+          assert(win.getComputedStyle(chooser).display === 'none', 'chooser closes after selecting inspect');
+          doc.getElementById('inspector-close').click();
+          await sleep(60);
+
+          // Open again & verify backdrop closes it
+          card.click();
+          await sleep(80);
+          doc.getElementById('chooser-backdrop').click();
+          await sleep(60);
+          assert(win.getComputedStyle(chooser).display === 'none', 'backdrop tap closes chooser');
+
+          // Check #choice-modal 3-column grid & sticky flex header/footer CSS
+          const cm = doc.getElementById('choice-modal');
+          const cc = doc.getElementById('choice-content');
+          const cg = doc.getElementById('choice-grid');
+          cm.classList.add('active');
+          cg.innerHTML = '<div>1</div><div>2</div><div>3</div><div>4</div>';
+          await sleep(60);
+          assert(win.getComputedStyle(cc).overflowY === 'hidden' || win.getComputedStyle(cc).overflow === 'hidden', '#choice-content must clip outer overflow');
+          const cgStyle = win.getComputedStyle(cg);
+          assert(cgStyle.overflowY === 'auto' || cgStyle.overflowY === 'scroll', '#choice-grid must scroll vertically');
+          const cols = cgStyle.gridTemplateColumns.trim().split(/\s+/).length;
+          assert(cols === 3, `expected 3-col mobile choice grid at 390px, got ${cols} (${cgStyle.gridTemplateColumns})`);
+          cm.classList.remove('active');
+          assert(h.errors.length === 0, `chooser/modal errors: ${h.errors.join(' | ')}`);
+        } finally {
+          h.cleanup();
+          if (orig == null) localStorage.removeItem('bsv2_settings');
+          else localStorage.setItem('bsv2_settings', orig);
+        }
+      });
+
+      // 5. Touch preview suppression, jitter threshold (14px), horizontal swipe yield & long-press
+      await test('touch UX: no stuck hover preview, 14px jitter safe tap, hand swipe yields, 420ms long-press', async () => {
+        const host = document.createElement('div');
+        host.innerHTML = `
+          <div id="game-screen">
+            <div id="hand"><div class="card can-drag" data-src="0:hand:0" data-preview="images/placeholder.png" data-preview-name="テスト"></div></div>
+            <div id="card-preview"><img src="" alt=""><div class="preview-name"></div><div class="preview-summary"></div></div>
+            <div id="chooser"></div>
+            <div id="inspector-modal"><div id="inspector-content"><div id="inspector-header"><span id="inspector-title"></span><button id="inspector-close">×</button></div><div id="inspector-body"></div></div></div>
+          </div>`;
+        document.body.appendChild(host);
+        try {
+          setupPreview();
+          setupTouchLongPress();
+          const fakeEngine = {
+            state: { pending: { player: 0, type: 'placementCenter', options: [{ id: 'p0', handIndex: 0 }] } },
+            apply: () => {},
+          };
+          const dnd = createDnDController({ getEngine: () => fakeEngine, onChoose: () => {} });
+          dnd.setupListeners();
+          dnd.wire();
+
+          const card = host.querySelector('.card');
+          // Synthetic touch tap followed by synthetic mouseover -> #card-preview MUST stay hidden
+          card.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', button: 0, clientX: 50, clientY: 50, bubbles: true }));
+          card.dispatchEvent(new MouseEvent('mouseover', { clientX: 50, clientY: 50, bubbles: true }));
+          assert(getComputedStyle(host.querySelector('#card-preview')).display !== 'block', 'touch must suppress #card-preview');
+
+          // 14px touch jitter does NOT start drag
+          card.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'touch', clientX: 60, clientY: 60, bubbles: true }));
+          assert(dnd.isDragging === false, '14px touch jitter must not start drag');
+          card.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'touch', clientX: 60, clientY: 60, bubbles: true }));
+
+          // Horizontal swipe on hand cancels drag cleanly
+          card.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', button: 0, clientX: 50, clientY: 50, bubbles: true }));
+          card.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'touch', clientX: 85, clientY: 52, bubbles: true }));
+          assert(dnd.isDragging === false, 'horizontal swipe on hand must yield to scroll');
+          card.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'touch', clientX: 85, clientY: 10, bubbles: true }));
+          assert(dnd.isDragging === false, 'after horizontal swipe yields, drag must stay canceled');
+          card.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'touch', clientX: 85, clientY: 10, bubbles: true }));
+
+          // Long-press 420ms opens inspector
+          registerInspectTarget(card, () => ({ title: '長押し詳細', sections: [{ label: '手札', cards: [{ name: '長押しカード', rawType: 'ホロメン' }] }] }));
+          card.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', button: 0, pointerId: 7, clientX: 50, clientY: 50, bubbles: true }));
+          await sleep(480);
+          assert(host.querySelector('#inspector-modal').classList.contains('active'), '420ms stationary touch opens inspector');
+          assert(host.querySelector('#inspector-title').textContent === '長押し詳細', 'inspector shows long-pressed card title');
+          card.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'touch', pointerId: 7, clientX: 50, clientY: 50, bubbles: true }));
+        } finally {
+          closeChooser();
+          host.remove();
+        }
+      });
+
+      // 6. Version & CSS touch-callout contracts
+      await test('contracts: v4.28.2 across sw-version/sw.js/html and touch-callout suppressed', async () => {
+        const swv = await (await fetch('sw-version.js')).text();
+        const sw = await (await fetch('sw.js')).text();
+        const htmlSrc = await (await fetch('battle_simulator_v2.html')).text();
+        const cssSrc = await (await fetch('battle_simulator_v2/css/board.css')).text();
+        assert(swv.includes('const APP_VERSION = "4.28.2";'), 'sw-version.js must be 4.28.2');
+        assert(sw.split('\n')[1].includes('Version: 4.28.2'), 'sw.js line 2 must be 4.28.2');
+        assert(htmlSrc.includes('v4.28.2'), 'battle_simulator_v2.html must display v4.28.2');
+        assert(cssSrc.includes('-webkit-touch-callout: none'), 'board.css must suppress OS touch callout');
+        assert(cssSrc.includes('(max-height: 500px) and (orientation: landscape)'), 'board.css must handle short landscape mobile');
+      });
+
+      const out = document.getElementById('out');
+      if (failed === 0) {
+        results.push(`ALL UI MOBILE TESTS PASSED (${results.length}/${results.length})`);
+        out.textContent = results.join('\n');
+        console.log(results.join('\n'));
+      } else {
+        results.push(`UI MOBILE TESTS FAILED (${failed} failed)`);
+        out.textContent = results.join('\n');
+        console.error(results.join('\n'));
+      }
+    }
+
+    run();
+  </script>
+</body>
+</html>

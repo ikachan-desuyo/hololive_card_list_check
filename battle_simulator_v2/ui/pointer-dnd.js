@@ -177,12 +177,16 @@ export function createDnDController({ getEngine, onChoose }) {
       if (!dragState.started) {
         const dx = e.clientX - dragState.startX;
         const dy = e.clientY - dragState.startY;
-        if (dx * dx + dy * dy < 100) return; // 10px動くまではクリック扱い（少し指/マウスが揺れても1クリックを奪わない）
-        // タッチの手札カードは、横優位のスワイプをドラッグにせずブラウザの横スクロール
-        // に委ねる（手札の play は上方向ドラッグ。pointercancel 取りこぼし対策）。
-        // 盤面の駒（touch-action:none で横スクロールが無い）は全方向ドラッグのまま。
-        if (e.pointerType === 'touch' && dragState.src.includes(':hand:')
-            && Math.abs(dx) > Math.abs(dy)) return;
+        const thresholdSq = e.pointerType === 'touch' ? 324 : 100; // タッチは18px、マウスは10px未満をタップ/クリック扱い（微細な指ブレで1発目タップを奪わない）
+        if (dx * dx + dy * dy < thresholdSq) return;
+        // タッチの手札カードは、横優位または下方向のスワイプを即座にドラッグ解除し
+        // ブラウザの横スクロールに完全委任する（手札の play は上方向ドラッグのみ）。
+        if (e.pointerType === 'touch' && dragState.src.includes(':hand:')) {
+          if (Math.abs(dx) > Math.abs(dy) * 0.9 || dy >= 0) {
+            dragState = null;
+            return;
+          }
+        }
         startDrag(e);
       } else {
         moveDrag(e);
@@ -198,12 +202,13 @@ export function createDnDController({ getEngine, onChoose }) {
         const hit = dropTargetAt(e.clientX, e.clientY, st.dsts);
         const dx = e.clientX - st.startX;
         const dy = e.clientY - st.startY;
+        const minTapCancelSq = e.pointerType === 'touch' ? 576 : 324;
         const releasedOnSelf = !hit && (
           st.srcEl.contains(e.target) ||
           document.elementsFromPoint(e.clientX, e.clientY).some((el) => st.srcEl.contains(el))
         );
         // 有効なドロップ先に乗らず、元カード上（または微小移動）で離した場合はクリック扱いにして1発目で反応させる
-        if (!hit && (releasedOnSelf || dx * dx + dy * dy < 324)) {
+        if (!hit && (releasedOnSelf || dx * dx + dy * dy < minTapCancelSq)) {
           cleanupDrag(st);
           return;
         }

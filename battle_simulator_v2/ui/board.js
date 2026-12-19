@@ -9,6 +9,7 @@
  */
 
 const SLEEVE = 'images/card_sleeve.jpg'; // 公式カード裏面
+import { registerInspectTarget, wasRecentLongPress } from './inspector.js';
 
 const CHEER_COLOR_CLASS = {
   '白': 'color-white',
@@ -160,8 +161,10 @@ function holomemEl(holomem, sideIdx, zone, index, hooks) {
       mini.addEventListener('contextmenu', (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
+        if (wasRecentLongPress()) return;
         hooks.onInspect(cheerDetail());
       });
+      registerInspectTarget(mini, cheerDetail);
       mini.addEventListener('click', (ev) => {
         if (group.classList.contains('choice-target') || group.classList.contains('click-drop-ok')) return;
         ev.stopPropagation();
@@ -213,8 +216,10 @@ function holomemEl(holomem, sideIdx, zone, index, hooks) {
       mini.addEventListener('contextmenu', (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
+        if (wasRecentLongPress()) return;
         hooks.onInspect(attDetail());
       });
+      registerInspectTarget(mini, attDetail);
       mini.addEventListener('click', (ev) => {
         // 選択モード（choice-target / click-drop-ok）中はホストのクリック選択を優先する
         if (group.classList.contains('choice-target') || group.classList.contains('click-drop-ok')) return;
@@ -316,13 +321,14 @@ function holomemEl(holomem, sideIdx, zone, index, hooks) {
   if (!holomem.faceDown) {
     const ib = addInspectButton(group, () => hooks.onInspect(buildDetail()));
     ib.style.zIndex = String(lower.length + 6);
+    registerInspectTarget(group, buildDetail);
   }
 
   // 右クリックで確実にカード詳細インスペクタ
   group.addEventListener('contextmenu', (e) => {
     e.preventDefault();
     e.stopPropagation();
-    if (holomem.faceDown) return;
+    if (holomem.faceDown || wasRecentLongPress()) return;
     hooks.onInspect(buildDetail());
   });
 
@@ -404,9 +410,11 @@ export function renderSide(container, p, sideIdx, hooks) {
     // 推しスキルが発動可能なら金色に光らせる（クリックでスキル選択）
     if (hooks.oshiCanAct?.(sideIdx)) oc.classList.add('can-act');
     addInspectButton(oc, () => hooks.onInspect(oshiDetail()));
+    registerInspectTarget(oc, oshiDetail);
     oc.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      if (wasRecentLongPress()) return;
       hooks.onInspect(oshiDetail());
     });
     oc.addEventListener('click', (e) => {
@@ -479,9 +487,11 @@ export function renderHand(container, hand, sideIdx, hooks) {
     e.dataset.src = `${sideIdx}:hand:${i}`;
     const detail = { title: card.name, sections: [{ label: '手札', cards: [card] }] };
     addInspectButton(e, () => hooks.onInspect(detail));
+    registerInspectTarget(e, () => detail);
     e.addEventListener('contextmenu', (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
+      if (wasRecentLongPress()) return;
       hooks.onInspect(detail);
     });
     e.addEventListener('click', (ev) => {

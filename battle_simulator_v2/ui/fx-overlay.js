@@ -369,6 +369,13 @@ export function createFxController({
     }
 
     item.appendChild(body);
+    // タップ／クリックで即座にカットインを閉じられるようにする（スマホで盤面を隠さない）
+    item.title = 'タップで閉じる';
+    item.addEventListener('click', (e) => {
+      e.stopPropagation();
+      item.classList.add('is-leaving');
+      setTimeout(() => item.remove(), 180);
+    });
     lane.appendChild(item);
 
     // 最大3件までに抑え、古いカットインを即座に押し出す

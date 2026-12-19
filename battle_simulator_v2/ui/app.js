@@ -37,6 +37,7 @@ import { createOnlineController } from './online-ui.js';
 import { optionDnD, createDnDController } from './pointer-dnd.js';
 import {
   escapeText, showInspector, showArchive, showChooser, setupModals, setupPreview,
+  setupTouchLongPress, registerInspectTarget, wasRecentLongPress, isMobileSheetMode,
   cardPreviewSummary, buildCardMiniBadgesHtml, formatArtMetaHtml,
   closeChooser, hidePreview, showConfirmModal, closeConfirmModal,
 } from './inspector.js';
@@ -773,7 +774,11 @@ const hooks = {
       };
     });
     menuOpts.push({ separator: true });
-    menuOpts.push({ label: 'ℹ カード詳細を見る（右クリックでも可）', className: 'chooser-inspect-item', run: () => showInspector(detail) });
+    menuOpts.push({
+      label: isMobileSheetMode() ? '🔍 カード詳細を見る' : 'ℹ カード詳細を見る（右クリックでも可）',
+      className: 'chooser-inspect-item',
+      run: () => showInspector(detail),
+    });
     const rect = el.getBoundingClientRect();
     showChooser(
       event?.clientX || rect.right + 6,
@@ -785,6 +790,7 @@ const hooks = {
         engine?.apply(id);
       },
       {
+        title: detail.title,
         sourceKey: src,
         onHover: (opt) => highlightActionOption(opt),
         onLeave: () => clearActionLinks(),
@@ -917,8 +923,13 @@ const hooks = {
     showChooser(ev.clientX, ev.clientY, [
       ...acts,
       { separator: true },
-      { label: 'ℹ カード詳細を見る', className: 'chooser-inspect-item', run: () => showInspector(detail) },
+      {
+        label: isMobileSheetMode() ? '🔍 カード詳細を見る' : 'ℹ カード詳細を見る',
+        className: 'chooser-inspect-item',
+        run: () => showInspector(detail),
+      },
     ], info, (id) => engine?.apply(id), {
+      title: detail.title,
       onHover: (opt) => highlightActionOption(opt),
       onLeave: () => clearActionLinks(),
       onClose: () => clearActionLinks(),
@@ -996,7 +1007,7 @@ function renderTurnRightsHud(s) {
       const isFirst = s.firstPlayer === idx;
       const fpBadge = document.createElement('span');
       fpBadge.className = `rights-fp-badge ${isFirst ? 'is-first' : 'is-second'}`;
-      fpBadge.textContent = isFirst ? '【先攻】' : '【後攻】';
+      fpBadge.innerHTML = `<span class="rights-label-full">${isFirst ? '【先攻】' : '【後攻】'}</span><span class="rights-label-short">${isFirst ? '先' : '後'}</span>`;
       fpBadge.title = `${p.name} は${isFirst ? '先攻' : '後攻'}です`;
       group.appendChild(fpBadge);
     }
@@ -1013,6 +1024,7 @@ function renderTurnRightsHud(s) {
       {
         key: 'limited',
         label: 'LIMITED',
+        short: 'LIM',
         state: limitedUsed >= limitedCapVal ? 'used' : (limitedFirstBlock ? 'na' : 'ready'),
         title: limitedFirstBlock
           ? '先攻1ターン目は原則LIMITED使用不可'
@@ -1021,24 +1033,28 @@ function renderTurnRightsHud(s) {
       {
         key: 'collab',
         label: 'コラボ',
+        short: 'コ',
         state: p.usedCollabThisTurn ? 'used' : 'ready',
         title: p.usedCollabThisTurn ? 'このターン使用済み' : 'このターン未使用',
       },
       {
         key: 'baton',
         label: 'バトン',
+        short: 'バ',
         state: p.usedBatonTouchThisTurn ? 'used' : 'ready',
         title: p.usedBatonTouchThisTurn ? 'このターン使用済み' : 'このターン未使用',
       },
       {
         key: 'oshi',
         label: '推し',
+        short: '推',
         state: !hasNormalOshi ? 'na' : (oshiUsed >= oshiCapVal ? 'used' : 'ready'),
         title: !hasNormalOshi ? '通常の推しスキルなし' : `推しスキル: 残り ${Math.max(0, oshiCapVal - oshiUsed)}/${oshiCapVal}`,
       },
       {
         key: 'sp',
         label: 'SP',
+        short: 'SP',
         state: !hasSpOshi ? 'na' : (p.usedSpOshiSkillThisGame ? 'used' : 'ready'),
         isSp: true,
         title: !hasSpOshi ? 'SP推しスキルなし' : (p.usedSpOshiSkillThisGame ? 'ゲーム中使用済み' : 'ゲーム中1回 未使用'),
@@ -1053,7 +1069,14 @@ function renderTurnRightsHud(s) {
       const dot = document.createElement('span');
       dot.className = 'rights-dot';
       pill.appendChild(dot);
-      pill.appendChild(document.createTextNode(info.label));
+      const lblFull = document.createElement('span');
+      lblFull.className = 'rights-label-full';
+      lblFull.textContent = info.label;
+      const lblShort = document.createElement('span');
+      lblShort.className = 'rights-label-short';
+      lblShort.textContent = info.short;
+      pill.appendChild(lblFull);
+      pill.appendChild(lblShort);
       if (info.state === 'used') {
         const mark = document.createElement('span');
         mark.className = 'rights-used-mark';
@@ -1127,8 +1150,10 @@ function updateHandLayout() {
   if (isMobileLayout()) {
     handEl.style.removeProperty('--hand-overlap');
     handEl.classList.remove('is-accordion', 'is-overflow');
+    handEl.classList.toggle('is-scrollable', handEl.scrollWidth > handEl.clientWidth + 2);
     return;
   }
+  handEl.classList.remove('is-scrollable');
   const cards = handEl.querySelectorAll('.card');
   const n = cards.length;
   if (n <= 1) {
@@ -1466,14 +1491,32 @@ function renderEffectChoiceModal(s) {
   footer.classList.toggle('is-confirm', isConfirmModal);
 
   const wireCardPreviewAndInspect = (el, card, sectionLabel) => {
+    const detail = () => ({ title: card.name, sections: [{ label: sectionLabel, cards: [card] }] });
     el.dataset.preview = card.imageUrl || '';
     el.dataset.previewName = card.name || '';
     el.dataset.previewSummary = cardPreviewSummary(card);
+    registerInspectTarget(el, detail);
     el.addEventListener('contextmenu', (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
-      showInspector({ title: card.name, sections: [{ label: sectionLabel, cards: [card] }] });
+      if (wasRecentLongPress()) return;
+      showInspector(detail());
     });
+    const imgWrap = el.querySelector('.choice-card-img-wrap');
+    if (imgWrap && !imgWrap.querySelector('.inspect-btn')) {
+      const ib = document.createElement('button');
+      ib.type = 'button';
+      ib.className = 'inspect-btn choice-inspect-btn';
+      ib.textContent = 'i';
+      ib.title = 'カード詳細';
+      ib.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+      ib.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        ev.preventDefault();
+        showInspector(detail());
+      });
+      imgWrap.appendChild(ib);
+    }
   };
 
   if (isRichOptionList) {
@@ -1599,7 +1642,7 @@ function renderEffectChoiceModal(s) {
     for (const card of displayCards) {
       const c = document.createElement('div');
       c.className = 'archive-grid-card display-only';
-      c.innerHTML = `<img src="${card.imageUrl || ''}" alt="${escapeText(card.name)}" loading="lazy">${buildCardMiniBadgesHtml(card)}<div class="archive-card-name">${escapeText(card.name)}</div>`;
+      c.innerHTML = `<div class="choice-card-img-wrap"><img src="${card.imageUrl || ''}" alt="${escapeText(card.name)}" loading="lazy"></div>${buildCardMiniBadgesHtml(card)}<div class="archive-card-name">${escapeText(card.name)}</div>`;
       wireCardPreviewAndInspect(c, card, 'デッキ内確認');
       grid.appendChild(c);
     }
@@ -1630,8 +1673,8 @@ function renderStatus(s, handPlayer) {
  */
 function primaryAdvanceOption(s) {
   if (!s.pending) return null;
-  // ラベルは「次のステップへ進む」に統一（パス/完了等の名称は分かりづらいため）
-  const LABEL = '▶ 次ステップ';
+  // ラベルは簡潔に「▶ 次へ」（スマホ幅で #opp-hand / #undo-button と重ならない幅）
+  const LABEL = '▶ 次へ';
   if (s.pending.type === 'stepPause') return { id: 'ok', label: LABEL };
   if (s.pending.player != null && aiEnabled(s.pending.player)) return null;
   const opts = s.pending.options || [];
@@ -1647,11 +1690,15 @@ function renderMobileControls(s) {
   const ms = document.getElementById('mobile-status');
   if (ms) {
     const stepName = s.step ? STEP_NAMES[s.step] : 'セットアップ';
-    const pendingName = s.pending && s.pending.player != null ? s.players[s.pending.player].name : '';
+    const shortStep = stepName.replace(/ステップ$/, '');
+    const turnTag = s.turnPlayer != null ? `P${s.turnPlayer + 1}` : '-';
+    const pendingTag = s.pending && s.pending.player != null ? `🎯P${s.pending.player + 1}` : '';
+    const fpClass = s.firstPlayer != null ? (s.firstPlayer === s.turnPlayer ? 'is-first' : 'is-second') : '';
+    const fpTxt = s.firstPlayer != null ? (s.firstPlayer === s.turnPlayer ? '先' : '後') : '';
     ms.innerHTML =
-      `<span class="ms-turn">T${s.turn || '-'}・${escapeText(stepName)}</span> `
-      + `<span>${escapeText(s.players[s.turnPlayer]?.name || '-')}</span>`
-      + (pendingName ? ` <span class="ms-pending">🎯${escapeText(pendingName)}</span>` : '');
+      `<span class="ms-turn">T${s.turn || '-'}・${escapeText(shortStep)}</span>`
+      + `<span class="ms-player">${escapeText(turnTag)}${fpTxt ? `<span class="ms-fp ${fpClass}">${fpTxt}</span>` : ''}</span>`
+      + (pendingTag ? `<span class="ms-pending">${escapeText(pendingTag)}</span>` : '');
   }
 
   const advBtn = document.getElementById('mobile-advance');
@@ -1711,21 +1758,41 @@ function renderPregameModal(s) {
     }
   } else { // redraw
     const p = s.players[pending.player];
+    const hintTxt = isMobileSheetMode()
+      ? '※ カードをタップ／長押しで詳細確認'
+      : '※ カードにカーソルを合わせると拡大プレビュー、右クリックで詳細確認';
     title.textContent = `🃏 ${p.name}：最初の手札（${p.hand.length}枚）`;
-    body.innerHTML = '<div class="pregame-note">この手札で対戦を始めますか？「引き直す」を選ぶと、手札を全てデッキに戻してシャッフルし、引き直します（このターンに1回だけ）。<br><span class="pregame-subnote">※ カードにカーソルを合わせると拡大プレビュー、右クリックで詳細確認</span></div>';
+    body.innerHTML = `<div class="pregame-note">この手札で対戦を始めますか？「引き直す」を選ぶと、手札を全てデッキに戻してシャッフルし、引き直します（このターンに1回だけ）。<br><span class="pregame-subnote">${hintTxt}</span></div>`;
     const hand = document.createElement('div');
     hand.className = 'pregame-hand';
     for (const c of p.hand) {
+      const detail = () => ({ title: c.name, sections: [{ label: '最初の手札', cards: [c] }] });
       const wrap = document.createElement('div');
       wrap.className = 'pregame-card';
       wrap.dataset.preview = c.imageUrl || '';
       wrap.dataset.previewName = c.name || '';
       wrap.dataset.previewSummary = cardPreviewSummary(c);
-      wrap.innerHTML = `<img src="${c.imageUrl || ''}" alt="${escapeText(c.name)}" loading="lazy">${buildCardMiniBadgesHtml(c)}`;
+      wrap.innerHTML = `<div class="pregame-card-img-wrap"><img src="${c.imageUrl || ''}" alt="${escapeText(c.name)}" loading="lazy"><button type="button" class="inspect-btn pregame-inspect-btn" title="カード詳細">i</button></div>${buildCardMiniBadgesHtml(c)}`;
+      const ib = wrap.querySelector('.pregame-inspect-btn');
+      ib?.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+      ib?.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        ev.preventDefault();
+        showInspector(detail());
+      });
+      registerInspectTarget(wrap, detail);
+      wrap.addEventListener('click', (ev) => {
+        if (wasRecentLongPress()) return;
+        if (isMobileSheetMode()) {
+          ev.stopPropagation();
+          showInspector(detail());
+        }
+      });
       wrap.addEventListener('contextmenu', (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
-        showInspector({ title: c.name, sections: [{ label: '最初の手札', cards: [c] }] });
+        if (wasRecentLongPress()) return;
+        showInspector(detail());
       });
       hand.appendChild(wrap);
     }
@@ -2348,34 +2415,104 @@ function refreshSettingsUI() {
  * テーブルは 1060x800 の固定レイアウトなので、ウィンドウが狭いと左右端
  * （ライフ・アーカイブ）が見切れる。シーンの実寸に合わせて全体を縮小する。
  */
-const MOBILE_MQ = window.matchMedia('(max-width: 768px)');
+const MOBILE_MQ = window.matchMedia('(max-width: 768px), (max-height: 500px) and (orientation: landscape)');
+const LANDSCAPE_MOBILE_MQ = window.matchMedia('(max-height: 500px) and (orientation: landscape)');
 function isMobileLayout() { return MOBILE_MQ.matches; }
+function isLandscapeMobileLayout() { return LANDSCAPE_MOBILE_MQ.matches; }
 
 function updateBoardScale() {
   const root = document.documentElement;
-  if (isMobileLayout()) {
-    // スマホ: 盤面は全幅。上の概要バー(約44px)と下の手札(約120px)ぶんを縦に確保する。
-    const sceneW = window.innerWidth - 8;
-    const sceneH = window.innerHeight - 44 - 116;
-    const scale = Math.max(0.3, Math.min(1, sceneW / 690, sceneH / 660));
-    root.style.setProperty('--board-scale', String(scale));
-    root.style.setProperty('--board-lift', '0px');
-    root.style.removeProperty('--opp-hand-top');
-    return;
-  }
-
   const gameScreen = document.getElementById('game-screen');
   const sceneEl = document.querySelector('.scene');
   const tableEl = document.querySelector('.table');
-  const sidePanel = document.getElementById('side-panel');
-  const sideW = sidePanel ? (sidePanel.getBoundingClientRect().width || 320) : 320;
   const winW = window.innerWidth;
   const winH = window.innerHeight;
+  const isActive = !!gameScreen?.classList.contains('active');
+
+  if (isMobileLayout()) {
+    const isLand = isLandscapeMobileLayout();
+    root.style.removeProperty('--opp-hand-top');
+    const availW = Math.max(240, winW - (isLand ? 16 : 8));
+    let topBound = isLand ? 40 : 112;
+    let bottomBound = winH - (isLand ? 76 : 134);
+    if (isActive) {
+      let measuredTop = 0;
+      const topIds = document.body.classList.contains('choice-bar-open')
+        ? ['mobile-status', 'home-button', 'settings-button', 'choice-bar']
+        : (isLand
+          ? ['mobile-status', 'turn-rights-hud', 'home-button', 'settings-button', 'panel-toggle-button', 'mobile-advance', 'undo-button', 'opp-hand']
+          : ['mobile-status', 'turn-rights-hud', 'home-button', 'settings-button', 'panel-toggle-button', 'opp-hand', 'undo-button', 'mobile-advance']);
+      for (const id of topIds) {
+        const el = document.getElementById(id);
+        if (!el) continue;
+        const st = getComputedStyle(el);
+        if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) < 0.2) continue;
+        const r = el.getBoundingClientRect();
+        if (r.height > 0 && r.width > 0) measuredTop = Math.max(measuredTop, r.bottom);
+      }
+      if (measuredTop > 0) topBound = measuredTop;
+
+      let measuredBottom = winH;
+      for (const id of ['hand', 'hand-owner']) {
+        const el = document.getElementById(id);
+        if (!el) continue;
+        const st = getComputedStyle(el);
+        if (st.display === 'none' || st.visibility === 'hidden') continue;
+        const r = el.getBoundingClientRect();
+        if (r.height > 0 && r.width > 0) measuredBottom = Math.min(measuredBottom, r.top);
+      }
+      if (measuredBottom < winH) bottomBound = measuredBottom;
+    }
+    const gapV = isLand ? 4 : 6;
+    const safeTop = topBound + gapV;
+    const safeBottom = bottomBound - gapV;
+    const availH = Math.max(140, safeBottom - safeTop);
+    const targetCenterY = (safeTop + safeBottom) / 2;
+    const sceneRect = sceneEl ? sceneEl.getBoundingClientRect() : { top: 0, height: winH };
+    const sceneCenterY = (sceneRect.height > 0 ? sceneRect.top + sceneRect.height / 2 : winH / 2);
+
+    const baseW = isLand ? 1080 : 720;
+    const baseH = isLand ? 620 : 920;
+    let scale = Math.max(0.26, Math.min(1, availW / (baseW + 16), availH / (baseH * 0.94)));
+    let lift = Math.round(targetCenterY - sceneCenterY);
+    root.style.setProperty('--board-scale', String(Number(scale.toFixed(4))));
+    root.style.setProperty('--board-lift', `${lift}px`);
+
+    if (isActive && tableEl) {
+      let tr = tableEl.getBoundingClientRect();
+      if (tr.width > 0 && tr.height > 0) {
+        const fitW = availW / tr.width;
+        const fitH = availH / tr.height;
+        const factor = Math.min(fitW, fitH);
+        if (factor < 0.995 || (factor > 1.02 && scale < 1)) {
+          scale = Math.max(0.26, Math.min(1, scale * factor * 0.985));
+          root.style.setProperty('--board-scale', String(Number(scale.toFixed(4))));
+          tr = tableEl.getBoundingClientRect();
+        }
+        const deltaY = targetCenterY - (tr.top + tr.height / 2);
+        if (Math.abs(deltaY) > 0.5) {
+          lift += deltaY;
+          root.style.setProperty('--board-lift', `${Math.round(lift)}px`);
+          tr = tableEl.getBoundingClientRect();
+        }
+        if (tr.top < safeTop) {
+          lift += (safeTop - tr.top);
+          root.style.setProperty('--board-lift', `${Math.round(lift)}px`);
+        } else if (tr.bottom > safeBottom) {
+          lift -= (tr.bottom - safeBottom);
+          root.style.setProperty('--board-lift', `${Math.round(lift)}px`);
+        }
+      }
+    }
+    return;
+  }
+
+  const sidePanel = document.getElementById('side-panel');
+  const sideW = sidePanel ? (sidePanel.getBoundingClientRect().width || 320) : 320;
   const availW = Math.max(360, winW - sideW - 24);
 
   // 上部クローム（#step-bar + #turn-rights-hud）の実高さを計測し、HUDと #opp-hand の位置を動的算出
   let chromeBottom = 10;
-  const isActive = !!gameScreen?.classList.contains('active');
   if (isActive) {
     const stepBarEl = document.getElementById('step-bar');
     if (stepBarEl) {
@@ -2474,6 +2611,7 @@ async function main() {
   }
   await initSetupScreen();
   setupPreview();
+  setupTouchLongPress({ onCancelDrag: () => dnd.cancelDrag() });
   setupModals();
   dnd.setupListeners();
   // 左クリック行動メニューで光った移動先（.click-drop-ok）をクリックして実行する
@@ -2574,6 +2712,7 @@ async function main() {
   const onResize = () => { updateHandLayout(); updateBoardScale(); };
   window.addEventListener('resize', onResize);
   MOBILE_MQ.addEventListener?.('change', onResize);
+  LANDSCAPE_MOBILE_MQ.addEventListener?.('change', onResize);
   document.getElementById('update-banner')?.addEventListener('click', () => location.reload());
   document.getElementById('restart-button').addEventListener('click', () => location.reload());
   // 勝敗画面で盤面を確認できるようにする（結果オーバーレイを一時的に隠す→フローティングボタンで戻す）
