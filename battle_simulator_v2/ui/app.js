@@ -1673,8 +1673,8 @@ function renderStatus(s, handPlayer) {
  */
 function primaryAdvanceOption(s) {
   if (!s.pending) return null;
-  // ラベルは簡潔に「▶ 次へ」（スマホ幅で #opp-hand / #undo-button と重ならない幅）
-  const LABEL = '▶ 次へ';
+  // 縦画面は元の分かりやすい「▶ 次ステップ」、横画面コンパクトバーは幅に収まる「▶ 次へ」
+  const LABEL = isLandscapeMobileLayout() ? '▶ 次へ' : '▶ 次ステップ';
   if (s.pending.type === 'stepPause') return { id: 'ok', label: LABEL };
   if (s.pending.player != null && aiEnabled(s.pending.player)) return null;
   const opts = s.pending.options || [];
@@ -2432,9 +2432,9 @@ function updateBoardScale() {
   if (isMobileLayout()) {
     const isLand = isLandscapeMobileLayout();
     root.style.removeProperty('--opp-hand-top');
-    const availW = Math.max(240, winW - (isLand ? 16 : 8));
-    let topBound = isLand ? 40 : 112;
-    let bottomBound = winH - (isLand ? 76 : 134);
+    const availW = Math.max(240, winW - (isLand ? 16 : 4));
+    let topBound = isLand ? 40 : 88;
+    let bottomBound = winH - (isLand ? 76 : 126);
     if (isActive) {
       let measuredTop = 0;
       const topIds = document.body.classList.contains('choice-bar-open')
@@ -2463,7 +2463,7 @@ function updateBoardScale() {
       }
       if (measuredBottom < winH) bottomBound = measuredBottom;
     }
-    const gapV = isLand ? 4 : 6;
+    const gapV = 4;
     const safeTop = topBound + gapV;
     const safeBottom = bottomBound - gapV;
     const availH = Math.max(140, safeBottom - safeTop);
@@ -2471,21 +2471,25 @@ function updateBoardScale() {
     const sceneRect = sceneEl ? sceneEl.getBoundingClientRect() : { top: 0, height: winH };
     const sceneCenterY = (sceneRect.height > 0 ? sceneRect.top + sceneRect.height / 2 : winH / 2);
 
-    const baseW = isLand ? 1080 : 720;
-    const baseH = isLand ? 620 : 920;
-    let scale = Math.max(0.26, Math.min(1, availW / (baseW + 16), availH / (baseH * 0.94)));
+    const baseW = isLand ? 1080 : 664;
+    const baseH = isLand ? 620 : 720;
+    let scale = Math.max(0.26, Math.min(1, availW / (baseW + (isLand ? 16 : 24)), availH / (baseH * (isLand ? 0.94 : 0.86))));
     let lift = Math.round(targetCenterY - sceneCenterY);
     root.style.setProperty('--board-scale', String(Number(scale.toFixed(4))));
     root.style.setProperty('--board-lift', `${lift}px`);
 
     if (isActive && tableEl) {
-      let tr = tableEl.getBoundingClientRect();
-      if (tr.width > 0 && tr.height > 0) {
+      const marginX = isLand ? 8 : 2;
+      const fitMult = isLand ? 0.985 : 0.996;
+      const growThreshold = isLand ? 1.02 : 1.008;
+      for (let pass = 0; pass < 2; pass++) {
+        let tr = tableEl.getBoundingClientRect();
+        if (!(tr.width > 0 && tr.height > 0)) break;
         const fitW = availW / tr.width;
         const fitH = availH / tr.height;
         const factor = Math.min(fitW, fitH);
-        if (factor < 0.995 || (factor > 1.02 && scale < 1)) {
-          scale = Math.max(0.26, Math.min(1, scale * factor * 0.985));
+        if (factor < 0.998 || (factor > growThreshold && scale < 1)) {
+          scale = Math.max(0.26, Math.min(1, scale * factor * fitMult));
           root.style.setProperty('--board-scale', String(Number(scale.toFixed(4))));
           tr = tableEl.getBoundingClientRect();
         }
@@ -2498,9 +2502,14 @@ function updateBoardScale() {
         if (tr.top < safeTop) {
           lift += (safeTop - tr.top);
           root.style.setProperty('--board-lift', `${Math.round(lift)}px`);
+          tr = tableEl.getBoundingClientRect();
         } else if (tr.bottom > safeBottom) {
           lift -= (tr.bottom - safeBottom);
           root.style.setProperty('--board-lift', `${Math.round(lift)}px`);
+          tr = tableEl.getBoundingClientRect();
+        }
+        if (tr.left >= marginX - 0.5 && tr.right <= winW - marginX + 0.5 && tr.top >= safeTop - 0.5 && tr.bottom <= safeBottom + 0.5) {
+          break;
         }
       }
     }
@@ -2709,11 +2718,24 @@ async function main() {
   renderReplayList();
   online.setupUI();
   updateBoardScale();
-  const onResize = () => { updateHandLayout(); updateBoardScale(); };
+  const onResize = () => {
+    if (engine) renderMobileControls(engine.state);
+    updateHandLayout();
+    updateBoardScale();
+  };
   window.addEventListener('resize', onResize);
+  window.visualViewport?.addEventListener('resize', onResize);
   MOBILE_MQ.addEventListener?.('change', onResize);
   LANDSCAPE_MOBILE_MQ.addEventListener?.('change', onResize);
-  document.getElementById('update-banner')?.addEventListener('click', () => location.reload());
+  const updateBanner = document.getElementById('update-banner');
+  document.getElementById('update-banner-reload')?.addEventListener('click', () => location.reload());
+  document.getElementById('update-banner-close')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (updateBanner) {
+      updateBanner.hidden = true;
+      updateBanner.classList.remove('show');
+    }
+  });
   document.getElementById('restart-button').addEventListener('click', () => location.reload());
   // 勝敗画面で盤面を確認できるようにする（結果オーバーレイを一時的に隠す→フローティングボタンで戻す）
   document.getElementById('view-board-button').addEventListener('click', () => {

@@ -352,14 +352,14 @@
         }
       });
 
-      // 4. Static contract checks: no window.confirm, no log slice(-60), version 4.28.2
-      await test('contracts: sw-version/sw.js 4.28.2, no confirm(), no slice(-60), no opponent upright toggle', async () => {
+      // 4. Static contract checks: no window.confirm, no log slice(-60), version 4.28.4
+      await test('contracts: sw-version/sw.js 4.28.4, no confirm(), no slice(-60), no opponent upright toggle', async () => {
         const swv = await (await fetch('sw-version.js')).text();
         const sw = await (await fetch('sw.js')).text();
         const appSrc = await (await fetch('battle_simulator_v2/ui/app.js')).text();
         const htmlSrc = await (await fetch('battle_simulator_v2.html')).text();
-        assert(swv.includes('const APP_VERSION = "4.28.2";'), 'sw-version.js must be 4.28.2');
-        assert(sw.split('\n')[1].includes('Version: 4.28.2'), `sw.js line 2 must be Version: 4.28.2, got: ${sw.split('\n')[1]}`);
+        assert(swv.includes('const APP_VERSION = "4.28.4";'), 'sw-version.js must be 4.28.4');
+        assert(sw.split('\n')[1].includes('Version: 4.28.4'), `sw.js line 2 must be Version: 4.28.4, got: ${sw.split('\n')[1]}`);
         assert(!/\bconfirm\(/.test(appSrc), 'app.js must not use native window.confirm()');
         assert(!appSrc.includes('slice(-60)'), 'app.js must not truncate logs to last 60 lines');
         assert(!htmlSrc.includes('正位置トグル') && !appSrc.includes('oppUpright'), 'must not add opponent upright toggle');

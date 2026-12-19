@@ -92,7 +92,7 @@
       </div>
 
       <!-- 更新確認用バージョン（コミット時に日時を更新）。ハードリロードで反映されたかの目印 -->
-      <div id="app-version">v4.28.2 スマホ版UI＆タッチUX最適化: 非重複盤面・ボトムシート・マリガン2段・横画面・タッチ長押し詳細</div>
+      <div id="app-version">v4.28.4 スマホ縦画面3D奥行き復元: rotateX(34deg)・664×720最大フィット</div>
     </div>
 
     <!-- ゲーム画面 -->
@@ -282,7 +282,10 @@
       <div id="step-toast"></div>
       <div id="step-bar"></div>
       <div id="turn-rights-hud" aria-label="ターン権ステータス"></div>
-      <button id="update-banner" type="button" hidden>🔄 新しい更新があります（クリックで再読み込み）</button>
+      <div id="update-banner" role="status" aria-live="polite" hidden>
+        <button id="update-banner-reload" type="button">🔄 更新があります（タップで再読み込み）</button>
+        <button id="update-banner-close" type="button" aria-label="更新通知を閉じる">✕</button>
+      </div>
 
       <div id="result-overlay">
         <div id="result-message"></div>

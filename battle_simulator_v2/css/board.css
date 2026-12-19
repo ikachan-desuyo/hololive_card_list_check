@@ -53,10 +53,20 @@
 html, body {
   margin: 0;
   height: 100%;
+  height: 100vh;
+  height: 100dvh;
   overflow: hidden;
-  font-family: 'Segoe UI', 'Meiryo', 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif;
+  /* Apple Color Emoji を sans-serif より前に置くと iOS Safari が半角数字(0-9)を絵文字キーキャップ幅・ベースライン落ちで描画するため除外 */
+  font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif;
+  font-variant-numeric: lining-nums tabular-nums;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   background: radial-gradient(ellipse at 50% -20%, #31345e 0%, #14152b 55%, #0a0a18 100%);
   color: #eee;
+}
+button, input, select, textarea {
+  font-family: inherit;
+  font-variant-numeric: inherit;
 }
 
 #app { height: 100%; display: flex; flex-direction: column; }
@@ -603,7 +613,7 @@ body.dragging [data-drop].drop-ok { z-index: 60; }
 /* HPバッジ（カード右上Printed HPを絶対に隠さないよう、上辺の外側に配置） */
 .badge.damage {
   top: -22px;
-  right: -4px;
+  right: -2px;
   background: rgba(16, 22, 34, 0.94);
   border: 1px solid #43d97c;
   color: #fff;
@@ -614,8 +624,19 @@ body.dragging [data-drop].drop-ok { z-index: 60; }
   align-items: center;
   gap: 2px;
   min-width: 48px;
+  width: max-content;
+  line-height: 1.1;
+  overflow: visible;
+  font-variant-numeric: lining-nums tabular-nums;
 }
-.badge.damage .hp-text { font-size: 10.5px; line-height: 1; letter-spacing: 0.2px; }
+.badge.damage .hp-text {
+  font-size: 10.5px;
+  line-height: 1.15;
+  letter-spacing: 0;
+  white-space: nowrap;
+  display: block;
+  font-variant-numeric: lining-nums tabular-nums;
+}
 .badge.damage .hp-gauge {
   display: block;
   width: 100%;
@@ -647,16 +668,31 @@ body.dragging [data-drop].drop-ok { z-index: 60; }
   transform: translateX(-50%);
   display: inline-flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: 5px;
-  padding: 1px 7px;
+  padding: 2px 7px;
+  width: max-content;
   border-radius: 999px;
   background: rgba(10, 12, 28, 0.94);
   border: 1px solid rgba(130, 150, 230, 0.65);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.65);
   white-space: nowrap;
+  line-height: 1.15;
   pointer-events: none;
+  font-variant-numeric: lining-nums tabular-nums;
 }
-.cheer-summary-item { display: inline-flex; align-items: center; gap: 2px; font-size: 10px; font-weight: bold; color: #eef2ff; line-height: 1; }
+.cheer-summary-item {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 2px;
+  font-size: 10px;
+  font-weight: bold;
+  color: #eef2ff;
+  line-height: 1.15;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 
 /* 継続効果・状態バッジスタック（左辺中段に配置し、左上のDebut/1st/2nd/Spot表記を完全にクリアに保つ） */
 .status-badges {
@@ -669,7 +705,17 @@ body.dragging [data-drop].drop-ok { z-index: 60; }
   gap: 2px;
   pointer-events: none;
 }
-.status-badges .badge { position: static; font-size: 9.5px; padding: 1px 5px; font-weight: bold; }
+.status-badges .badge {
+  position: static;
+  font-size: 9.5px;
+  line-height: 1.2;
+  padding: 1px 5px;
+  font-weight: bold;
+  white-space: nowrap;
+  width: max-content;
+  flex-shrink: 0;
+  font-variant-numeric: lining-nums tabular-nums;
+}
 .badge.arts-mod { background: #1565c0; color: #fff; border: 1px solid #64b5f6; }
 .badge.arts-mod.neg { background: #6a1b9a; border-color: #ce93d8; }
 .badge.baton-mod { background: #ad1457; color: #fff; border: 1px solid #f48fb1; }
@@ -743,8 +789,11 @@ body.dragging [data-drop].drop-ok { z-index: 60; }
   color: #cdd4ff;
   font-size: 13px;
   font-weight: bold;
+  line-height: 1.25;
   border-radius: 6px;
-  padding: 1px 7px;
+  padding: 2px 7px;
+  white-space: nowrap;
+  font-variant-numeric: lining-nums tabular-nums;
   pointer-events: none;
   z-index: 9;
 }
@@ -758,7 +807,8 @@ body.dragging [data-drop].drop-ok { z-index: 60; }
   border: 1px solid #ff7a99;
   color: #ffeef2;
   font-size: 12px;
-  padding: 1px 8px;
+  line-height: 1.2;
+  padding: 2px 8px;
   white-space: nowrap;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
 }
@@ -1078,7 +1128,10 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
   left: 14px;
   bottom: 14px;
   z-index: 120;
-  padding: 8px 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px 5px 12px;
   font-size: 0.82em;
   font-weight: bold;
   color: #fff;
@@ -1086,9 +1139,37 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
   border: 1px solid var(--accent);
   border-radius: 10px;
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6);
-  cursor: pointer;
+  max-width: calc(100vw - 28px);
 }
 #update-banner[hidden] { display: none; }
+#update-banner-reload {
+  background: none;
+  border: none;
+  color: #fff;
+  font-weight: bold;
+  font-size: inherit;
+  line-height: 1.25;
+  padding: 3px 2px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+#update-banner-close {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.38);
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+#update-banner-close:hover { background: rgba(255, 255, 255, 0.28); }
 
 /* ノートPC高さ（1366×768等）向けコンパクト手札・相手手札 */
 @media (min-width: 769px) and (max-height: 860px) {
@@ -2239,17 +2320,17 @@ body.choice-bar-open #turn-rights-hud {
   .rights-label-full { display: none; }
   .rights-label-short { display: inline; }
 
-  /* 盤面カード・ミニカード（縦画面デフォルト: バック5体＋ツール＋エール＋お休みでも非重複） */
+  /* 盤面カード・ミニカード（縦画面: v4.28.1ベースの大きく見やすいサイズ感） */
   :root {
-    --card-w: 74px;
-    --card-h: 104px;
-    --mini-w: 28px;
-    --mini-h: 39px;
-    --attach-w: 32px;
-    --attach-h: 45px;
+    --card-w: 84px;
+    --card-h: 117px;
+    --mini-w: 30px;
+    --mini-h: 42px;
+    --attach-w: 34px;
+    --attach-h: 48px;
     --rested-scale: 0.71;
-    --mobile-hand-w: 68px;
-    --mobile-hand-h: 95px;
+    --mobile-hand-w: 66px;
+    --mobile-hand-h: 92px;
   }
 
   /* セットアップ画面: ホームボタン回避・16px入力でiOS自動ズーム防止・押しやすいタップサイズ */
@@ -2283,53 +2364,57 @@ body.choice-bar-open #turn-rights-hud {
   #setup-difficulty-buttons button,
   #setup-first-player-buttons button { min-height: 44px; }
 
-  /* 盤面シーンを全幅に（右パネル分の余白を無くす） */
-  .scene { right: 0; perspective-origin: 50% 42%; }
+  /* 盤面シーンを全幅に（右パネル分の余白を無くし、v4.28.1同様の3D奥行き視点 1400px / 50% 38% を復元） */
+  .scene { right: 0; perspective: 1400px; perspective-origin: 50% 38%; }
 
-  /* モバイル縦画面の専用テーブル（720x920、rotateXを14degに緩和して視認性＆左右収まりを最適化） */
+  /* モバイル縦画面の専用テーブル（v4.28.1同様の rotateX(34deg) & 664x720 で手前カードの迫力あるサイズと奥行き感を復元） */
   .table {
-    width: 720px;
-    height: 920px;
-    transform: translateY(var(--board-lift, 0px)) translate(-50%, -50%) rotateX(14deg) scale(var(--board-scale, 0.5));
+    width: 664px;
+    height: 720px;
+    transform: translateY(var(--board-lift, 0px)) translate(-50%, -50%) rotateX(34deg) scale(var(--board-scale, 0.56));
   }
-  .zone { padding: 4px; }
-  .zone .zone-label { font-size: 12px; }
-  .pile-count { font-size: 15px; padding: 1px 6px; }
-  .pile-count.life-count { font-size: 13px; padding: 1px 7px; }
-  .zone.life      { left: 6px;   top: 44px;  min-width: 88px;  min-height: 158px; }
-  .life-slot { width: 72px; height: 52px; margin-top: -36px; }
-  .life-slot .life-inner { width: 52px; height: 72px; }
-  .zone.collab    { left: 112px; top: 40px; }
-  .zone.center    { left: 280px; top: 40px; }
-  .zone.oshi      { left: 448px; top: 40px; }
-  .zone.revealed  { left: 112px; top: 162px; }
-  .zone.holopower { left: 616px; top: 18px;  min-width: 96px; min-height: 76px; }
-  .pile.landscape { width: 84px; height: 60px; }
-  .pile.landscape .pile-rot { width: 60px; height: 84px; }
-  .zone.deck      { left: 620px; top: 114px; }
-  .zone.cheerdeck { left: 6px;   top: 256px; }
-  .zone.backs     { left: 102px; top: 256px; width: 516px; min-width: 516px; min-height: 122px; gap: 26px; padding: 6px 14px; justify-content: center; --rested-scale: 0.71; --attach-w: 30px; --attach-h: 42px; }
-  .zone.archive   { left: 622px; top: 256px; }
-  .cheer-fan      { bottom: -24px; }
+  .zone {
+    padding: 4px;
+    min-width: calc(var(--card-w) + 10px);
+    min-height: calc(var(--card-h) + 10px);
+  }
+  .zone .zone-label { font-size: 11px; }
+  .pile-count { font-size: 14px; line-height: 1.25; padding: 2px 6px; }
+  .pile-count.life-count { font-size: 12.5px; line-height: 1.2; padding: 2px 7px; }
+  .zone.life      { left: 4px;   top: 32px;  min-width: 92px;  min-height: 174px; }
+  .life-slot { width: 82px; height: 58px; margin-top: -39px; }
+  .life-slot .life-inner { width: 58px; height: 82px; }
+  .zone.collab    { left: 104px; top: 18px; }
+  .zone.center    { left: 212px; top: 18px; }
+  .zone.oshi      { left: 320px; top: 18px; }
+  .zone.holopower { left: 432px; top: 8px;   min-width: 108px; min-height: 82px; }
+  .pile.landscape { width: 92px; height: 66px; }
+  .pile.landscape .pile-rot { width: 66px; height: 92px; }
+  .zone.revealed  { left: 436px; top: 100px; }
+  .zone.deck      { left: 562px; top: 18px; }
+  .zone.cheerdeck { left: 4px;   top: 214px; }
+  .zone.backs     { left: 104px; top: 200px; width: 450px; min-width: 450px; min-height: 127px; gap: 4px; padding: 4px 5px; justify-content: center; --rested-scale: 0.71; --attach-w: 30px; --attach-h: 42px; }
+  .zone.archive   { left: 562px; top: 214px; }
+  .cheer-fan      { bottom: -20px; }
   .cheer-mini     { left: 0; }
-  .zone.backs .attach-fan,
-  .attach-fan     { left: calc(100% - 14px); top: 8px; width: 58px; height: 74px; }
+  .attach-fan     { left: calc(100% - 16px); top: 12px; width: 52px; height: 70px; }
+  .zone.backs .attach-fan { left: calc(100% - 14px); top: 10px; width: 48px; height: 64px; }
   .attach-mini    { margin-left: 0; }
-  .zone.backs .attach-mini:nth-child(2) { transform: translateX(-10px); }
-  .zone.backs .attach-mini:nth-child(3) { transform: translateX(-20px); }
-  .zone.backs .attach-mini:nth-child(4) { transform: translateX(-30px); }
-  .zone.backs .holomem-group.rested .cheer-fan { bottom: -18px; }
-  .zone.backs .holomem-group.rested > .cheer-summary { bottom: -34px; }
-  .cheer-summary  { bottom: -40px; padding: 1px 6px; gap: 4px; }
-  .cheer-summary-item { font-size: 11.5px; }
-  .badge.damage { top: -21px; right: -4px; padding: 2px 5px; min-width: 52px; }
-  .badge.damage .hp-text { font-size: 12.5px; }
-  .badge.damage .hp-gauge { height: 5px; }
-  .status-badges { top: 30px; left: -18px; gap: 2px; }
-  .status-badges .badge { font-size: 11px; padding: 1px 4px; }
-  .attach-type-icon { font-size: 11px; padding: 1px 2px; }
-  .inspect-btn { width: 23px; height: 23px; font-size: 12.5px; opacity: 0.85; }
-  .choice-pill { top: -46px; font-size: 13px; padding: 3px 10px; }
+  .zone.backs .attach-mini:nth-child(2) { transform: translateX(-14px); }
+  .zone.backs .attach-mini:nth-child(3) { transform: translateX(-28px); }
+  .zone.backs .attach-mini:nth-child(4) { transform: translateX(-42px); }
+  .zone.backs .holomem-group.rested .cheer-fan { bottom: -16px; }
+  .zone.backs .holomem-group.rested > .cheer-summary { bottom: -32px; }
+  .cheer-summary  { bottom: -34px; padding: 2px 6px; gap: 4px; }
+  .cheer-summary-item { font-size: 11px; }
+  .badge.damage { top: -21px; right: 0; padding: 2px 5px 3px; min-width: 48px; }
+  .badge.damage .hp-text { font-size: 11px; line-height: 1.15; letter-spacing: 0; }
+  .badge.damage .hp-gauge { height: 4px; }
+  .status-badges { top: 36px; left: -6px; gap: 2px; }
+  .status-badges .badge { font-size: 9.5px; line-height: 1.2; padding: 1px 5px; }
+  .attach-type-icon { font-size: 10.5px; padding: 1px 2px; }
+  .inspect-btn { width: 22px; height: 22px; font-size: 12px; opacity: 0.85; }
+  .choice-pill { top: -44px; font-size: 12.5px; padding: 3px 9px; }
 
   /* 右の固定パネル → 下からのボトムシート */
   #side-panel {
@@ -2361,27 +2446,27 @@ body.choice-bar-open #turn-rights-hud {
   }
   #log { height: 28dvh; }
 
-  /* ===== 上部コンパクトバー（縦画面: 1段目=ホーム/状態/ログ/設定, 2段目=ターン権HUD, 3段目=戻す/相手手札/次へ） ===== */
+  /* ===== 上部コンパクト2段バー（縦画面: 1段目=ホーム/状態/ログ/設定, 2段目=戻す/相手手札/次ステップ） ===== */
   #home-button {
-    top: 5px;
-    left: 6px;
-    width: 36px;
-    height: 36px;
-    font-size: 1.08em;
+    top: 6px;
+    left: 8px;
+    width: 38px;
+    height: 38px;
+    font-size: 1.12em;
   }
   #mobile-status {
     position: absolute;
-    top: 5px;
-    left: 46px;
-    right: 90px;
-    height: 36px;
+    top: 6px;
+    left: 52px;
+    right: 98px;
+    height: 38px;
     z-index: 44;
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 6px;
-    font-size: 12px;
-    line-height: 1.1;
+    gap: 5px;
+    font-size: 12.5px;
+    line-height: 1.15;
     color: #dce3ff;
     background: rgba(12, 14, 34, 0.9);
     border: 1px solid #34386b;
@@ -2392,19 +2477,19 @@ body.choice-bar-open #turn-rights-hud {
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  #mobile-status .ms-turn { font-weight: bold; color: var(--accent); }
-  #mobile-status .ms-player { display: inline-flex; align-items: center; gap: 3px; font-weight: 600; }
-  #mobile-status .ms-fp { font-size: 10px; padding: 0 4px; border-radius: 4px; font-weight: 800; }
+  #mobile-status .ms-turn { font-weight: bold; color: var(--accent); flex-shrink: 0; }
+  #mobile-status .ms-player { display: inline-flex; align-items: center; gap: 3px; font-weight: 600; flex-shrink: 0; }
+  #mobile-status .ms-fp { font-size: 10px; padding: 1px 4px; border-radius: 4px; font-weight: 800; line-height: 1.15; }
   #mobile-status .ms-fp.is-first { background: rgba(140, 88, 12, 0.92); color: #fff3c4; border: 1px solid #ffd454; }
   #mobile-status .ms-fp.is-second { background: rgba(24, 72, 120, 0.92); color: #d8ecff; border: 1px solid #75b8ff; }
-  #mobile-status .ms-pending { color: #ffd98a; font-weight: 700; }
+  #mobile-status .ms-pending { color: #ffd98a; font-weight: 700; flex-shrink: 0; }
 
-  #settings-button { top: 5px; right: 6px; width: 36px; height: 36px; font-size: 1.15em; }
+  #settings-button { top: 6px; right: 8px; width: 38px; height: 38px; font-size: 1.18em; }
   #panel-toggle-button {
     position: absolute;
-    top: 5px; right: 46px;
-    width: 36px; height: 36px;
-    font-size: 1.08em;
+    top: 6px; right: 52px;
+    width: 38px; height: 38px;
+    font-size: 1.12em;
     background: rgba(14, 16, 38, 0.9);
     border: 1px solid #34386b;
     border-radius: 50%;
@@ -2418,63 +2503,46 @@ body.choice-bar-open #turn-rights-hud {
     box-shadow: 0 0 10px rgba(255, 200, 80, 0.55);
   }
 
-  /* ステップバーは #mobile-status に集約、ターン権HUDはコンパクト1行で常時表示 */
+  /* 縦画面では v4.28.1 同様にステップバー・ターン権HUDを非表示にし、縦スペースと大きなカード/ボタンサイズを確保 */
   #step-bar { display: none; }
-  #turn-rights-hud {
-    top: 45px;
-    left: 6px;
-    right: 6px;
-    transform: none;
-    max-width: none;
-    justify-content: center;
-    gap: 3px;
-    padding: 2px 6px;
-    border-radius: 8px;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  #turn-rights-hud::-webkit-scrollbar { display: none; }
-  .rights-group { gap: 2px; flex-shrink: 0; }
-  .rights-sep { font-size: 9px; margin: 0 1px; }
-  .rights-player { font-size: 8.5px; padding: 0 3px; margin-right: 0; }
-  .rights-fp-badge { font-size: 8px; padding: 0 2px; margin-right: 0; }
-  .rights-pill { font-size: 8.5px; padding: 1px 3px; gap: 2px; }
-  .rights-dot { width: 5px; height: 5px; }
-  .rights-used-mark { font-size: 7.5px; }
+  #turn-rights-hud { display: none; }
 
-  /* 3段目: 左=1手戻す / 中央=相手手札 / 右=次へ */
+  /* 2段目: 左=1手戻す / 中央=相手手札 / 右=次ステップ */
   #undo-button {
-    top: 76px;
-    left: 6px;
+    top: 50px;
+    left: 8px;
     right: auto;
-    height: 32px;
-    padding: 0 10px;
-    font-size: 12px;
+    height: 38px;
+    padding: 0 11px;
+    font-size: 12.5px;
+    font-weight: 600;
     z-index: 46;
+    white-space: nowrap;
   }
   #opp-hand {
-    top: 77px;
-    left: 50%;
-    transform: translateX(-50%);
-    max-width: calc(100vw - 188px);
+    top: 55px;
+    left: 108px;
+    right: 126px;
+    transform: none;
+    max-width: none;
     gap: 2px;
     justify-content: center;
     overflow: hidden;
   }
   #opp-hand .mini-back,
   #opp-hand .mini-face {
-    flex: 0 1 21px;
+    flex: 0 1 20px;
     min-width: 10px;
-    width: 21px;
-    height: 30px;
+    width: 20px;
+    height: 28px;
   }
   #mobile-advance {
     position: absolute;
-    top: 76px;
-    right: 6px;
-    height: 32px;
-    padding: 0 12px;
-    font-size: 12.5px;
+    top: 50px;
+    right: 8px;
+    height: 38px;
+    padding: 0 13px;
+    font-size: 13.5px;
     font-weight: bold;
     background: linear-gradient(135deg, #2a4a8f, #4a3a9f);
     border: 1px solid var(--accent);
@@ -2487,7 +2555,7 @@ body.choice-bar-open #turn-rights-hud {
   }
   #mobile-advance[hidden] { display: none; }
 
-  /* 盤面対象選択モード時は 2〜3段目を一時非表示にして #choice-bar に専用スロットを譲る */
+  /* 盤面対象選択モード時は 2段目を一時非表示にして #choice-bar に専用スロットを譲る */
   body.choice-bar-open #turn-rights-hud,
   body.choice-bar-open #opp-hand,
   body.choice-bar-open #undo-button,
@@ -2496,12 +2564,12 @@ body.choice-bar-open #turn-rights-hud {
     pointer-events: none;
   }
   #choice-bar {
-    top: 46px;
-    left: 6px;
-    right: 6px;
+    top: 50px;
+    left: 8px;
+    right: 8px;
     transform: none;
     max-width: none;
-    min-height: 44px;
+    min-height: 40px;
     font-size: 12px;
     padding: 4px 10px;
     gap: 8px;
@@ -2511,11 +2579,11 @@ body.choice-bar-open #turn-rights-hud {
 
   /* 設定パネルは画面幅に収める */
   #settings-panel {
-    top: 48px;
+    top: 50px;
     right: 8px;
     left: 8px;
     width: auto;
-    max-height: calc(100dvh - 60px);
+    max-height: calc(100dvh - 62px);
   }
 
   /* 手札: セーフエリア考慮・横スクロール共存（少ない時は中央、溢れたら左端からスクロール） */
@@ -2526,9 +2594,9 @@ body.choice-bar-open #turn-rights-hud {
     max-width: 100%;
     width: 100%;
     justify-content: center;
-    gap: 6px;
+    gap: 5px;
     bottom: calc(env(safe-area-inset-bottom, 0px) + 4px);
-    padding: 4px 8px 6px;
+    padding: 4px 8px 8px;
     overflow-x: auto;
     overflow-y: hidden;
     -webkit-overflow-scrolling: touch;
@@ -2544,10 +2612,25 @@ body.choice-bar-open #turn-rights-hud {
   #hand .act-tag { font-size: 9px; padding: 1px 5px; bottom: 0; }
   #hand-owner {
     transform: translateX(-50%);
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 4px + var(--mobile-hand-h) + 18px);
-    font-size: 11.5px;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + var(--mobile-hand-h) + 22px);
+    font-size: 12px;
     padding: 2px 12px;
+    line-height: 1.3;
   }
+
+  /* PWA更新トースト: モバイルでは手札に被らない上部コンパクト帯に配置 */
+  #update-banner {
+    top: 94px;
+    bottom: auto;
+    left: 50%;
+    transform: translateX(-50%);
+    border-radius: 999px;
+    padding: 3px 6px 3px 10px;
+    font-size: 11.5px;
+    gap: 6px;
+    max-width: calc(100vw - 16px);
+  }
+  #update-banner-reload { padding: 3px 2px; font-size: 11.5px; }
 
   /* トースト・カットイン・オーバーレイ */
   #step-toast,
@@ -2555,7 +2638,7 @@ body.choice-bar-open #turn-rights-hud {
   #reveal-overlay,
   #turn-toast { left: 50%; }
   #step-toast {
-    top: 114px;
+    top: 96px;
     left: 50%;
     transform: translateX(-50%);
     max-width: 88vw;
@@ -2573,7 +2656,7 @@ body.choice-bar-open #turn-rights-hud {
   #turn-toast.start-banner { font-size: 0.96em; padding: 10px 14px; }
   #effect-cutin-lane,
   #game-screen #effect-cutin-lane {
-    top: 114px;
+    top: 94px;
     left: 8px;
     width: min(228px, 62vw);
     gap: 5px;
@@ -2698,11 +2781,11 @@ body.choice-bar-open #turn-rights-hud {
   #card-preview { display: none !important; }
 }
 
-/* 小型スマホ縦画面（iPhone SE 375x667 等）: 手札を少し詰めて盤面を大きく確保 */
+/* 小型スマホ縦画面（iPhone SE 375x667 / Safariバー表示 390x664 等）: 手札を見切れさせず盤面を大きく確保 */
 @media (max-width: 768px) and (max-height: 700px) and (orientation: portrait) {
   :root {
-    --mobile-hand-w: 58px;
-    --mobile-hand-h: 81px;
+    --mobile-hand-w: 62px;
+    --mobile-hand-h: 87px;
   }
 }
 
@@ -2736,14 +2819,29 @@ body.choice-bar-open #turn-rights-hud {
     padding: 0 7px;
   }
   #turn-rights-hud {
+    display: flex;
     top: 4px;
     left: 206px;
     right: 224px;
     height: 32px;
     align-items: center;
+    justify-content: center;
+    max-width: none;
+    transform: none;
+    gap: 3px;
     border-radius: 10px;
     padding: 0 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
+  #turn-rights-hud::-webkit-scrollbar { display: none; }
+  .rights-group { gap: 2px; flex-shrink: 0; }
+  .rights-sep { font-size: 9px; margin: 0 1px; }
+  .rights-player { font-size: 8.5px; padding: 0 3px; margin-right: 0; }
+  .rights-fp-badge { font-size: 8px; padding: 0 2px; margin-right: 0; }
+  .rights-pill { font-size: 8.5px; padding: 1px 3px; gap: 2px; }
+  .rights-dot { width: 5px; height: 5px; }
+  .rights-used-mark { font-size: 7.5px; }
   #undo-button {
     top: 4px;
     left: auto;
@@ -2764,6 +2862,8 @@ body.choice-bar-open #turn-rights-hud {
   #opp-hand {
     top: 39px;
     left: 50%;
+    right: auto;
+    transform: translateX(-50%);
     max-width: 240px;
   }
   #opp-hand .mini-back,
@@ -2773,6 +2873,7 @@ body.choice-bar-open #turn-rights-hud {
     flex: 0 1 18px;
   }
   #choice-bar { top: 40px; left: 8px; right: 8px; min-height: 36px; }
+  #update-banner { top: 42px; bottom: auto; }
   #effect-cutin-lane,
   #game-screen #effect-cutin-lane { top: 42px; left: 8px; width: min(210px, 34vw); }
   body.choice-bar-open #game-screen #effect-cutin-lane,
@@ -2781,6 +2882,7 @@ body.choice-bar-open #turn-rights-hud {
   #turn-toast { top: 46%; width: min(60vw, 380px); }
 
   /* 横画面ワイドテーブル（1080x620） */
+  .scene { perspective-origin: 50% 42%; }
   .table {
     width: 1080px;
     height: 620px;
@@ -3171,7 +3273,7 @@ body.preview-left #effect-cutin-lane { opacity: 0.12; }
   font-size: 11px;
   font-weight: 800;
   font-style: italic;
-  font-family: Georgia, serif;
+  font-family: inherit;
   line-height: 1;
   display: flex;
   align-items: center;

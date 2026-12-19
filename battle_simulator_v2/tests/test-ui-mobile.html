@@ -74,6 +74,15 @@
       return false;
     }
 
+    function extractRotateXDeg(transformStr) {
+      if (!transformStr || transformStr === 'none') return 0;
+      const m3 = transformStr.match(/matrix3d\(([^)]+)\)/);
+      if (!m3) return 0;
+      const v = m3[1].split(',').map(Number);
+      // Column-major matrix3d for rotateX(θ) * scale(s): m[5] = s*cos(θ), m[6] = s*sin(θ)
+      return Math.atan2(v[6], v[5]) * 180 / Math.PI;
+    }
+
     function createIframe(url, width, height) {
       const stage = document.getElementById('stage');
       const frame = document.createElement('iframe');
@@ -146,13 +155,70 @@
 
         const table = boxes['.table'];
         assert(table, `${width}x${height} .table must be visible`);
-        assert(table.left >= -1 && table.right <= width + 1, `${width}x${height} .table X clipped: ${rectStr(table)}`);
+        assert(table.left >= -0.5 && table.right <= width + 0.5, `${width}x${height} .table X clipped: ${rectStr(table)}`);
         assert(table.top >= 0 && table.bottom <= height + 1, `${width}x${height} .table Y clipped: ${rectStr(table)}`);
 
-        // Verify Turn-Rights HUD is visible with 5 pills x 2 players on mobile!
-        assert(boxes['turn-rights-hud'], `${width}x${height} #turn-rights-hud must be visible on mobile`);
-        assert(doc.querySelectorAll('#turn-rights-hud .rights-group').length === 2, `${width}x${height} #turn-rights-hud must show 2 groups`);
-        assert(doc.querySelectorAll('#turn-rights-hud .rights-pill').length === 10, `${width}x${height} #turn-rights-hud must show 10 pills`);
+        const isLand = height <= 500 && width > height;
+        if (isLand) {
+          // Landscape keeps compact 1-row Turn-Rights HUD
+          assert(boxes['turn-rights-hud'], `${width}x${height} #turn-rights-hud must be visible on landscape`);
+          assert(doc.querySelectorAll('#turn-rights-hud .rights-group').length === 2, `${width}x${height} #turn-rights-hud must show 2 groups`);
+          assert(doc.querySelectorAll('#turn-rights-hud .rights-pill').length === 10, `${width}x${height} #turn-rights-hud must show 10 pills`);
+        } else {
+          // Portrait hides #turn-rights-hud to preserve v4.28.1's large card/button sizes & vertical balance
+          assert(!boxes['turn-rights-hud'], `${width}x${height} #turn-rights-hud must be hidden on portrait mobile`);
+          // Verify restored v4.28.1 3D perspective: 1400px, perspective-origin Y 38%, table rotateX(34deg)
+          const sceneEl = doc.querySelector('.scene');
+          const sceneStyle = win.getComputedStyle(sceneEl);
+          const sceneRect = sceneEl.getBoundingClientRect();
+          assert(sceneStyle.perspective === '1400px', `${width}x${height} .scene perspective must be 1400px, got ${sceneStyle.perspective}`);
+          const poParts = sceneStyle.perspectiveOrigin.split(/\s+/).map(parseFloat);
+          const poYRatio = poParts[1] / sceneRect.height;
+          assert(Math.abs(poYRatio - 0.38) < 0.02, `${width}x${height} .scene perspective-origin Y ratio must be ~0.38, got ${poYRatio.toFixed(3)} (${sceneStyle.perspectiveOrigin} / ${sceneRect.height})`);
+          const tableTf = win.getComputedStyle(doc.querySelector('.table')).transform;
+          assert(tableTf.startsWith('matrix3d('), `${width}x${height} .table must use 3D matrix3d transform, got ${tableTf}`);
+          const rotX = extractRotateXDeg(tableTf);
+          assert(Math.abs(rotX - 34) < 1.0, `${width}x${height} .table rotateX must be ~34deg, got ${rotX.toFixed(2)}deg (${tableTf})`);
+          // Verify foreground (player) upright back card is rendered clearly wider than background (opponent) upright back card via 3D perspective
+          const pUprightBack = doc.querySelector('#side-player .zone.backs .holomem-group:not(.rested)');
+          const oUprightBack = doc.querySelector('#side-opponent .zone.backs .holomem-group:not(.rested)');
+          assert(pUprightBack && oUprightBack, `${width}x${height} missing upright back card for 3D depth comparison`);
+          const pBackW = pUprightBack.getBoundingClientRect().width;
+          const oBackW = oUprightBack.getBoundingClientRect().width;
+          assert(pBackW > oBackW * 1.08, `${width}x${height} foreground card (${pBackW.toFixed(2)}px) must be clearly wider (>1.08x) than background card (${oBackW.toFixed(2)}px) due to 3D perspective`);
+          // Verify player back cheer-summary pills stay inside .table frame
+          for (const pill of doc.querySelectorAll('#side-player .zone.backs .cheer-summary')) {
+            const pr = pill.getBoundingClientRect();
+            assert(pr.bottom <= table.bottom + 1, `${width}x${height} back cheer pill spills below table bottom: pill=${pr.bottom.toFixed(1)} table=${table.bottom.toFixed(1)}`);
+          }
+          // Verify big comfortable upper action buttons & single-line status bar
+          assert(boxes['mobile-advance'] && boxes['mobile-advance'].height >= 36, `${width}x${height} #mobile-advance height must be >=36px, got ${boxes['mobile-advance']?.height}`);
+          assert(doc.getElementById('mobile-advance').textContent.includes('次ステップ'), `${width}x${height} portrait #mobile-advance should show 次ステップ`);
+          if (boxes['undo-button']) {
+            assert(boxes['undo-button'].height >= 36, `${width}x${height} #undo-button height must be >=36px, got ${boxes['undo-button'].height}`);
+          }
+          assert(boxes['mobile-status'] && boxes['mobile-status'].height <= 40, `${width}x${height} #mobile-status must stay single-line compact`);
+          // Verify hand cards fit completely inside short iOS Safari heights (no bottom clipping)
+          const handCards = [...doc.querySelectorAll('#hand .card')];
+          assert(handCards.length > 0, `${width}x${height} expected hand cards`);
+          for (const hc of handCards) {
+            const hr = hc.getBoundingClientRect();
+            assert(hr.bottom <= height + 0.5, `${width}x${height} hand card clipped at bottom: ${rectStr(hr)}`);
+          }
+          // Verify restored v4.28.1-scale large rendered cards on board
+          const minCardW = width >= 420 ? 48 : (width >= 385 ? 44 : (width >= 370 ? 42 : 40));
+          assert(pBackW >= minCardW, `${width}x${height} rendered foreground board card width (${pBackW.toFixed(1)}px) too small (expected >=${minCardW}px)`);
+        }
+
+        // Verify iOS digit-baseline & text-size-adjust safeguards
+        const bodyStyle = win.getComputedStyle(doc.body);
+        assert(!/Apple Color Emoji|Georgia|(?<!sans-)\bserif\b/i.test(bodyStyle.fontFamily), `${width}x${height} body font-family must not hit Apple Color Emoji or serif: ${bodyStyle.fontFamily}`);
+        assert(bodyStyle.fontFamily.includes('-apple-system') && bodyStyle.fontFamily.includes('Hiragino Sans'), `${width}x${height} body font-family missing iOS sans-serif fallbacks: ${bodyStyle.fontFamily}`);
+        assert(bodyStyle.fontVariantNumeric.includes('lining-nums') && bodyStyle.fontVariantNumeric.includes('tabular-nums'), `${width}x${height} body must set lining-nums tabular-nums, got ${bodyStyle.fontVariantNumeric}`);
+        for (const pill of doc.querySelectorAll('.cheer-summary, .cheer-summary-item')) {
+          const ps = win.getComputedStyle(pill);
+          assert(ps.whiteSpace === 'nowrap' && ps.flexWrap === 'nowrap', `${width}x${height} cheer summary must stay nowrap: whiteSpace=${ps.whiteSpace} flexWrap=${ps.flexWrap}`);
+        }
 
         // Verify non-overlap across all visible chrome elements and board
         const keys = Object.keys(boxes).filter((k) => boxes[k]);
@@ -165,7 +231,7 @@
           }
         }
 
-        // Verify 5 back holomems without neighbor overlap
+        // Verify 5 back holomems AND their HP pills without neighbor overlap
         for (const sideSel of ['#side-player', '#side-opponent']) {
           const backs = [...doc.querySelectorAll(`${sideSel} .zone.backs .holomem-group`)];
           assert(backs.length === 5, `${width}x${height} expected 5 backs in ${sideSel}, got ${backs.length}`);
@@ -174,6 +240,26 @@
             const r2 = backs[i + 1].getBoundingClientRect();
             assert(!rectsOverlap(r1, r2, 1), `${width}x${height} ${sideSel} back[${i}] overlaps back[${i + 1}]: ${rectStr(r1)} vs ${rectStr(r2)}`);
           }
+          const hpPills = backs.map((b) => b.querySelector('.badge.damage')).filter(Boolean);
+          for (let i = 0; i < hpPills.length - 1; i++) {
+            const h1 = hpPills[i].getBoundingClientRect();
+            const h2 = hpPills[i + 1].getBoundingClientRect();
+            assert(!rectsOverlap(h1, h2, 0.5), `${width}x${height} ${sideSel} back HP pill[${i}] overlaps pill[${i + 1}]: ${rectStr(h1)} vs ${rectStr(h2)}`);
+          }
+        }
+
+        // On 430x720 also verify #update-banner does not cover #hand or #hand-owner and closes with X
+        if (width === 430 && height === 720) {
+          const banner = doc.getElementById('update-banner');
+          banner.hidden = false;
+          await sleep(40);
+          const br = banner.getBoundingClientRect();
+          assert(br.width > 0 && br.height > 0, '430x720 #update-banner must be visible when unhidden');
+          assert(!rectsOverlap(br, boxes['hand'], 1), `430x720 #update-banner overlaps #hand: ${rectStr(br)} vs ${rectStr(boxes['hand'])}`);
+          assert(!rectsOverlap(br, boxes['hand-owner'], 1), `430x720 #update-banner overlaps #hand-owner: ${rectStr(br)} vs ${rectStr(boxes['hand-owner'])}`);
+          doc.getElementById('update-banner-close').click();
+          await sleep(20);
+          assert(banner.hidden === true, '430x720 #update-banner close button must hide banner');
         }
 
         // Verify opponent side stays 180deg upside-down
@@ -197,11 +283,13 @@
     }
 
     async function run() {
-      // 1. Portrait & Landscape mobile board non-overlap checks
-      await test('390x844 mobile portrait board non-overlap, turn-rights HUD, 180deg opponent', () => checkMobileBoardViewport(390, 844));
-      await test('375x667 compact portrait board non-overlap, turn-rights HUD, 180deg opponent', () => checkMobileBoardViewport(375, 667));
-      await test('360x800 android portrait board non-overlap, turn-rights HUD, 180deg opponent', () => checkMobileBoardViewport(360, 800));
-      await test('844x390 mobile landscape board single-row bar & non-overlap', () => checkMobileBoardViewport(844, 390));
+      // 1. Portrait (incl. iOS Safari toolbar heights) & Landscape mobile board checks
+      await test('430x720 iPhone Safari bars: restored big cards, hand unclipped, HP pills non-overlap, update toast safe', () => checkMobileBoardViewport(430, 720));
+      await test('390x664 iPhone 13/14 Safari bars: restored big cards, hand unclipped, HP pills non-overlap', () => checkMobileBoardViewport(390, 664));
+      await test('390x844 mobile portrait board non-overlap, restored scale, 180deg opponent', () => checkMobileBoardViewport(390, 844));
+      await test('375x667 compact portrait board non-overlap, hand unclipped, 180deg opponent', () => checkMobileBoardViewport(375, 667));
+      await test('360x800 android portrait board non-overlap, restored scale, 180deg opponent', () => checkMobileBoardViewport(360, 800));
+      await test('844x390 mobile landscape board single-row bar, turn-rights HUD & non-overlap', () => checkMobileBoardViewport(844, 390));
 
       // 2. Setup screen 390x844: home button clearance + 16px inputs (iOS zoom guard)
       await test('390x844 setup screen home clearance & >=16px select/input fonts', async () => {
@@ -364,15 +452,21 @@
         }
       });
 
-      // 6. Version & CSS touch-callout contracts
-      await test('contracts: v4.28.2 across sw-version/sw.js/html and touch-callout suppressed', async () => {
+      // 6. Version & CSS iOS/touch contracts
+      await test('contracts: v4.28.4 across sw-version/sw.js/html, iOS font/100dvh/text-size-adjust & touch-callout', async () => {
         const swv = await (await fetch('sw-version.js')).text();
         const sw = await (await fetch('sw.js')).text();
         const htmlSrc = await (await fetch('battle_simulator_v2.html')).text();
         const cssSrc = await (await fetch('battle_simulator_v2/css/board.css')).text();
-        assert(swv.includes('const APP_VERSION = "4.28.2";'), 'sw-version.js must be 4.28.2');
-        assert(sw.split('\n')[1].includes('Version: 4.28.2'), 'sw.js line 2 must be 4.28.2');
-        assert(htmlSrc.includes('v4.28.2'), 'battle_simulator_v2.html must display v4.28.2');
+        assert(swv.includes('const APP_VERSION = "4.28.4";'), 'sw-version.js must be 4.28.4');
+        assert(sw.split('\n')[1].includes('Version: 4.28.4'), 'sw.js line 2 must be 4.28.4');
+        assert(htmlSrc.includes('v4.28.4'), 'battle_simulator_v2.html must display v4.28.4');
+        assert(cssSrc.includes('-webkit-text-size-adjust: 100%'), 'board.css must set -webkit-text-size-adjust: 100%');
+        assert(cssSrc.includes('text-size-adjust: 100%'), 'board.css must set text-size-adjust: 100%');
+        assert(cssSrc.includes('height: 100dvh;'), 'board.css must set height: 100dvh on html/body');
+        assert(cssSrc.includes('lining-nums tabular-nums'), 'board.css must apply lining-nums tabular-nums');
+        assert(!/font-family:[^;]*Apple Color Emoji/i.test(cssSrc), 'board.css must not put Apple Color Emoji in font-family');
+        assert(!/font-family:[^;]*Georgia/i.test(cssSrc), 'board.css must not use Georgia serif font');
         assert(cssSrc.includes('-webkit-touch-callout: none'), 'board.css must suppress OS touch callout');
         assert(cssSrc.includes('(max-height: 500px) and (orientation: landscape)'), 'board.css must handle short landscape mobile');
       });
