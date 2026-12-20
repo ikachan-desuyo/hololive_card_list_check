@@ -319,7 +319,7 @@ async function initSetupScreen() {
       });
     });
   }
-  document.getElementById('start-button').addEventListener('click', () => startGame());
+  document.getElementById('start-button').addEventListener('click', () => startGame({ fromSetupModal: true }));
 
   // デッキ選択画面のCPU設定（設定パネルと同じ settings.aiPlayers を読み書き＝自動的に同期）
   document.getElementById('setup-ai-buttons').addEventListener('click', (e) => {
@@ -354,6 +354,7 @@ async function initSetupScreen() {
  *   - key1/key2 … デッキ名から解決（登録デッキ）。map が無い時のフォールバック＋表示名
  *   - seed/first … シードと先攻
  *   - isReplay … 再生用フラグ（前回デッキの保存・ビルド更新リロードをスキップ）
+ *   - fromSetupModal … デッキ選択画面の「ゲーム開始」経由（setupFirstPlayer==='random' 時に先攻決定モーダルを重複表示せず自動で 'random' 解決）
  */
 async function startGame(opts = {}) {
   const errBox = document.getElementById('setup-error');
@@ -442,7 +443,20 @@ async function startGame(opts = {}) {
     clearClickSelection();
     closeChooser();
     updateModeUI(); // モード（ソロ/観戦再生/オンライン）に応じて設定UIを出し分ける
-    engine.start();
+    const autoResolveFirst = Boolean(opts.fromSetupModal && opts.first == null && setupFirstPlayer === 'random');
+    if (autoResolveFirst) {
+      // デッキ選択画面で既に「ランダム」を選んでいるため、start() 中の暫定描画で先攻決定モーダルが一瞬出ないようにして即 'random' 適用する
+      engine.onChange = () => {};
+      engine.start();
+      engine.onChange = render;
+      if (engine.state.pending?.type === 'chooseFirstPlayer') {
+        engine.apply('random');
+      } else {
+        render();
+      }
+    } else {
+      engine.start();
+    }
     updateBoardScale();
     // 詳細ログ用: 各プレイヤーが「人間 / CPU(難易度・探索方式)」のどれかを記録
     for (let i = 0; i < 2; i++) {

@@ -5,8 +5,8 @@
 //   - PAGE_VERSIONS は APP_VERSION から自動生成（手書きしない）
 //   ※ sw.js 本体のバージョンコメントも合わせて更新するとSW更新検知が最速（sw.js のバイト差分）
 
-const APP_VERSION = "4.29.2";
-const VERSION_DESCRIPTION = "PC版バトルシミュレーターv2 UI最適化（相手手札下詰め・左上プレビュー固定・バック中央寄せ）（2026-12-20）";
+const APP_VERSION = "4.29.3";
+const VERSION_DESCRIPTION = "バトルシミュレーターv2 先攻・後攻の二重選択を解消（デッキ選択画面でランダム選択時は自動決定して引き直しへ進む）（2026-12-20）";
 
 // ✅ 対象ページ一覧（バージョンは APP_VERSION に統一＝単一ソース。手書きの個別バージョンは持たない）
 const VERSIONED_PAGES = [

@@ -352,14 +352,14 @@
         }
       });
 
-      // 4. Static contract checks: no window.confirm, no log slice(-60), version 4.29.2
-      await test('contracts: sw-version/sw.js 4.29.2, no confirm(), no slice(-60), no opponent upright toggle', async () => {
+      // 4. Static contract checks: no window.confirm, no log slice(-60), version 4.29.3
+      await test('contracts: sw-version/sw.js 4.29.3, no confirm(), no slice(-60), no opponent upright toggle', async () => {
         const swv = await (await fetch('sw-version.js')).text();
         const sw = await (await fetch('sw.js')).text();
         const appSrc = await (await fetch('battle_simulator_v2/ui/app.js')).text();
         const htmlSrc = await (await fetch('battle_simulator_v2.html')).text();
-        assert(swv.includes('const APP_VERSION = "4.29.2";'), 'sw-version.js must be 4.29.2');
-        assert(sw.split('\n')[1].includes('Version: 4.29.2'), `sw.js line 2 must be Version: 4.29.2, got: ${sw.split('\n')[1]}`);
+        assert(swv.includes('const APP_VERSION = "4.29.3";'), 'sw-version.js must be 4.29.3');
+        assert(sw.split('\n')[1].includes('Version: 4.29.3'), `sw.js line 2 must be Version: 4.29.3, got: ${sw.split('\n')[1]}`);
         assert(!/\bconfirm\(/.test(appSrc), 'app.js must not use native window.confirm()');
         assert(!appSrc.includes('slice(-60)'), 'app.js must not truncate logs to last 60 lines');
         assert(!htmlSrc.includes('正位置トグル') && !appSrc.includes('oppUpright'), 'must not add opponent upright toggle');
@@ -412,6 +412,58 @@
           }
         });
       }
+
+      // 6. Regression: clicking #start-button with default 'random' skips 2nd chooseFirstPlayer modal and advances straight to redraw
+      await test('regression: setup #start-button with default random skips duplicate chooseFirstPlayer modal', async () => {
+        const orig = localStorage.getItem('bsv2_settings');
+        localStorage.setItem('bsv2_settings', JSON.stringify({ aiPlayers: [false, false], stepSpeed: 'fast' }));
+        const h = createIframe('battle_simulator_v2.html', 1366, 768);
+        let titleObserver = null;
+        try {
+          await waitFor(() => {
+            const d = h.doc();
+            const s1 = d?.getElementById('deck-p1');
+            const s2 = d?.getElementById('deck-p2');
+            return s1 && s2 && [...s1.options].some((o) => o.value) && [...s2.options].some((o) => o.value)
+              && h.logs.some((l) => l.includes('初期化完了'));
+          }, 25000, 'setup screen ready');
+          const doc = h.doc();
+          for (const id of ['deck-p1', 'deck-p2']) {
+            const sel = doc.getElementById(id);
+            if (!sel.value) {
+              const real = [...sel.options].find((o) => o.value);
+              if (real) sel.value = real.value;
+            }
+          }
+          doc.getElementById('seed-input').value = '42';
+          const activeFpBtn = doc.querySelector('#setup-first-player-buttons button.active');
+          assert(activeFpBtn?.dataset.firstPlayer === 'random', `default first-player button must be random, got: ${activeFpBtn?.dataset.firstPlayer}`);
+
+          const seenTitles = [];
+          const titleEl = doc.getElementById('pregame-title');
+          titleObserver = new (h.win().MutationObserver)(() => seenTitles.push(titleEl.textContent || ''));
+          titleObserver.observe(titleEl, { childList: true, characterData: true, subtree: true });
+
+          doc.getElementById('start-button').click();
+          await waitFor(() => doc.querySelector('#game-screen.active') && doc.querySelector('#pregame-modal.active'), 20000, 'game started & pregame modal active');
+          const content = doc.getElementById('pregame-content');
+          assert(content.classList.contains('is-mulligan'), `expected redraw (is-mulligan) modal directly, got title="${titleEl.textContent}"`);
+          assert(!(titleEl.textContent || '').includes('先攻・後攻を決める'), `duplicate chooseFirstPlayer modal shown: ${titleEl.textContent}`);
+          assert((titleEl.textContent || '').includes('最初の手札'), `expected mulligan title, got: ${titleEl.textContent}`);
+          assert(!seenTitles.some((t) => t.includes('先攻・後攻を決める')), `chooseFirstPlayer modal flashed transiently: ${seenTitles.join(' | ')}`);
+          assert(doc.querySelectorAll('.pregame-hand .pregame-card').length === 7, 'expected 7 mulligan cards');
+          const ownerText = doc.getElementById('hand-owner')?.textContent || '';
+          assert(ownerText.includes('【先攻】') || ownerText.includes('【後攻】'), `firstPlayer badge missing in #hand-owner: ${ownerText}`);
+          const logText = doc.getElementById('log')?.textContent || '';
+          assert(/先攻:\s*プレイヤー[12]（ランダム）/.test(logText), `expected random first-player log entry, got: ${logText}`);
+          assert(h.errors.length === 0, `errors: ${h.errors.join(' | ')}`);
+        } finally {
+          titleObserver?.disconnect();
+          h.cleanup();
+          if (orig == null) localStorage.removeItem('bsv2_settings');
+          else localStorage.setItem('bsv2_settings', orig);
+        }
+      });
 
       const out = document.getElementById('out');
       if (failed === 0) {
