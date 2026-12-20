@@ -140,12 +140,25 @@ export function advanceSetup(engine) {
     if (!item) return;
     switch (item.kind) {
       case 'chooseFirstPlayer': {
+        const chooserIdx = engine.rng() < 0.5 ? 0 : 1;
+        const otherIdx = 1 - chooserIdx;
+        engine.log(`🎲 先攻・後攻の選択権: ${s.players[chooserIdx].name}（ランダム抽選）`);
         s.pending = {
-          type: 'chooseFirstPlayer', player: null,
+          type: 'chooseFirstPlayer',
+          player: chooserIdx,
           options: [
-            { id: 'random', label: '🎲 ランダムで決める' },
-            { id: 'first_0', label: `${s.players[0].name} が先攻`, value: 0 },
-            { id: 'first_1', label: `${s.players[1].name} が先攻`, value: 1 },
+            {
+              id: chooserIdx === 0 ? 'first_0' : 'first_1',
+              label: `⚡ 先攻を選ぶ（${s.players[chooserIdx].name} 先攻）`,
+              value: chooserIdx,
+              role: 'first',
+            },
+            {
+              id: chooserIdx === 0 ? 'first_1' : 'first_0',
+              label: `🛡️ 後攻を選ぶ（${s.players[otherIdx].name} 先攻）`,
+              value: otherIdx,
+              role: 'second',
+            },
           ],
         };
         break;
@@ -325,9 +338,19 @@ export function executeSetupAction(engine, pending, action) {
   const s = engine.state;
   switch (pending.type) {
     case 'chooseFirstPlayer': {
-      const first = action.id === 'random' ? (engine.rng() < 0.5 ? 0 : 1) : action.value;
+      const first = action.id === 'random'
+        ? (engine.rng() < 0.5 ? 0 : 1)
+        : (action.value != null ? action.value : (action.id === 'first_0' ? 0 : 1));
       s.firstPlayer = first;
-      engine.log(`先攻: ${s.players[first].name}${action.id === 'random' ? '（ランダム）' : '（指定）'}`);
+      const chooser = pending.player;
+      if (action.id === 'random') {
+        engine.log(`先攻: ${s.players[first].name}（ランダム）`);
+      } else if (chooser != null) {
+        const pickedRole = first === chooser ? '先攻' : '後攻';
+        engine.log(`🎲 ${s.players[chooser].name} が【${pickedRole}】を選択 → 先攻: ${s.players[first].name}`);
+      } else {
+        engine.log(`先攻: ${s.players[first].name}（指定）`);
+      }
       engine._setupQueue = buildSetupQueue(first);
       advanceSetup(engine);
       return true;

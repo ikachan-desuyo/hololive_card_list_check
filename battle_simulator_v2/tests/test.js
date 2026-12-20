@@ -23,6 +23,7 @@ import { LookaheadAI } from '../core/ai/lookahead.js';
 import { analyzeDeckFirepower } from '../core/ai/firepower.js';
 import { createRng } from '../core/rng.js';
 import { runPhase3BTests } from './test-phase3b.js';
+import { buildReplayFromEngine } from '../ui/replays.js';
 
 const results = [];
 
@@ -387,20 +388,37 @@ export async function runTests() {
     assertEq(e.state.turnPlayer, 0);
   });
 
-  test('先攻決定: firstPlayer未指定なら最初の決定ポイントが chooseFirstPlayer（手動指定）', () => {
+  test('先攻決定: firstPlayer未指定なら最初の決定ポイントが chooseFirstPlayer（ランダム抽選勝者・2択・手動指定）', () => {
     const d0 = lib.buildGameDeck(deckMap);
     const d1 = lib.buildGameDeck(deckMap);
     const e = new Engine({ decks: [d0, d1], seed: 42 }); // firstPlayer 未指定
     e.start();
     assertEq(e.state.pending.type, 'chooseFirstPlayer', '先攻決定が最初の決定ポイントになっていない');
     assertEq(e.state.firstPlayer, null, '先攻決定前に firstPlayer が確定している');
+    const chooser = e.state.pending.player;
+    assert(chooser === 0 || chooser === 1, `選択権勝者が 0/1 でない: ${chooser}`);
+    assertEq(e.state.pending.options.length, 2, '選択肢は先攻/後攻の2択であるべき');
+    assert(e.state.pending.options.some((o) => o.id === 'first_0') && e.state.pending.options.some((o) => o.id === 'first_1'), 'first_0 / first_1 が両方含まれている');
+    assert(!e.state.pending.options.some((o) => o.id === 'random'), '選択肢に random ボタンは含めない');
+    assert(e.state.logs.some((l) => l.includes('先攻・後攻の選択権') && l.includes('ランダム抽選')), 'ランダム抽選ログが記録されていない');
+    // 同じ seed は常に同じ chooserIdx を出す（決定論）、複数 seed で 0 と 1 の両方が出る
+    const eSame = new Engine({ decks: [lib.buildGameDeck(deckMap), lib.buildGameDeck(deckMap)], seed: 42 });
+    eSame.start();
+    assertEq(eSame.state.pending.player, chooser, '同一シードで選択権勝者が一致しない');
+    const seenChoosers = new Set();
+    for (let sd = 1; sd <= 20; sd++) {
+      const es = new Engine({ decks: [lib.buildGameDeck(deckMap), lib.buildGameDeck(deckMap)], seed: sd });
+      es.start();
+      seenChoosers.add(es.state.pending.player);
+    }
+    assert(seenChoosers.has(0) && seenChoosers.has(1), `複数シードで0/1の両方が出るべき: ${[...seenChoosers]}`);
     e.apply('first_1'); // プレイヤー2(index1)を先攻に指定
     assertEq(e.state.firstPlayer, 1, '手動指定した先攻(1)が反映されていない');
     assertEq(e.state.pending.type, 'redraw', '先攻決定後に引き直しへ進んでいない');
     assertEq(e.state.pending.player, 1, '引き直しの順が先攻(1)から始まっていない');
   });
 
-  test('先攻決定: ランダム選択は有効な先攻を確定する', () => {
+  test('先攻決定: 後方互換 random 適用も有効な先攻を確定する', () => {
     const d0 = lib.buildGameDeck(deckMap);
     const d1 = lib.buildGameDeck(deckMap);
     const e = new Engine({ decks: [d0, d1], seed: 42 });
@@ -408,6 +426,47 @@ export async function runTests() {
     e.apply('random');
     assert(e.state.firstPlayer === 0 || e.state.firstPlayer === 1, 'ランダムで先攻が確定していない');
     assertEq(e.state.pending.type, 'redraw', 'ランダム決定後に引き直しへ進んでいない');
+  });
+
+  test('先攻決定: AIスコア評価（既定は先攻優先、後攻1TコラボDebutが多いデッキでは後攻も選択）', () => {
+    const e = new Engine({ decks: [lib.buildGameDeck(deckMap), lib.buildGameDeck(deckMap)], seed: 42 });
+    e.start();
+    const chooser = e.state.pending.player;
+    const myOptId = chooser === 0 ? 'first_0' : 'first_1';
+    const oppOptId = chooser === 0 ? 'first_1' : 'first_0';
+    // 後攻1TコラボDebutを除外した通常デッキ -> 先攻優位
+    e.state.players[chooser].hand = [];
+    e.state.players[chooser].deck = [];
+    const baseScores = scoreOptions(e, chooser, e.state.pending);
+    assert(baseScores[myOptId] > baseScores[oppOptId], `既定は先攻優先であるべき: ${JSON.stringify(baseScores)}`);
+    // 後攻1TコラボDebutが多数あるデッキ＋手札 -> 後攻優先
+    const secondDebut = {
+      kind: CardKind.HOLOMEN, bloomLevel: 'Debut', name: '後攻テスト', hp: 100,
+      keywords: [{ subtype: 'コラボエフェクト', name: 'テスト', text: '自分が後攻で最初のターンなら、1枚引く。' }],
+    };
+    e.state.players[chooser].hand = [secondDebut, secondDebut];
+    e.state.players[chooser].deck = [secondDebut, secondDebut, secondDebut, secondDebut];
+    const secScores = scoreOptions(e, chooser, e.state.pending);
+    assert(secScores[oppOptId] > secScores[myOptId], `後攻1TコラボDebutが多い時は後攻優先であるべき: ${JSON.stringify(secScores)}`);
+  });
+
+  test('先攻決定: リプレイ保存/再構築で RNG 消費回数と手札が1枚もズレない', () => {
+    const e = new Engine({ decks: [lib.buildGameDeck(deckMap), lib.buildGameDeck(deckMap)], seed: 123 });
+    e.start();
+    const firstOpt = e.state.pending.options[0].id;
+    e.apply(firstOpt);
+    e.apply('no');
+    e.apply('no');
+    const rec = buildReplayFromEngine(e, 'P1', 'P2', 123, deckMap, deckMap);
+    assertEq(rec.first, null, '新形式リプレイは RNG ズレ防止のため first=null で保存されるべき');
+    assertEq(rec.applied[0], firstOpt, 'applied[0] が選択結果であるべき');
+    const re = new Engine({ decks: [lib.buildGameDeck(deckMap), lib.buildGameDeck(deckMap)], seed: rec.seed, firstPlayer: rec.first });
+    re.start();
+    for (const id of rec.applied) re.apply(id);
+    assertEq(JSON.stringify(re.state.players[0].hand.map((c) => c.uid)), JSON.stringify(e.state.players[0].hand.map((c) => c.uid)), 'P1手札UID完全一致');
+    assertEq(JSON.stringify(re.state.players[1].hand.map((c) => c.uid)), JSON.stringify(e.state.players[1].hand.map((c) => c.uid)), 'P2手札UID完全一致');
+    assertEq(JSON.stringify(re.state.players[0].deck.map((c) => c.uid)), JSON.stringify(e.state.players[0].deck.map((c) => c.uid)), 'P1山札UID完全一致');
+    assertEq(re.state.firstPlayer, e.state.firstPlayer, '先攻プレイヤー一致');
   });
 
   test('先攻決定: firstPlayer指定時は chooseFirstPlayer を出さず即引き直し（後方互換）', () => {

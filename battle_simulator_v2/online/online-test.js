@@ -77,6 +77,16 @@ export async function runOnlineSyncTest() {
   check(!!engines.host && !!engines.guest, '両クライアントでエンジンが構築された（status=playing で同期開始）');
   if (!engines.host || !engines.guest) { console.log(`ONLINE-TEST: ${pass} passed / ${fail} failed`); return; }
 
+  // 新仕様検証: オンライン開始時も seed のみ共有し、両者とも chooseFirstPlayer の選択権勝者が完全一致する
+  {
+    const hPd = engines.host.state.pending;
+    const gPd = engines.guest.state.pending;
+    check(engines.host.state.firstPlayer === null && engines.guest.state.firstPlayer === null, 'オンライン開始時は両者とも firstPlayer=null（事前固定なし）');
+    check(hPd?.type === 'chooseFirstPlayer' && gPd?.type === 'chooseFirstPlayer', 'オンライン開始時の最初の決定ポイントが chooseFirstPlayer');
+    check((hPd?.player === 0 || hPd?.player === 1) && hPd?.player === gPd?.player, `両クライアントで同じ選択権勝者(P${(hPd?.player ?? -1) + 1})が算出された`);
+    check(hPd?.options?.length === 2 && !hPd.options.some((o) => o.id === 'random'), '選択肢は先攻/後攻の2択');
+  }
+
   // 保護検証: app.js と同じ「責任者だけが書ける」ガード。相手の番に対戦相手が操作しても無視される。
   const sessByIdxG = { 0: sHost, 1: sGuest };
   const guardedApply = async (myIdx, id) => { // app.js の差し替えapplyと同じ規則

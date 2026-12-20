@@ -127,6 +127,8 @@ export function replayLabel(r) {
  *  デッキ登録に依存せず必ず記録どおりのデッキで再生できる（デッキ名 a/b は表示用）。 */
 export function buildReplayFromEngine(engine, a, b, seed, deckA, deckB) {
   const s = engine.state;
+  const applied = [...(s.appliedIds || [])];
+  const hasFirstChoice = applied[0] === 'first_0' || applied[0] === 'first_1' || applied[0] === 'random';
   const winner = s.phase === 'ended' ? (s.winner === 'draw' ? null : s.winner) : null;
   return {
     v: 2,
@@ -134,8 +136,9 @@ export function buildReplayFromEngine(engine, a, b, seed, deckA, deckB) {
     a: a || null, b: b || null,
     deckA: deckA || undefined, deckB: deckB || undefined,
     seed,
-    first: s.firstPlayer ?? 0,
-    applied: [...(s.appliedIds || [])],
+    // applied[0] が選択権結果('first_0'|'first_1'|'random')なら RNG 消費ズレを防ぐため first は null で記録する
+    first: hasFirstChoice ? null : (s.firstPlayer ?? 0),
+    applied,
     winner,
     turns: s.turn,
     date: new Date().toISOString().slice(0, 10),

@@ -54,7 +54,6 @@ let resumingStart = false; // リロード後の自動再開中はビルド更�
 let replayTimer = null; // 再生中のタイマー（中断用）
 let isReplaying = false; // 観戦再生中か（設定UIの出し分けに使う）
 let boardViewIdx = 0; // 盤面で「手前(下=side-player)」に描くプレイヤー番号。オンラインP2は1（自分の盤面を手前に）。
-let setupFirstPlayer = 'random'; // セットアップ画面の先攻・後攻決定方式 ('random' | '0' | '1')。既定は公式通りランダム。
 let selectedClickSrc = null; // 左クリック行動メニューで選択中のカード src（移動先ハイライト用）
 let renderedLogCount = 0;
 let renderedFirstLog = '';
@@ -319,7 +318,7 @@ async function initSetupScreen() {
       });
     });
   }
-  document.getElementById('start-button').addEventListener('click', () => startGame({ fromSetupModal: true }));
+  document.getElementById('start-button').addEventListener('click', () => startGame());
 
   // デッキ選択画面のCPU設定（設定パネルと同じ settings.aiPlayers を読み書き＝自動的に同期）
   document.getElementById('setup-ai-buttons').addEventListener('click', (e) => {
@@ -337,13 +336,6 @@ async function initSetupScreen() {
     if (!btn) return;
     selectDifficulty(btn.dataset.difficulty);
   });
-  // デッキ選択画面の先攻・後攻決定方式（既定はランダム）
-  document.getElementById('setup-first-player-buttons')?.addEventListener('click', (e) => {
-    const btn = e.target.closest('button[data-first-player]');
-    if (!btn) return;
-    setupFirstPlayer = btn.dataset.firstPlayer;
-    refreshSettingsUI();
-  });
   refreshSettingsUI(); // 現在の設定をボタンに反映
 }
 
@@ -352,9 +344,8 @@ async function initSetupScreen() {
  * @param {object} opts 省略時はデッキ選択画面の入力から開始。リプレイ再生では以下で「ドロップダウン非依存」に開始する:
  *   - map1/map2 … デッキ構成({id:枚数})を直接指定（リプレイの自己完結データ。最優先）
  *   - key1/key2 … デッキ名から解決（登録デッキ）。map が無い時のフォールバック＋表示名
- *   - seed/first … シードと先攻
+ *   - seed/first … シードと先攻（テスト/リプレイ/旧オンラインルームで明示時のみ事前固定。省略時は開始時にランダム抽選勝者が選択）
  *   - isReplay … 再生用フラグ（前回デッキの保存・ビルド更新リロードをスキップ）
- *   - fromSetupModal … デッキ選択画面の「ゲーム開始」経由（setupFirstPlayer==='random' 時に先攻決定モーダルを重複表示せず自動で 'random' 解決）
  */
 async function startGame(opts = {}) {
   const errBox = document.getElementById('setup-error');
@@ -422,9 +413,7 @@ async function startGame(opts = {}) {
     engine = new Engine({
       decks: [deck1, deck2],
       seed,
-      firstPlayer: opts.first != null
-        ? opts.first
-        : ((setupFirstPlayer === '0' || setupFirstPlayer === '1') ? Number(setupFirstPlayer) : undefined), // リプレイ/観戦は opts.first、未指定時はセットアップ選択値（既定ランダム）
+      firstPlayer: opts.first != null ? Number(opts.first) : undefined, // リプレイ/テスト明示時のみ事前固定。未指定時は開始後にランダム抽選勝者が選択
       names: ['プレイヤー1', 'プレイヤー2'],
       onChange: render,
       registry,
@@ -443,20 +432,7 @@ async function startGame(opts = {}) {
     clearClickSelection();
     closeChooser();
     updateModeUI(); // モード（ソロ/観戦再生/オンライン）に応じて設定UIを出し分ける
-    const autoResolveFirst = Boolean(opts.fromSetupModal && opts.first == null && setupFirstPlayer === 'random');
-    if (autoResolveFirst) {
-      // デッキ選択画面で既に「ランダム」を選んでいるため、start() 中の暫定描画で先攻決定モーダルが一瞬出ないようにして即 'random' 適用する
-      engine.onChange = () => {};
-      engine.start();
-      engine.onChange = render;
-      if (engine.state.pending?.type === 'chooseFirstPlayer') {
-        engine.apply('random');
-      } else {
-        render();
-      }
-    } else {
-      engine.start();
-    }
+    engine.start();
     updateBoardScale();
     // 詳細ログ用: 各プレイヤーが「人間 / CPU(難易度・探索方式)」のどれかを記録
     for (let i = 0; i < 2; i++) {
@@ -527,12 +503,15 @@ async function startReplay({ a, b, deckA, deckB, seed, first, applied, delay = u
   if (pauseTimer) { clearTimeout(pauseTimer); pauseTimer = null; } // ステップ自動送りの予約を解除（競合防止）
   aiOverride = [false, false]; // 再生中はAIを動かさない（記録列だけ適用）
   aiAgents[0] = aiAgents[1] = null;
+  const seq = Array.isArray(applied) ? applied : String(applied || '').split(',').map((x) => x.trim()).filter(Boolean);
+  const hasFirstChoice = seq[0] === 'first_0' || seq[0] === 'first_1' || seq[0] === 'random';
   await startGame({
     map1: deckA || undefined, // 自己完結データ（最優先）
     map2: deckB || undefined,
     key1: a, key2: b,          // 無い時のフォールバック＋表示名
     seed,
-    first: first != null ? Number(first) : 0,
+    // 新形式リプレイ(applied[0]が選択権結果)では RNG 消費ズレを防ぐため firstPlayer 未指定(null)で開始する
+    first: hasFirstChoice ? null : (first != null ? Number(first) : 0),
     isReplay: true,
   });
   if (!engine || engine.state.phase === 'ended' || !engine.state.pending) {
@@ -540,14 +519,15 @@ async function startReplay({ a, b, deckA, deckB, seed, first, applied, delay = u
     console.warn('リプレイ再生: 対局を開始できませんでした');
     return;
   }
-  const seq = Array.isArray(applied) ? applied : String(applied || '').split(',').map((x) => x.trim()).filter(Boolean);
   let idx = 0;
   // 1手の間隔: URL等で明示指定(delay)があればそれ、無ければ「進行速度」設定に連動（再生中に変更が即効く）。
   const stepDelay = () => (delay != null ? delay : replayDelayMs());
   const applyOne = () => {
     const pd = engine.state.pending;
     const id = seq[idx++];
-    const valid = pd.options.some((o) => o.id === id) || (pd.multiSelect && id === 'confirm');
+    const valid = pd.options.some((o) => o.id === id)
+      || (pd.type === 'chooseFirstPlayer' && id === 'random')
+      || (pd.multiSelect && id === 'confirm');
     try { engine.apply(valid ? id : pd.options[0].id); }
     catch (e) { console.warn('観戦再生: 適用失敗', id, e.message); }
     if (!valid) console.warn('観戦再生: 記録とズレ', id, '→ 自動', pd.options[0]?.id);
@@ -1788,12 +1768,16 @@ function renderMobileControls(s) {
 function renderPregameModal(s) {
   const modal = document.getElementById('pregame-modal');
   const pending = s.pending;
-  const isPregame = !!pending && (pending.type === 'chooseFirstPlayer' || pending.type === 'redraw');
-  // 引き直しがAIの手番なら自動処理（handleAI）に任せ、モーダルは出さない
-  if (isPregame && pending.type === 'redraw' && aiEnabled(pending.player)) { modal.classList.remove('active'); return; }
+  const isChooseFirst = !!pending && pending.type === 'chooseFirstPlayer';
+  const isPregame = !!pending && (isChooseFirst || pending.type === 'redraw');
   if (!isPregame) { modal.classList.remove('active'); return; }
-  // オンライン: 自分の引き直しでない（相手の番/観戦）ならモーダルを出さず待機する
-  if (online.isOnline && (online.isSpectator || pending.player !== online.myIdx)) { modal.classList.remove('active'); return; }
+  // AIプレイヤーの手番（先攻後攻選択／引き直し）は handleAI に任せ、モーダルは出さない
+  if (pending.player != null && aiEnabled(pending.player)) { modal.classList.remove('active'); return; }
+  // オンライン: 自分の引き直しでない場合はモーダルを出さず待機する。先攻後攻選択中は待機メッセージを表示。
+  if (online.isOnline && !isChooseFirst && (online.isSpectator || pending.player !== online.myIdx)) {
+    modal.classList.remove('active');
+    return;
+  }
 
   const title = document.getElementById('pregame-title');
   const body = document.getElementById('pregame-body');
@@ -1804,15 +1788,38 @@ function renderPregameModal(s) {
   const content = document.getElementById('pregame-content');
   content?.classList.toggle('is-mulligan', pending.type === 'redraw');
 
-  if (pending.type === 'chooseFirstPlayer') {
-    // 両者AI（人間の操作者がいない）の場合は自動でランダム決定
-    if (aiEnabled(0) && aiEnabled(1)) { engine.apply('random'); return; }
-    title.textContent = '⚔️ 先攻・後攻を決める';
-    body.innerHTML = '<div class="pregame-note">先攻プレイヤーを決定します。ランダムで決めるか、手動で指定できます。</div>';
+  if (isChooseFirst) {
+    const chooser = pending.player;
+    const chooserName = chooser != null ? (s.players[chooser]?.name || `プレイヤー${chooser + 1}`) : '';
+    const otherName = chooser != null ? (s.players[1 - chooser]?.name || `プレイヤー${2 - chooser}`) : '';
+    const self = selfPlayerIdx();
+    const isSelf = chooser != null && self === chooser;
+    if (online.isOnline && (online.isSpectator || chooser !== online.myIdx)) {
+      title.textContent = online.isSpectator ? '🎲 先攻・後攻の選択中' : '🎲 先攻・後攻の選択（待機中）';
+      const waitMsg = online.isSpectator
+        ? `抽選の結果、${escapeText(chooserName)} が選択権を獲得しました。先攻・後攻の選択を待っています…`
+        : '🎲 相手が先攻・後攻を選択しています…（待機中）';
+      body.innerHTML = `<div class="pregame-note pregame-waiting">${waitMsg}</div>`;
+      modal.classList.add('active');
+      return;
+    }
+    if (online.isOnline) {
+      title.textContent = '🎲 抽選に勝ちました！先攻・後攻を選んでください';
+      body.innerHTML = '<div class="pregame-note">あなたが先攻・後攻の選択権を獲得しました。どちらで始めるか選んでください。</div>';
+    } else if (isSelf) {
+      title.textContent = '🎲 抽選の結果、あなたが先攻・後攻を選べます！';
+      body.innerHTML = `<div class="pregame-note">あなたが選択権を獲得しました（${escapeText(chooserName)}）。どちらで始めるか選んでください。</div>`;
+    } else {
+      title.textContent = `🎲 抽選の結果、${chooserName} が先攻・後攻を選べます！`;
+      body.innerHTML = `<div class="pregame-note">${escapeText(chooserName)} が選択権を獲得しました。どちらで始めるか選んでください。<br><span class="pregame-subnote">※【先攻】を選ぶと ${escapeText(chooserName)} 先攻、【後攻】を選ぶと ${escapeText(otherName)} 先攻で開始します</span></div>`;
+    }
     for (const opt of pending.options) {
       const btn = document.createElement('button');
-      btn.className = 'pregame-btn' + (opt.id === 'random' ? ' primary' : '');
-      btn.textContent = opt.label;
+      const isFirstChoice = opt.role === 'first' || (chooser != null && opt.value === chooser);
+      btn.className = 'pregame-btn' + (isFirstChoice ? ' primary' : '');
+      btn.textContent = isFirstChoice ? '⚡ 先攻を選ぶ' : '🛡️ 後攻を選ぶ';
+      btn.dataset.choiceId = opt.id;
+      btn.dataset.choiceRole = isFirstChoice ? 'first' : 'second';
       btn.addEventListener('click', () => engine.apply(opt.id));
       actions.appendChild(btn);
     }
@@ -1966,7 +1973,11 @@ function renderActions(s) {
   if (online.isOnline && (online.isSpectator || online.responsibleIdx(s) !== online.myIdx)) {
     const w = document.createElement('div');
     w.className = 'actions-title';
-    w.textContent = online.isSpectator ? '👀 観戦中（両者の手札が見えます）' : '⏳ 相手の番です（待機中）';
+    w.textContent = online.isSpectator
+      ? '👀 観戦中（両者の手札が見えます）'
+      : (s.pending.type === 'chooseFirstPlayer'
+        ? '🎲 相手が先攻・後攻を選択しています…（待機中）'
+        : '⏳ 相手の番です（待機中）');
     box.appendChild(w);
     return;
   }
@@ -2267,8 +2278,17 @@ function handleAI(s) {
     }
     aiBusy = true; // この間の apply→render→handleAI 再入はタイマーを予約しない（古いpending向けタイマーを作らない）
     try {
+      const wasChooseFirst = pendingRef.type === 'chooseFirstPlayer';
+      const chooserIdx = pendingRef.player;
       const id = getAgent(idx).choose(engine);
-      if (id != null) engine.apply(id);
+      if (id != null) {
+        engine.apply(id);
+        if (wasChooseFirst && engine.state.firstPlayer != null && engine.state.players[chooserIdx]) {
+          const pickedRole = engine.state.firstPlayer === chooserIdx ? '先攻' : '後攻';
+          const pName = engine.state.players[chooserIdx].name;
+          fx.showTurnToast(`🎲 抽選で CPU（${pName}）が選択権を獲得 → 【${pickedRole}】を選択しました`, { pregame: true });
+        }
+      }
       // 複数選択(chooseCards)はトグル＋確定を一気に解決する（1トグルごとに待つと遅いため）。
       let guard = 0;
       while (engine.state.pending?.type === 'effectChoice' && engine.state.pending.multiSelect
@@ -2436,9 +2456,6 @@ function refreshSettingsUI() {
   const anyCpu = aiEnabled(0) || aiEnabled(1);
   for (const btn of document.querySelectorAll('#difficulty-buttons button, #setup-difficulty-buttons button')) {
     btn.classList.toggle('active', btn.dataset.difficulty === diff);
-  }
-  for (const btn of document.querySelectorAll('#setup-first-player-buttons button')) {
-    btn.classList.toggle('active', btn.dataset.firstPlayer === setupFirstPlayer);
   }
   const setupDiffSec = document.getElementById('setup-difficulty-section');
   if (setupDiffSec) setupDiffSec.classList.toggle('is-cpu-off', !anyCpu);
@@ -2926,7 +2943,9 @@ async function main() {
       if (!sel.value) { const real = [...sel.options].find((o) => o.value); if (real) sel.value = real.value; }
     }
     if (params.get('seed')) document.getElementById('seed-input').value = params.get('seed');
-    await startGame();
+    const firstParam = params.get('first');
+    const hasExplicitFirst = firstParam === '0' || firstParam === '1';
+    await startGame(hasExplicitFirst ? { first: Number(firstParam) } : {});
     const autoplay = Number(params.get('autoplay') || 0);
     for (let i = 0; i < autoplay && engine.state.phase !== 'ended'; i++) {
       const actions = engine.actions();

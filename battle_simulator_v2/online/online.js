@@ -105,18 +105,17 @@ export class OnlineSession {
       if (!meta) return;
       this._meta = meta;
       this.hooks.onMeta?.(meta);
-      // ホストは両デッキが揃ったら対局を開始（seed/first を決めて status=playing）
+      // ホストは両デッキが揃ったら対局を開始（seed のみ共有し、first は null として開始後に抽選勝者が選ぶ）
       if (this.myRole === 'p1' && meta.status === 'waiting' && meta.deckA && meta.deckB) {
         const seed = (Math.floor(Math.random() * 1e9)) >>> 0;
-        const first = Math.random() < 0.5 ? 0 : 1;
-        this.room.child('meta').update({ status: 'playing', seed, first });
+        this.room.child('meta').update({ status: 'playing', seed, first: null });
       }
       // 全員: playing になったらエンジン構築（1回だけ）→ 手ログ購読開始
       if (meta.status === 'playing' && !this._started) {
         this._started = true;
         this.hooks.onStart?.({
           a: meta.a, b: meta.b, deckA: meta.deckA, deckB: meta.deckB,
-          seed: meta.seed, first: meta.first,
+          seed: meta.seed, first: typeof meta.first === 'number' ? meta.first : null,
           myIdx: this.myIdx, myRole: this.myRole, spectator: this.myRole === 'spectator',
         });
         // エンジン構築後に手ログを適用開始（過去手にも遡って届く＝途中入室でも追いつく）

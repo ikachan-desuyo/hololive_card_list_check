@@ -261,8 +261,8 @@
       assert(setupP0Lim.classList.contains('na') && !setupP0Lim.classList.contains('ready'), `setup P0 LIMITED must be na, got: ${setupP0Lim.className}`);
       assert(setupP0Lim.title.includes('先攻1ターン目'), `setup P0 LIMITED title mismatch: ${setupP0Lim.title}`);
 
-      // 先攻1Tメイン（turn=1, first=0）
-      const ifrT1 = await loadIframe('../../battle_simulator_v2.html?autostart=1&seed=42&first=0&autoplay=12');
+      // 先攻1Tメイン（turn=1, first=0）※first=0 明示時は chooseFirstPlayer をスキップするため autoplay=10 が T1 メインに到達
+      const ifrT1 = await loadIframe('../../battle_simulator_v2.html?autostart=1&seed=42&first=0&autoplay=10');
       await waitFor(() => ifrT1.contentDocument.querySelector('#turn-rights-hud .rights-group[data-player-idx="0"] .rights-pill[data-right="limited"]')?.title?.includes('先攻1ターン目'), 15000, 'T1 HUD not reached');
       const t1Doc = ifrT1.contentDocument;
       const t1Step = t1Doc.getElementById('turn-info')?.textContent || t1Doc.body.textContent;

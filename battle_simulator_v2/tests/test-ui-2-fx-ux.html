@@ -352,14 +352,15 @@
         }
       });
 
-      // 4. Static contract checks: no window.confirm, no log slice(-60), version 4.29.3
-      await test('contracts: sw-version/sw.js 4.29.3, no confirm(), no slice(-60), no opponent upright toggle', async () => {
+      // 4. Static contract checks: no window.confirm, no log slice(-60), version 4.29.4
+      await test('contracts: sw-version/sw.js 4.29.4, no confirm(), no slice(-60), no opponent upright toggle', async () => {
         const swv = await (await fetch('sw-version.js')).text();
         const sw = await (await fetch('sw.js')).text();
         const appSrc = await (await fetch('battle_simulator_v2/ui/app.js')).text();
         const htmlSrc = await (await fetch('battle_simulator_v2.html')).text();
-        assert(swv.includes('const APP_VERSION = "4.29.3";'), 'sw-version.js must be 4.29.3');
-        assert(sw.split('\n')[1].includes('Version: 4.29.3'), `sw.js line 2 must be Version: 4.29.3, got: ${sw.split('\n')[1]}`);
+        assert(swv.includes('const APP_VERSION = "4.29.4";'), 'sw-version.js must be 4.29.4');
+        assert(sw.split('\n')[1].includes('Version: 4.29.4'), `sw.js line 2 must be Version: 4.29.4, got: ${sw.split('\n')[1]}`);
+        assert(!htmlSrc.includes('setup-first-player-buttons') && !htmlSrc.includes('setup-turn-order-section'), 'setup screen must not include pregame first-player buttons');
         assert(!/\bconfirm\(/.test(appSrc), 'app.js must not use native window.confirm()');
         assert(!appSrc.includes('slice(-60)'), 'app.js must not truncate logs to last 60 lines');
         assert(!htmlSrc.includes('正位置トグル') && !appSrc.includes('oppUpright'), 'must not add opponent upright toggle');
@@ -413,12 +414,11 @@
         });
       }
 
-      // 6. Regression: clicking #start-button with default 'random' skips 2nd chooseFirstPlayer modal and advances straight to redraw
-      await test('regression: setup #start-button with default random skips duplicate chooseFirstPlayer modal', async () => {
+      // 6. New rule 6.2.1.5 flow: setup screen has no pre-battle turn-order buttons; start opens 2-choice modal for random winner; CPU winner auto-picks + notifies
+      await test('start flow: no setup turn-order buttons, random chooser picks first/second (2 choices), then redraw', async () => {
         const orig = localStorage.getItem('bsv2_settings');
         localStorage.setItem('bsv2_settings', JSON.stringify({ aiPlayers: [false, false], stepSpeed: 'fast' }));
         const h = createIframe('battle_simulator_v2.html', 1366, 768);
-        let titleObserver = null;
         try {
           await waitFor(() => {
             const d = h.doc();
@@ -428,6 +428,8 @@
               && h.logs.some((l) => l.includes('初期化完了'));
           }, 25000, 'setup screen ready');
           const doc = h.doc();
+          assert(!doc.getElementById('setup-first-player-buttons'), '#setup-first-player-buttons must be removed');
+          assert(!doc.getElementById('setup-turn-order-section'), '#setup-turn-order-section must be removed');
           for (const id of ['deck-p1', 'deck-p2']) {
             const sel = doc.getElementById(id);
             if (!sel.value) {
@@ -436,29 +438,81 @@
             }
           }
           doc.getElementById('seed-input').value = '42';
-          const activeFpBtn = doc.querySelector('#setup-first-player-buttons button.active');
-          assert(activeFpBtn?.dataset.firstPlayer === 'random', `default first-player button must be random, got: ${activeFpBtn?.dataset.firstPlayer}`);
-
-          const seenTitles = [];
-          const titleEl = doc.getElementById('pregame-title');
-          titleObserver = new (h.win().MutationObserver)(() => seenTitles.push(titleEl.textContent || ''));
-          titleObserver.observe(titleEl, { childList: true, characterData: true, subtree: true });
 
           doc.getElementById('start-button').click();
-          await waitFor(() => doc.querySelector('#game-screen.active') && doc.querySelector('#pregame-modal.active'), 20000, 'game started & pregame modal active');
-          const content = doc.getElementById('pregame-content');
-          assert(content.classList.contains('is-mulligan'), `expected redraw (is-mulligan) modal directly, got title="${titleEl.textContent}"`);
-          assert(!(titleEl.textContent || '').includes('先攻・後攻を決める'), `duplicate chooseFirstPlayer modal shown: ${titleEl.textContent}`);
-          assert((titleEl.textContent || '').includes('最初の手札'), `expected mulligan title, got: ${titleEl.textContent}`);
-          assert(!seenTitles.some((t) => t.includes('先攻・後攻を決める')), `chooseFirstPlayer modal flashed transiently: ${seenTitles.join(' | ')}`);
+          await waitFor(() => doc.querySelector('#game-screen.active') && doc.querySelector('#pregame-modal.active'), 20000, 'chooseFirstPlayer modal active');
+          const titleEl = doc.getElementById('pregame-title');
+          assert((titleEl.textContent || '').includes('先攻・後攻を選べます'), `expected lottery winner title, got: ${titleEl.textContent}`);
+          const btns = [...doc.querySelectorAll('#pregame-actions .pregame-btn')];
+          assert(btns.length === 2, `expected 2 buttons (先攻/後攻), got ${btns.length}`);
+          assert(btns.some((b) => b.textContent.includes('先攻を選ぶ')) && btns.some((b) => b.textContent.includes('後攻を選ぶ')), `unexpected button labels: ${btns.map((b) => b.textContent).join(', ')}`);
+          assert(!btns.some((b) => b.textContent.includes('ランダム')), 'random button must not appear in modal');
+          const logBefore = doc.getElementById('log')?.textContent || '';
+          assert(/先攻・後攻の選択権:\s*プレイヤー[12]（ランダム抽選）/.test(logBefore), `expected lottery log entry, got: ${logBefore}`);
+
+          // Click 「後攻を選ぶ」 -> advances straight to redraw with matching badge & log
+          const secondBtn = btns.find((b) => b.dataset.choiceRole === 'second');
+          secondBtn.click();
+          await waitFor(() => doc.querySelector('#pregame-modal.active #pregame-content.is-mulligan'), 10000, 'redraw modal active');
           assert(doc.querySelectorAll('.pregame-hand .pregame-card').length === 7, 'expected 7 mulligan cards');
           const ownerText = doc.getElementById('hand-owner')?.textContent || '';
           assert(ownerText.includes('【先攻】') || ownerText.includes('【後攻】'), `firstPlayer badge missing in #hand-owner: ${ownerText}`);
-          const logText = doc.getElementById('log')?.textContent || '';
-          assert(/先攻:\s*プレイヤー[12]（ランダム）/.test(logText), `expected random first-player log entry, got: ${logText}`);
+          const logAfter = doc.getElementById('log')?.textContent || '';
+          assert(/が【後攻】を選択 → 先攻:\s*プレイヤー[12]/.test(logAfter), `expected choice log entry, got: ${logAfter}`);
           assert(h.errors.length === 0, `errors: ${h.errors.join(' | ')}`);
         } finally {
-          titleObserver?.disconnect();
+          h.cleanup();
+          if (orig == null) localStorage.removeItem('bsv2_settings');
+          else localStorage.setItem('bsv2_settings', orig);
+        }
+      });
+
+      await test('start flow: CPU lottery winner auto-selects, shows toast & log, then opens human redraw', async () => {
+        const orig = localStorage.getItem('bsv2_settings');
+        // Enable CPU on P1 (or P2) across seeds until CPU wins the lottery, using fast speed
+        localStorage.setItem('bsv2_settings', JSON.stringify({ aiPlayers: [false, true], stepSpeed: 'fast', aiDifficulty: 'easy' }));
+        const h = createIframe('battle_simulator_v2.html', 1366, 768);
+        try {
+          await waitFor(() => {
+            const d = h.doc();
+            const s1 = d?.getElementById('deck-p1');
+            const s2 = d?.getElementById('deck-p2');
+            return s1 && s2 && [...s1.options].some((o) => o.value) && [...s2.options].some((o) => o.value)
+              && h.logs.some((l) => l.includes('初期化完了'));
+          }, 25000, 'setup screen ready for CPU test');
+          const doc = h.doc();
+          for (const id of ['deck-p1', 'deck-p2']) {
+            const sel = doc.getElementById(id);
+            if (!sel.value) {
+              const real = [...sel.options].find((o) => o.value);
+              if (real) sel.value = real.value;
+            }
+          }
+          // Try a seed where P2(CPU) wins lottery (we probe in an iframe reload only if needed)
+          const findP2WinSeed = async () => {
+            const { Engine } = await import('./battle_simulator_v2/core/engine.js');
+            const { CardLibrary } = await import('./battle_simulator_v2/core/cards.js');
+            const lib = await CardLibrary.load('json_file/card_data.json');
+            const deckJson = await (await fetch('battle_simulator_v2/test_deck/FUWAMOCO.json')).json();
+            for (let sd = 1; sd <= 30; sd++) {
+              const e = new Engine({ decks: [lib.buildGameDeck(deckJson), lib.buildGameDeck(deckJson)], seed: sd });
+              e.start();
+              if (e.state.pending?.player === 1) return sd;
+            }
+            return 1;
+          };
+          const cpuSeed = await findP2WinSeed();
+          doc.getElementById('seed-input').value = String(cpuSeed);
+          doc.getElementById('start-button').click();
+          await waitFor(() => doc.querySelector('#game-screen.active'), 20000, 'game active');
+          // Wait for CPU to auto-select -> human redraw modal opens and toast/log show CPU selection
+          await waitFor(() => doc.querySelector('#pregame-modal.active #pregame-content.is-mulligan'), 15000, 'human redraw after CPU chose first');
+          const logText = doc.getElementById('log')?.textContent || '';
+          assert(/プレイヤー2 が【(先攻|後攻)】を選択/.test(logText), `expected CPU choice log entry, got: ${logText}`);
+          const toastText = doc.getElementById('turn-toast')?.textContent || '';
+          assert(toastText.includes('CPU（プレイヤー2）') && /【(先攻|後攻)】を選択しました/.test(toastText), `expected CPU turn toast, got: "${toastText}"`);
+          assert(h.errors.length === 0, `errors: ${h.errors.join(' | ')}`);
+        } finally {
           h.cleanup();
           if (orig == null) localStorage.removeItem('bsv2_settings');
           else localStorage.setItem('bsv2_settings', orig);

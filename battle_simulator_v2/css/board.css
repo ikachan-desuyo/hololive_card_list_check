@@ -300,13 +300,11 @@ button, input, select, textarea {
   #setup-screen label { margin: 4px 0 2px; }
   .setup-section-label { margin-top: 6px; }
   .setup-difficulty-section { margin-top: 6px; }
-  .setup-turn-order-section { margin-top: 5px; }
   .deck-preview { margin-top: 3px; padding: 4px 8px; min-height: 46px; }
   .deck-preview-thumb { width: 34px; height: 46px; }
   #setup-screen #start-button { margin-top: 8px; padding: 8px; }
   #setup-ai-buttons button { padding: 7px 8px; }
   #setup-difficulty-buttons button { padding: 5px 4px; }
-  #setup-first-player-buttons button { padding: 4px 4px; }
   #setup-difficulty-note, #difficulty-note { margin-top: 3px; min-height: 1.2em; }
   #app-version { margin-top: 5px; }
   .setup-grid {
@@ -2394,8 +2392,7 @@ body.choice-bar-open #turn-rights-hud {
   #setup-screen button { min-height: 44px; }
   #setup-screen .setup-image-import-btn { min-height: 44px; font-size: 0.82em; padding: 8px 10px; }
   #setup-ai-buttons button,
-  #setup-difficulty-buttons button,
-  #setup-first-player-buttons button { min-height: 44px; }
+  #setup-difficulty-buttons button { min-height: 44px; }
 
   /* 盤面シーンを全幅に（右パネル分の余白を無くし、v4.28.1同様の3D奥行き視点 1400px / 50% 38% を復元） */
   .scene { right: 0; perspective: 1400px; perspective-origin: 50% 38%; }
@@ -3948,48 +3945,6 @@ body.dragging .inspect-btn { pointer-events: none; opacity: 0 !important; }
 #setup-difficulty-buttons button:hover { filter: brightness(1.12); }
 #setup-difficulty-note, #difficulty-note { margin-top: 6px; min-height: 1.4em; }
 
-/* ===== セットアップ画面 先攻・後攻セレクタ ===== */
-.setup-turn-order-section { margin-top: 10px; }
-.turn-order-buttons { gap: 5px; }
-#setup-first-player-buttons { margin-top: 4px; }
-#setup-first-player-buttons button {
-  margin-top: 0;
-  width: auto;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  line-height: 1.2;
-  gap: 1px;
-  padding: 6px 4px;
-  font-size: 0.86em;
-  font-weight: 600;
-  background: #1b1e3a;
-  border: 2px solid #3c4185;
-  color: #9aa2c8;
-  border-radius: 8px;
-  cursor: pointer;
-}
-#setup-first-player-buttons button .diff-sub { font-size: 0.72em; font-weight: 400; opacity: 0.8; }
-#setup-first-player-buttons button.active {
-  background: linear-gradient(135deg, #2a4a8f, #4a3a9f);
-  border-color: var(--accent);
-  color: #fff;
-  box-shadow: 0 0 10px rgba(110, 195, 255, 0.4);
-}
-#setup-first-player-buttons button[data-first-player="0"].active {
-  background: linear-gradient(135deg, #9a600e, #c9861a);
-  border-color: #ffd454;
-  box-shadow: 0 0 10px rgba(255, 212, 84, 0.4);
-}
-#setup-first-player-buttons button[data-first-player="1"].active {
-  background: linear-gradient(135deg, #1b5c9e, #2b7bc7);
-  border-color: #75b8ff;
-  box-shadow: 0 0 10px rgba(117, 184, 255, 0.4);
-}
-#setup-first-player-buttons button:hover { filter: brightness(1.12); }
-
 /* ===== リプレイ観戦パネル（デッキ選択画面） ===== */
 #replay-panel { margin-top: 22px; padding-top: 16px; border-top: 1px solid #3a3f77; }
 #replay-list { max-height: 220px; overflow-y: auto; margin: 6px 0; }
@@ -4045,3 +4000,22 @@ body.dragging .inspect-btn { pointer-events: none; opacity: 0 !important; }
 #hand-owner.p1 .fp-badge.is-second, #hand-owner.p2 .fp-badge.is-second { background: rgba(24, 72, 120, 0.95); border-color: #75b8ff; color: #d8ecff; }
 /* 対戦開始時の先攻/後攻アナウンス（ターン通知を少し強調） */
 #turn-toast.start-banner { background: linear-gradient(135deg, #4a7cff, #9a4aff); color: #fff; font-size: 1.15em; border: 2px solid #fff6; }
+#turn-toast.is-pregame-notice {
+  top: 10%;
+  left: 50%;
+  z-index: 120;
+  font-size: 1.02em;
+  padding: 10px 20px;
+  width: max-content;
+  max-width: min(92vw, 680px);
+  text-align: center;
+  line-height: 1.4;
+  background: linear-gradient(135deg, rgba(28, 42, 92, 0.96), rgba(58, 36, 108, 0.96));
+  border-color: #8fd3ff;
+  animation-duration: 3.0s;
+}
+.pregame-waiting {
+  color: #cfe4ff;
+  font-size: 0.96em;
+  padding: 8px 4px;
+}

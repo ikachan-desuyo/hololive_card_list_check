@@ -142,6 +142,7 @@ export function createFxController({
       const el = document.getElementById(id);
       el?.addEventListener('animationend', () => {
         el.classList.remove('show');
+        if (id === 'turn-toast') el.classList.remove('is-pregame-notice');
       });
     }
   }
@@ -641,6 +642,17 @@ export function createFxController({
     }
   }
 
+  /** 中央トースト（#turn-toast）へ任意メッセージを表示する（開始前のCPU選択結果通知など） */
+  function showTurnToast(text, opts = {}) {
+    wireSkipListeners();
+    const toast = document.getElementById('turn-toast');
+    if (!toast || !text) return;
+    toast.textContent = text;
+    toast.classList.toggle('start-banner', !!opts.startBanner);
+    toast.classList.toggle('is-pregame-notice', !!opts.pregame);
+    restartShowAnim(toast);
+  }
+
   /** ターンが切り替わったら中央に大きく通知 + ターン側の盤面を発光 */
   function notifyTurnChange(s) {
     sideElFor(s.turnPlayer)?.classList.add('turn-active');
@@ -655,6 +667,7 @@ export function createFxController({
     if (isFirstRender && s.turn > 1) return; // リロード直後などは出さない
     const toast = document.getElementById('turn-toast');
     if (!toast) return;
+    toast.classList.remove('is-pregame-notice');
     // 対戦開始（最初のターン）は「先攻/後攻」を視点付きで大きく告知する
     if (!gameStartAnnounced && s.turn === 1 && s.firstPlayer != null) {
       gameStartAnnounced = true;
@@ -690,6 +703,8 @@ export function createFxController({
     pendingDelayHint = 'routine';
     recentDownStamp = { key: '', at: 0 };
     clearStepToast();
+    const turnToast = document.getElementById('turn-toast');
+    if (turnToast) turnToast.classList.remove('show', 'is-pregame-notice', 'start-banner');
     const lane = document.getElementById('effect-cutin-lane');
     if (lane) lane.innerHTML = '';
   }
@@ -704,6 +719,8 @@ export function createFxController({
     lastTurnKey = `${s.turn}:${s.turnPlayer}`;
     pendingDelayHint = 'routine';
     clearStepToast();
+    const turnToast = document.getElementById('turn-toast');
+    if (turnToast) turnToast.classList.remove('show', 'is-pregame-notice', 'start-banner');
     const lane = document.getElementById('effect-cutin-lane');
     if (lane) lane.innerHTML = '';
   }
@@ -714,6 +731,7 @@ export function createFxController({
     skipInterstitial,
     showDice,
     showStepToast,
+    showTurnToast,
     showCutin,
     enqueueStepToasts,
     handleCardReveal,

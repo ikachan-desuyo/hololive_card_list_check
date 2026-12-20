@@ -339,6 +339,23 @@ export function scoreOptions(engine, idx, pending = engine.state.pending) {
     case 'stepPause':
       out.ok = 1;
       break;
+    case 'chooseFirstPlayer': {
+      // 公式ルール6.2.1.5: 抽選勝者が先攻・後攻を選ぶ。
+      // 基本は先攻やや優位(+8)。自分のデッキ＋手札に「後攻で最初のターン」条件のコラボ効果持ちDebutが多い場合は後攻を選ぶ。
+      const isSecondT1CollabDebut = (c) => c && c.kind === 'holomen' && c.bloomLevel === 'Debut'
+        && (c.keywords || []).some((k) => /コラボ/.test(k.subtype || '') && /後攻/.test(k.text || ''));
+      const ownHand = p?.hand || [];
+      const ownPool = [...ownHand, ...(p?.deck || [])];
+      const secondDeckCount = ownPool.filter(isSecondT1CollabDebut).length;
+      const secondHandCount = ownHand.filter(isSecondT1CollabDebut).length;
+      const firstScore = 8;
+      const secondScore = Math.min(20, secondDeckCount * 1.4 + secondHandCount * 3);
+      for (const o of pending.options) {
+        const picksFirst = o.value != null ? (o.value === idx) : (o.id === `first_${idx}`);
+        out[o.id] = o.id === 'random' ? 0 : (picksFirst ? firstScore : secondScore);
+      }
+      break;
+    }
     case 'redraw': {
       const debuts = p.hand.filter((c) => c.kind === 'holomen' && c.bloomLevel === 'Debut');
       const wantRedraw = debuts.length <= 1; // Debut が1枚以下なら引き直す

@@ -314,7 +314,10 @@ export class Engine {
       this.onChange();
       return;
     }
-    const action = s.pending.options.find((o) => o.id === actionId);
+    const action = s.pending.options.find((o) => o.id === actionId)
+      || (s.pending.type === 'chooseFirstPlayer' && actionId === 'random'
+        ? { id: 'random', label: 'ランダム' }
+        : null);
     if (!action) throw new Error(`不正なアクション: ${actionId}`);
     s.appliedIds.push(actionId);
     const pending = s.pending;
