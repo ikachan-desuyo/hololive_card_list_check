@@ -20,6 +20,12 @@ export default {
       const p = engine.state.players[ownerIdx];
       return p.cheerDeck.length === 0 || !engine._stageHolomems(p).some((h) => engine._nameIs(h.stack[0], '角巻わため'));
     },
+    ai: {
+      value({ engine, player }) {
+        if (player.cheerDeck.length === 0 || !engine._stageHolomems(player).some((h) => engine._nameIs(h.stack[0], '角巻わため'))) return -10;
+        return player.cheerDeck.length >= 2 ? 36 : 20;
+      },
+    },
     *run(ctx) {
       const entry = yield ctx.chooseHolomem({
         side: 'self',

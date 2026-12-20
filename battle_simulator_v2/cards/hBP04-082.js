@@ -1,7 +1,7 @@
 /** 夏色まつり (hBP04-082) 黄・2nd */
 export default {
   number: 'hBP04-082',
-  ai: { roleTags: ['ramp', 'finisher'], synergyWith: { tags: ['1期生'] } },
+  ai: { roleTags: ['ramp', 'finisher'], synergyWith: { tags: ['1期生'] }, bloomValue: ({ engine, player }) => (engine._stageHolomems(player).some((h) => (h.stack[0].tags || []).includes('1期生')) ? 24 : 0), },
   bloomEffect: {
     name: 'レッツ ショッピング',
     *run(ctx) {

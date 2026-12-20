@@ -6,6 +6,7 @@
  */
 export default {
   number: 'hBP01-041',
+  ai: { bloomValue: ({ player }) => (player.cheerDeck.length > 0 && (player.center || player.collab) ? 42 : 0) },
   bloomEffect: {
     name: '成長した兎田ぺこらを',
     *run(ctx) {

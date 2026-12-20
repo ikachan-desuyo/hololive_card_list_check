@@ -31,9 +31,12 @@ import {
   isRefreshSupport,
   scorePlaceDebut,
   isOshiSkillSkipped,
+  findHandLimitLockoutIds,
+  findHandLimitLockoutMap,
 } from './score.js';
 import { gamePlanOf } from './gameplan.js';
 import { createRng } from '../rng.js';
+import { limitedCap } from '../rules/actions.js';
 
 // 期待勝率が「ほぼ互角」とみなす差（この範囲内のみ極小 prior タイブレークを使う）
 const WIN_PROB_TIE_EPS = 0.006;
@@ -189,7 +192,9 @@ function pickBestEntry(entries, useWinProb = true) {
     ? entries.filter((e) => {
       if (e === passEntry) return true;
       if (e.opt?.kind === 'collab') {
-        const margin = (Number.isFinite(e.prior) && e.prior < 0) ? COLLAB_SAFETY_MARGIN : PASS_SAFETY_MARGIN;
+        const margin = (Number.isFinite(e.prior) && e.prior < 0)
+          ? COLLAB_SAFETY_MARGIN
+          : (Number.isFinite(e.prior) && e.prior >= 20 ? 0 : PASS_SAFETY_MARGIN);
         if (e.winProb <= passEntry.winProb + margin) return false;
       } else if (isResourceCostOpt(e.opt) && e.winProb <= passEntry.winProb + PASS_SAFETY_MARGIN) {
         return false;
@@ -245,8 +250,20 @@ function findGreedyMainShortcut(engine, playerIdx, cands) {
   }
 
   // 2) 安全な Debut place（scorePlaceDebut 最大のものから配置）
+  //    ただし非LIMITEDの手札Debut交換サーチ（カスタムパソコン等）が使用可能で、
+  //    先に置くと手札の余剰Debutが無くなる場合は通常探索/スコアリングへ委ねる
+  const hasDebutSwapSupport = stageCount >= 1 && cands.some((o) => {
+    if (o.kind !== 'support') return false;
+    const c = me.hand[o.handIndex];
+    if (!c || c.limited) return false;
+    const txt = c.supportText || '';
+    if (!/手札のDebut/.test(txt) || !/デッキから/.test(txt)) return false;
+    let sc = {};
+    try { sc = scoreOptions(engine, playerIdx, { type: 'main', player: playerIdx, options: [o] }) || {}; } catch { sc = {}; }
+    return (sc[o.id] ?? 0) >= 30;
+  });
   const placeCands = cands.filter((o) => o.kind === 'place');
-  if (placeCands.length > 0 && stageCount < 6) {
+  if (placeCands.length > 0 && stageCount < 6 && !hasDebutSwapSupport) {
     let bestOpt = placeCands[0];
     let bestSc = scorePlaceDebut(engine, playerIdx, me.hand[bestOpt.handIndex]);
     for (let i = 1; i < placeCands.length; i++) {
@@ -273,11 +290,14 @@ function findGreedyMainShortcut(engine, playerIdx, cands) {
       }
     }
 
-    // 4) 純ドロー系サポート（春先のどか等 — 圧縮・確認後に引く。他LIMITED戦術札があれば先読みへ委ねる）
+    // 4) 純ドロー系サポート（春先のどか等 — 圧縮・確認後に引く。
+    //    手札上限条件付きサポートをロックアウトする手・他LIMITED戦術札がある場合は先読み/スコアリングへ委ねる）
+    const lockoutDrawIds = findHandLimitLockoutIds(engine, playerIdx, cands);
     const hasTacticalLimited = cands.some((o) => o.kind === 'support' && me.hand[o.handIndex]?.limited
       && !isFreePlaySupport(engine, me.hand[o.handIndex]));
     const freeDrawCands = cands.filter((o) => {
       if (o.kind !== 'support') return false;
+      if (lockoutDrawIds.has(o.id)) return false;
       const c = me.hand[o.handIndex];
       if (!c || !isFreePlaySupport(engine, c)) return false;
       if (c.limited && hasTacticalLimited) return false;
@@ -359,12 +379,31 @@ function filterAndCapOptions(engine, playerIdx, pending, hscores, maxBranch) {
     const hasBetterBeforeRefresh = cands.some((o) => o.kind !== 'pass' && o.kind !== 'support'
       ? (o.kind === 'supportAttach' && (hscores[o.id] ?? 0) > 0)
       : (o.kind === 'support' && !isRefreshSupport(me.hand[o.handIndex]) && (hscores[o.id] ?? 0) > 0));
+    const lockoutMap = findHandLimitLockoutMap(engine, playerIdx, cands);
+    const limCap = limitedCap(engine, playerIdx);
+    const canPlayBothSup = (o) => {
+      const threatenedIds = lockoutMap.get(o.id);
+      if (!threatenedIds || threatenedIds.size === 0) return false;
+      const dc = me.hand[o.handIndex];
+      if (!dc) return false;
+      return cands.some((so) => {
+        if (!threatenedIds.has(so.id)) return false;
+        const scCard = me.hand[so.handIndex];
+        if (!scCard) return false;
+        const limNeed = (dc.limited ? 1 : 0) + (scCard.limited ? 1 : 0);
+        return limNeed <= 1 || (me.limitedPlayedThisTurn || 0) + limNeed <= limCap;
+      });
+    };
     filtered = cands.filter((o) => {
       if (o.kind === 'baton' && (hscores[o.id] ?? 0) < 0) return false;
       // aiSkip 済み、または SP 温存等で負スコアを付けられた通常推しスキルを枝刈り（pass 等の0以上の手がある場合）
       if (hasNonNegAlt && o.kind === 'oshiSkill' && (isOshiSkillSkipped(engine, playerIdx, o.skillIndex) || (hscores[o.id] ?? 0) < 0)) return false;
       // 危険・無価値コラボとしてヒューリスティックが明確に拒否した手を枝刈り（pass 等の0以上の手がある場合）
       if (hasNonNegAlt && o.kind === 'collab' && (hscores[o.id] ?? 0) <= -10) return false;
+      // 瀕死前衛への無駄貼り／条件付きコラボを自爆不発にする装備手貼りを枝刈り（pass 等の0以上の手がある場合）
+      if (hasNonNegAlt && o.kind === 'supportAttach' && (hscores[o.id] ?? 0) < 0) return false;
+      // 手札上限条件付きサポートをロックアウトする純増ドローサポートを、両方撃てる局面では枝刈りして厳密に後回し
+      if (lockoutMap.has(o.id) && canPlayBothSup(o)) return false;
       // 手札に先に使える展開/装着札がある間は、リフレッシュ系(マネちゃん等)を枝刈りして厳密に後回し
       if (hasBetterBeforeRefresh && o.kind === 'support'
         && isRefreshSupport(me.hand[o.handIndex]) && (hscores[o.id] ?? 0) < 0) {

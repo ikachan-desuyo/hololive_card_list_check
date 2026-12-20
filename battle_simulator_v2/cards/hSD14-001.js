@@ -16,6 +16,7 @@ export default {
   spOshiSkill: {
     name: 'マスコッツ、アッセンブル!!',
     aiSkip: (eng, idx) => eng.state.players[idx].deck.length === 0,
+    ai: { value: ({ player }) => (player.deck.length > 0 ? 28 : -10) },
     *run(ctx) {
       yield* ctx.searchDeckToHand({
         match: { supportType: 'マスコット' }, min: 1, max: 2,

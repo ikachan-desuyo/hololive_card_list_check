@@ -25,5 +25,5 @@ export default {
       },
     },
   },
-  ai: { roleTags: ['search', 'draw'], synergyWith: { names: ['アユンダ・リス'], tags: ['ID1期生'] } },
+  ai: { roleTags: ['search', 'draw'], synergyWith: { names: ['アユンダ・リス'], tags: ['ID1期生'] }, collabValue: ({ engine, idx, player }) => { if (player.deck.length === 0 || engine._stageCount(player) >= 6) return 0; const cols = engine._effectContext(idx).ownStageCheerColors(); return ['緑', '青', '黄'].every((c) => cols.includes(c)) ? 32 : 0; }, },
 };

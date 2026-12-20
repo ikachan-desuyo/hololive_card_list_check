@@ -17,6 +17,12 @@ export default {
       const p = eng.state.players[idx];
       return !p.center || !p.back.some((h) => h && !h.rested);
     },
+    ai: {
+      value({ player }) {
+        if (!player.center || !player.back.some((h) => h && !h.rested)) return -10;
+        return (player.center.damage || 0) >= 60 ? 28 : -8;
+      },
+    },
     *run(ctx) {
       const formerCenter = ctx.player.center;
       if (!formerCenter || isFrontlineMoveBlocked(ctx.state, formerCenter, ctx.playerIdx)) return;

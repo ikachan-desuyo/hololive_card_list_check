@@ -1,7 +1,7 @@
 /** 姫森ルーナ (hBP06-031) 緑・2nd */
 export default {
   number: 'hBP06-031',
-  ai: { roleTags: ['ramp', 'finisher'], synergyWith: { names: ['姫森ルーナ', 'ルーナイト'] } },
+  ai: { roleTags: ['ramp', 'finisher'], synergyWith: { names: ['姫森ルーナ', 'ルーナイト'] }, bloomValue: ({ engine, player }) => (player.oshi && engine._nameIs(player.oshi, '姫森ルーナ') && engine._stageHolomems(player).some((h) => (h.attachments || []).some((a) => engine._nameIs(a, 'ルーナイト'))) ? 26 : 0), },
   bloomEffect: {
     name: 'んなっしょい！',
     *run(ctx) {

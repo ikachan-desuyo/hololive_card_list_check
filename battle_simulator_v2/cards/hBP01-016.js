@@ -6,6 +6,7 @@
  */
 export default {
   number: 'hBP01-016',
+  ai: { collabValue: ({ player }) => (player.center && (player.center.stack[0].tags || []).includes('Promise') && player.deck.length > 0 ? 30 : 0) },
   collabEffect: {
     name: '白いキャンバス',
     *run(ctx) {

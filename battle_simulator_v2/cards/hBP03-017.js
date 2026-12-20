@@ -4,6 +4,7 @@ export default {
   ai: {
     synergyWith: { names: ['獅白ぼたん'] },
     confirmValue: ({ engine, idx }) => (engine.state.players[idx].cheerDeck.length > 0 ? 8 : -5),
+    collabValue: ({ engine, player }) => (player.oshi && engine._nameIs(player.oshi, '獅白ぼたん') && player.cheerDeck.length > 0 ? 16 : 0),
   },
   collabEffect: {
     name: 'プリペア',

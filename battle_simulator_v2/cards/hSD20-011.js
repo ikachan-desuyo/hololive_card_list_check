@@ -43,5 +43,6 @@ export default {
   ai: {
     roleTags: ['ramp', 'finisher'],
     synergyWith: { tags: ['アソビ★まわり隊！'] },
+    collabValue: ({ engine, player }) => (player.archive.some((c) => c.kind === 'cheer') && engine._stageHolomems(player).some((h) => (h.stack[0].tags || []).includes('アソビ★まわり隊！')) ? 34 : 0),
   },
 };

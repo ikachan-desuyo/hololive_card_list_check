@@ -1,6 +1,7 @@
 /** 輪堂千速 (hSD10-005) 緑・1st・HP160 */
 export default {
   number: 'hSD10-005',
+  ai: { collabValue: ({ player }) => (player.archive.some((c) => c.kind === 'holomen' && (c.tags || []).includes('FLOW') && (c.tags || []).includes('GLOW')) ? 18 : 0) },
   collabEffect: {
     name: 'FLOW GLOWのDJ兼運転手担当',
     *run(ctx) {

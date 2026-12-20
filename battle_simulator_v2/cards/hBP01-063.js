@@ -7,6 +7,7 @@ export default {
       const p = engine.state.players[idx];
       return p.hand.length >= 1 && p.deck.length > 0 ? 6 : -10;
     },
+    collabValue: ({ player }) => (player.center && (player.center.stack[0].tags || []).includes('トリ') && player.hand.length > 0 && player.deck.length > 0 ? 22 : 0),
   },
   collabEffect: {
     name: 'きわわの魔法',

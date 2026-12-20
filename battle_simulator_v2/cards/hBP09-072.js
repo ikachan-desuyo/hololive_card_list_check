@@ -30,5 +30,6 @@ export default {
   ai: {
     roleTags: ['draw', 'finisher'],
     synergyWith: { names: ['クレイジー・オリー'], tags: ['ID2期生'] },
+    bloomValue: ({ engine, idx, player }) => (player.bloomedFromArchiveThisTurn && !engine.state.modifiers.some((m) => m.kind === 'oncePerTurnUsed' && m.key === 'hBP09-072:ダンス・マカブル' && m.ownerIdx === idx) ? 40 : 0),
   },
 };

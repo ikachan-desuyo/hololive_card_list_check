@@ -29,5 +29,6 @@ export default {
   ai: {
     roleTags: ['search'],
     synergyWith: { names: ['夏色まつり'], tags: ['1期生'] },
+    bloomValue: ({ engine, player }) => (player.oshi && engine._nameIs(player.oshi, '夏色まつり') && player.deck.length > 0 ? 34 : 0),
   },
 };

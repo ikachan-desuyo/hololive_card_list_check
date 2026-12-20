@@ -44,6 +44,10 @@ export default {
           side: 'opp',
           filter: (e) => dealtBacks.has(e.holomem),
           title: '特殊ダメージ50を与える相手のバックホロメンを選択',
+          intent: 'specialDamage',
+          specialAmount: 50,
+          noLifeOnDown: false,
+          sourceCard: ctx.sourceCard,
         });
         if (entry) yield* ctx.dealSpecialDamage(entry, 50);
       },
@@ -67,6 +71,10 @@ export default {
           side: 'opp',
           filter: (e) => e.pos.zone === 'back',
           title: `特殊ダメージ${amount}を与える相手のバックホロメンを選択`,
+          intent: 'specialDamage',
+          specialAmount: amount,
+          noLifeOnDown: false,
+          sourceCard: ctx.sourceCard,
         });
         if (entry) yield* ctx.dealSpecialDamage(entry, amount);
       },

@@ -19,6 +19,14 @@ export default {
       return !(total >= 6 && me.cheerDeck.length > 0
         && engine._stageHolomems(me).some((h) => (h.stack[0].tags || []).includes('ID1期生')));
     },
+    ai: {
+      value({ engine, player }) {
+        const total = engine.state.players.reduce((s, p) => s + engine._stageHolomems(p).reduce((a, h) => a + h.cheers.length, 0), 0);
+        const hasId1 = engine._stageHolomems(player).some((h) => (h.stack[0].tags || []).includes('ID1期生'));
+        if (total < 6 || player.cheerDeck.length === 0 || !hasId1) return -10;
+        return Math.min(3, player.cheerDeck.length) * 14;
+      },
+    },
     *run(ctx) {
       const total = ctx.state.players.reduce((s, p) => s + ctx.engine._stageHolomems(p).reduce((a, h) => a + h.cheers.length, 0), 0);
       if (total < 6) return;

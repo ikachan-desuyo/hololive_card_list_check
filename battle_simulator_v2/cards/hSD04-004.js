@@ -1,7 +1,7 @@
 /** 癒月ちょこ (hSD04-004) 紫・Debut・HP60 */
 export default {
   number: 'hSD04-004',
-  ai: { confirmValue: ({ engine, idx }) => (engine.state.players[idx].hand.length >= 2 ? 12 : -5) },
+  ai: { confirmValue: ({ engine, idx }) => (engine.state.players[idx].hand.length >= 2 ? 12 : -5), collabValue: ({ player }) => (player.hand.length > 0 && player.deck.length > 0 ? 20 : 0), },
   collabEffect: {
     name: '地獄盛りごはん',
     *run(ctx) {

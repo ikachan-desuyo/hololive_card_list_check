@@ -45,5 +45,6 @@ export default {
     roleTags: ['comboPiece', 'finisher'],
     synergyWith: { names: ['夏色まつり'], tags: ['1期生'] },
     confirmValue: 3,
+    collabValue: ({ engine, player }) => (player.oshi && engine._nameIs(player.oshi, '夏色まつり') && engine._hasColorCard(player.oshi, '黄') && player.holoPower.length > 0 && engine._stageHolomems(player).length > 0 && engine._stageHolomems(player).every((h) => engine._nameIs(h.stack[0], '夏色まつり')) ? 26 : 0),
   },
 };

@@ -7,6 +7,7 @@ export default {
       const p = engine.state.players[idx];
       return p.hand.length >= 3 && p.deck.length >= 2 ? 10 : -10;
     },
+    bloomValue: ({ player }) => { const hs = player.hand.filter((c) => c.kind === 'holomen'); return hs.some((a) => hs.some((b) => a !== b && (a.tags || []).some((t) => (b.tags || []).includes(t)))) ? 28 : 0; },
   },
   bloomEffect: {
     name: 'みんなで作る最高のfes',

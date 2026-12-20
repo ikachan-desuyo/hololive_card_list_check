@@ -12,6 +12,7 @@ export default {
   spOshiSkill: {
     name: 'カードチェンジ',
     aiSkip: (eng, idx) => { const p = eng.state.players[idx]; return p.deck.length === 0 && p.hand.length === 0; },
+    ai: { value: ({ player }) => (player.deck.length >= 2 ? 22 : player.deck.length === 1 ? 10 : -10) },
     *run(ctx) {
       ctx.draw(2);
       if (ctx.player.hand.length === 0) return;

@@ -7,9 +7,22 @@ export default {
       if (player.deck.length === 0) return 0;
       const debuts = player.hand.filter((c) => c.kind === 'holomen' && engine._hasBloomLevel(c, 'Debut'));
       if (debuts.length === 0) return 0;
-      // 公開情報（ステージに同名Debutがいて手札に余剰Debutがある場合）のみ優先評価
-      const hasBase = debuts.some((d) => engine._stageHolomems(player).some((h) => engine._nameIs(h.stack[0], d.name)));
-      return hasBase ? 30 : 12;
+      const stage = engine._stageHolomems(player);
+      const stageCount = stage.length;
+      // 公開情報＋手札のみで評価:
+      // ①ステージに同名土台があり、かつ手札にその名前の非Buzz 1st がまだ無い → 余剰Debutを本命1stへ交換する最良局面
+      const hasMissing1stSwap = debuts.some((d) => {
+        const hasBase = stage.some((h) => engine._nameIs(h.stack[0], d.name));
+        if (!hasBase) return false;
+        const has1stInHand = player.hand.some((c) => c.kind === 'holomen'
+          && engine._hasBloomLevel(c, '1st') && !c.buzz && engine._nameIs(c, d.name));
+        return !has1stInHand;
+      });
+      if (hasMissing1stSwap) return 56;
+      const hasBase = debuts.some((d) => stage.some((h) => engine._nameIs(h.stack[0], d.name)));
+      if (hasBase) return 38;
+      if (stageCount >= 5 || debuts.some((d) => (d.hp || 0) <= 70 && stageCount >= 2)) return 22;
+      return stageCount < 3 && debuts.length <= 1 ? 10 : 20;
     },
   },
   support: {

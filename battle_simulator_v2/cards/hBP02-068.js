@@ -9,6 +9,7 @@
  */
 export default {
   number: 'hBP02-068',
+  ai: { collabValue: ({ player }) => ([player.center, player.collab].some((h) => h && (h.stack[0].tags || []).includes('歌')) ? 20 : 0) },
   collabEffect: {
     name: '音の魔人',
     *run(ctx) {

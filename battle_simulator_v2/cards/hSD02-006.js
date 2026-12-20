@@ -1,7 +1,7 @@
 /** 百鬼あやめ (hSD02-006) 赤・1st・HP140 */
 export default {
   number: 'hSD02-006',
-  ai: { confirmValue: ({ engine, idx }) => (engine.state.players[idx].hand.length >= 2 ? 12 : -5) },
+  ai: { confirmValue: ({ engine, idx }) => (engine.state.players[idx].hand.length >= 2 ? 12 : -5), bloomValue: ({ player, opp }) => (player.hand.length > 0 && (opp.center || opp.collab) ? 22 : 0), },
   bloomEffect: {
     name: 'お誕生日会',
     *run(ctx) {

@@ -4,6 +4,7 @@ export default {
   ai: {
     synergyWith: { tags: ['Myth'] },
     confirmValue: ({ engine, idx }) => (engine.state.players[idx].hand.length >= 2 ? 8 : -5),
+    collabValue: ({ engine, player }) => (engine._stageHolomems(player).some((h) => (h.stack[0].tags || []).includes('Myth')) && player.hand.some((c) => c.kind === 'holomen') && player.deck.length > 0 ? 22 : 0),
   },
   collabEffect: {
     name: 'ショータイム',

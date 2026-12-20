@@ -35,5 +35,6 @@ export default {
     roleTags: ['ramp'],
     synergyWith: { names: ['大神ミオ'], tags: ['ゲーマーズ'] },
     confirmValue: ({ player }) => (player.cheerDeck.length > 0 ? 2 : -1),
+    collabValue: ({ player }) => (player.hand.some((c) => c.supportType === 'マスコット' || c.supportType === 'ファン') ? 18 : 0),
   },
 };

@@ -1,7 +1,7 @@
 /** 姫森ルーナ (hBP03-014) 白・2nd */
 export default {
   number: 'hBP03-014',
-  ai: { roleTags: ['recycle'], synergyWith: { names: ['姫森ルーナ', 'ルーナイト'] } },
+  ai: { roleTags: ['recycle'], synergyWith: { names: ['姫森ルーナ', 'ルーナイト'] }, bloomValue: ({ engine, player }) => (player.oshi && engine._nameIs(player.oshi, '姫森ルーナ') && player.archive.some((c) => engine._nameIs(c, 'ルーナイト')) ? 32 : 0), },
   bloomEffect: {
     name: 'ルーナについてくるのら～',
     *run(ctx) {

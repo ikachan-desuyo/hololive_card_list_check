@@ -1,7 +1,7 @@
 /** 火威青 (hBP03-049) 青・1st・Buzz */
 export default {
   number: 'hBP03-049',
-  ai: { roleTags: ['ramp', 'removal'], synergyWith: { tags: ['ReGLOSS'] } },
+  ai: { roleTags: ['ramp', 'removal'], synergyWith: { tags: ['ReGLOSS'] }, bloomValue: ({ player }) => (player.center && (player.center.stack[0].tags || []).includes('ReGLOSS') && player.cheerDeck.length > 0 ? 42 : 0), },
   bloomEffect: {
     name: '困ったお姫様たちだね',
     *run(ctx) {

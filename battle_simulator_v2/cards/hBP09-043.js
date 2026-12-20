@@ -42,5 +42,6 @@ export default {
   ai: {
     roleTags: ['ramp', 'removal'],
     synergyWith: { names: ['カエラ・コヴァルスキア'], tags: ["カエラ'sアームズ"] },
+    collabValue: ({ engine, player }) => (engine._stageHolomems(player).reduce((s, h) => s + (h.attachments || []).filter((a) => a.supportType === 'ツール' && (a.tags || []).includes("カエラ'sアームズ")).length, 0) >= 2 && player.archive.some((c) => c.kind === 'cheer') ? 32 : 0),
   },
 };

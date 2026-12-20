@@ -29,5 +29,6 @@ export default {
     roleTags: ['search'],
     synergyWith: { names: ['百鬼あやめ'], tags: ['2期生'] },
     confirmValue: ({ player }) => (player.cheerDeck.length > 5 ? 2 : -1),
+    collabValue: ({ engine, player }) => (player.cheerDeck.length > 0 && player.deck.length > 0 && engine._stageCount(player) < 6 ? 22 : 0),
   },
 };

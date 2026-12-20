@@ -3,7 +3,7 @@ import { KnowledgeTracker } from '../core/knowledge.js';
 
 export default {
   number: 'hBP06-037',
-  ai: { roleTags: ['recycle', 'removal'] },
+  ai: { roleTags: ['recycle', 'removal'], bloomValue: ({ engine, player }) => (player.archive.some((c) => c.kind === 'cheer' && engine._hasColorCard(c, '赤')) ? 22 : 0), },
   bloomEffect: {
     name: 'お参りデート',
     *run(ctx) {

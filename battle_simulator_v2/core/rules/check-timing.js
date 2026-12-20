@@ -570,6 +570,11 @@ export function processDown(engine, p, pos, next) {
             const use = yield {
               kind: 'confirm',
               player: ownerIdx,
+              sourceNumber: p.oshi?.number ?? null,
+              intent: 'oshiSkillConfirm',
+              oshiSkillKey: 'onDownOshiSkill',
+              oshiSkillCost: sd.cost ?? 0,
+              isSpOshiSkill: !!sd.sp,
               title: sd.title || '推しスキルを使いますか？',
               sourceMeta: {
                 cardNumber: p.oshi?.number ?? null,
@@ -731,6 +736,11 @@ export function processDown(engine, p, pos, next) {
                   const use = yield {
                     kind: 'confirm',
                     player: kIdx,
+                    sourceNumber: kp.oshi?.number ?? null,
+                    intent: 'oshiSkillConfirm',
+                    oshiSkillKey: 'onDamageDealtOshiSkills',
+                    oshiSkillCost: sd.cost ?? 0,
+                    isSpOshiSkill: !!sd.sp,
                     title: sd.title || '推しスキルを使いますか？',
                     sourceMeta: {
                       cardNumber: kp.oshi?.number ?? null,
@@ -870,6 +880,11 @@ export function offerTimingOshiSkills(engine, skillKey, ownerIdx, attackInfo, af
       player: ownerIdx,
       request: {
         kind: 'confirm',
+        sourceNumber: p.oshi?.number ?? null,
+        intent: 'oshiSkillConfirm',
+        oshiSkillKey: skillKey,
+        oshiSkillCost: skill.cost ?? 0,
+        isSpOshiSkill: !!skill.sp,
         title: skill.title || '推しスキルを使いますか？',
         sourceMeta: {
           cardNumber: p.oshi?.number ?? null,
@@ -1091,6 +1106,11 @@ export function* cheerArchiveBatchGen(engine, runCtx) {
   const use = yield {
     kind: 'confirm',
     player: ownerIdx,
+    sourceNumber: p.oshi?.number ?? null,
+    intent: 'oshiSkillConfirm',
+    oshiSkillKey: 'onCheerArchivedBatchOshiSkill',
+    oshiSkillCost: od.cost ?? 0,
+    isSpOshiSkill: !!od.sp,
     title: od.title || `${od.sp ? 'SP' : ''}推しスキルを使いますか？（アーカイブしたエール${count}枚）`,
     sourceMeta: {
       cardNumber: p.oshi?.number ?? null,

@@ -14,5 +14,5 @@ export default {
       dmgBonus: (ctx) => ((ctx.player.artsUsedCountThisTurn || 0) === 3 ? 30 : 0),
     },
   },
-  ai: { roleTags: ['removal', 'comboPiece'], synergyWith: { names: ['獅白ぼたん'] } },
+  ai: { roleTags: ['removal', 'comboPiece'], synergyWith: { names: ['獅白ぼたん'] }, bloomValue: ({ player, holomem, opp }) => (player.center === holomem && opp.center ? 32 : 0), },
 };

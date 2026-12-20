@@ -50,5 +50,6 @@ export default {
   ai: {
     roleTags: ['ramp', 'removal'],
     synergyWith: { names: ['常闇トワ'], tags: ['歌'] },
+    bloomValue: ({ engine, player }) => (player.cheerDeck.length > 0 && engine._stageHolomems(player).some((h) => engine._nameIs(h.stack[0], '常闇トワ')) ? 40 : 0),
   },
 };

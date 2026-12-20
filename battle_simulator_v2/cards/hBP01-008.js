@@ -23,6 +23,14 @@ export default {
       return !p.archive.some((c) => c.kind === 'cheer')
         || !engine._stageHolomems(p).some((h) => (h.stack[0].tags || []).includes('ID'));
     },
+    ai: {
+      value({ engine, player }) {
+        const cheerCnt = player.archive.filter((c) => c.kind === 'cheer').length;
+        const hasId = engine._stageHolomems(player).some((h) => (h.stack[0].tags || []).includes('ID'));
+        if (cheerCnt === 0 || !hasId) return -10;
+        return 18 + Math.min(5, cheerCnt) * 10;
+      },
+    },
     *run(ctx) {
       yield* ctx.sendCheerFromArchive({
         target: { tag: 'ID' },

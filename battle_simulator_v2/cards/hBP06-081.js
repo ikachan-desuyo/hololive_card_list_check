@@ -1,7 +1,7 @@
 /** 大空スバル (hBP06-081) 黄・2nd */
 export default {
   number: 'hBP06-081',
-  ai: { roleTags: ['search', 'ramp'], synergyWith: { names: ['大空スバル'] } },
+  ai: { roleTags: ['search', 'ramp'], synergyWith: { names: ['大空スバル'] }, bloomValue: ({ engine, player }) => (player.oshi && engine._nameIs(player.oshi, '大空スバル') && engine._stageHolomems(player).some((h) => (h.cheers || []).length > 0) && player.deck.length > 0 ? 22 : 0), },
   bloomEffect: {
     name: '出動！ ドタバタ大空警察!!',
     *run(ctx) {

@@ -22,11 +22,17 @@ export default {
       const cheers = ctx.player.archive.filter((c) => c.kind === 'cheer');
       const maxCount = Math.min(3, targets.length * 2, cheers.length);
       if (maxCount <= 0) return;
+      const targetPositions = [
+        ...(ctx.player.center ? [{ zone: 'center', index: 0 }] : []),
+        ...(ctx.player.collab ? [{ zone: 'collab', index: 0 }] : []),
+      ];
       const picked = yield ctx.chooseCards({
         cards: cheers,
         count: maxCount,
         title: `アーカイブから送るエールを選択（${maxCount}枚）`,
-        intent: 'gain',
+        intent: 'cheerPick',
+        ...(targetPositions.length === 1 ? { cheerDestPos: targetPositions[0] } : {}),
+        cheerTargetPositions: targetPositions,
       });
       if (!picked || picked.length === 0) return;
       for (let i = 0; i < picked.length; i++) {

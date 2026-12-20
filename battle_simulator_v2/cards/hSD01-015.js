@@ -1,6 +1,7 @@
 /** 博衣こより (hSD01-015) 無色・Spot・HP50 */
 export default {
   number: 'hSD01-015',
+  ai: { collabValue: ({ engine, player }) => (player.center && ((engine._nameIs(player.center.stack[0], 'ときのそら') && player.deck.length > 0) || (engine._nameIs(player.center.stack[0], 'AZKi') && player.cheerDeck.length > 0)) ? 30 : 0) },
   collabEffect: {
     name: 'SoAzKo',
     *run(ctx) {

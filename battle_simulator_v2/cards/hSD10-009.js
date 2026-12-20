@@ -1,6 +1,7 @@
 /** 綺々羅々ヴィヴィ (hSD10-009) 紫・2nd・HP200 */
 export default {
   number: 'hSD10-009',
+  ai: { collabValue: ({ player, opp }) => (opp.hand.length > 0 && player.deck.length > 0 ? 22 : 0) },
   collabEffect: {
     name: '美の求道者',
     *run(ctx) {

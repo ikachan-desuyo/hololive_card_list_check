@@ -1,7 +1,7 @@
 /** 儒烏風亭らでん (hBP04-021) 緑・Debut */
 export default {
   number: 'hBP04-021',
-  ai: { roleTags: ['wall'], synergyWith: { tags: ['ReGLOSS', 'きのこ'] } },
+  ai: { roleTags: ['wall'], synergyWith: { tags: ['ReGLOSS', 'きのこ'] }, collabValue: ({ engine, player }) => ((player.supportsPlayedThisTurn || []).some((c) => c.supportType === 'イベント' && (c.tags || []).includes('きのこ')) && engine._stageHolomems(player).some((h) => (h.stack[0].tags || []).includes('ReGLOSS') && (h.damage || 0) > 0) ? 20 : 0), },
   collabEffect: {
     name: 'あなたに学びと面白いをお届け',
     *run(ctx) {

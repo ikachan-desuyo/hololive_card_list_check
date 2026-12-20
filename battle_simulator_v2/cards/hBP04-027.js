@@ -1,7 +1,7 @@
 /** パヴォリア・レイネ (hBP04-027) 緑・1st */
 export default {
   number: 'hBP04-027',
-  ai: { roleTags: ['ramp'], synergyWith: { names: ['クレイジー・オリー', 'アーニャ・メルフィッサ'] } },
+  ai: { roleTags: ['ramp'], synergyWith: { names: ['クレイジー・オリー', 'アーニャ・メルフィッサ'] }, bloomValue: ({ engine, player }) => (player.cheerDeck.length > 0 && engine._stageHolomems(player).some((h) => engine._nameIs(h.stack[0], 'クレイジー・オリー') || engine._nameIs(h.stack[0], 'アーニャ・メルフィッサ')) ? 40 : 0), },
   bloomEffect: {
     name: 'HOLORO',
     *run(ctx) {

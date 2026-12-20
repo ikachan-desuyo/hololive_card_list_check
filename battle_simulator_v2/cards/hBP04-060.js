@@ -1,7 +1,7 @@
 /** 紫咲シオン (hBP04-060) 紫・1st・Buzz */
 export default {
   number: 'hBP04-060',
-  ai: { roleTags: ['removal', 'disrupt'] },
+  ai: { roleTags: ['removal', 'disrupt'], bloomValue: ({ opp }) => (opp.center && opp.archive.some((c) => c.kind === 'cheer') ? 30 : 0), },
   bloomEffect: {
     name: 'エールリバース',
     *run(ctx) {

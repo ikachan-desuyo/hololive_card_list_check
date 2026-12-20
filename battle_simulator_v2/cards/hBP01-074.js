@@ -1,7 +1,7 @@
 /** ハコス・ベールズ (hBP01-074) 赤・1st */
 export default {
   number: 'hBP01-074',
-  ai: { roleTags: ['recycle'], synergyWith: { tags: ['EN'] } },
+  ai: { roleTags: ['recycle'], synergyWith: { tags: ['EN'] }, bloomValue: ({ engine, player, holomem }) => (holomem && engine._hasBloomLevel(holomem, 'Debut') && player.archive.some((c) => c.kind === 'holomen' && (engine._hasBloomLevel(c, 'Debut') || engine._hasBloomLevel(c, '1st'))) ? 34 : 0), },
   bloomEffect: {
     name: 'ネズミアイドルがいよいよ登場！',
     *run(ctx) {

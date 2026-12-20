@@ -21,5 +21,5 @@ export default {
       },
     },
   },
-  ai: { roleTags: ['recycle', 'draw'], synergyWith: { names: ['姫森ルーナ', 'ルーナイト'] } },
+  ai: { roleTags: ['recycle', 'draw'], synergyWith: { names: ['姫森ルーナ', 'ルーナイト'] }, collabValue: ({ engine, player }) => (player.oshi && engine._nameIs(player.oshi, '姫森ルーナ') && player.archive.some((c) => c.supportType === 'アイテム' && (c.name || '').includes('パソコン')) ? 26 : 0), },
 };

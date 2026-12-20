@@ -55,5 +55,6 @@ export default {
   ai: {
     roleTags: ['finisher', 'recycle'],
     synergyWith: { names: ['ネリッサ・レイヴンクロフト'], tags: ['Advent', '歌'] },
+    bloomValue: ({ player }) => (player.holoPower.length > 0 ? 26 : 0),
   },
 };

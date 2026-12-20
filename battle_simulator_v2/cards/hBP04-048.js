@@ -1,7 +1,16 @@
 /** 雪花ラミィ (hBP04-048) 青・2nd */
 export default {
   number: 'hBP04-048',
-  ai: { roleTags: ['ramp', 'removal'], synergyWith: { names: ['雪民', '雪花ラミィ'] } },
+  ai: {
+    roleTags: ['ramp', 'removal'],
+    synergyWith: { names: ['雪民', '雪花ラミィ'] },
+    bloomValue: ({ engine, player }) => {
+      if (player.cheerDeck.length === 0) return 0;
+      const hasYukiminLamy = engine._stageHolomems(player).some((h) =>
+        engine._nameIs(h.stack[0], '雪花ラミィ') && (h.attachments || []).some((a) => engine._nameIs(a, '雪民')));
+      return hasYukiminLamy ? 45 : 0;
+    },
+  },
   bloomEffect: {
     name: 'ユニーリアの令嬢',
     *run(ctx) {
@@ -21,6 +30,7 @@ export default {
           type: 'selfCheer',
           count: 1,
           optional: true,
+          bonusSpecialDamage: 30,
           title: 'エール1枚をアーカイブして特殊ダメージ30を与えますか？',
         });
         if (!paid.paid) return;

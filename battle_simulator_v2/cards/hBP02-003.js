@@ -31,6 +31,16 @@ export default {
       const opp = engine.state.players[1 - ownerIdx];
       return !(opp.center || opp.collab);
     },
+    ai: {
+      value({ engine, player, opp }) {
+        if (!player.center || !engine._nameIs(player.center.stack[0], '宝鐘マリン')) return -20;
+        const amt = (player.center.stack.length - 1) * 50;
+        const targets = [opp.center, opp.collab].filter(Boolean);
+        if (amt <= 0 || targets.length === 0) return -20;
+        if (targets.some((t) => engine.effectiveHp(t) - (t.damage || 0) <= amt)) return 85;
+        return amt >= 100 ? 60 : 35;
+      },
+    },
     *run(ctx) {
       const center = ctx.player.center;
       if (!center || !ctx.nameIs(center.stack[0], '宝鐘マリン')) return;

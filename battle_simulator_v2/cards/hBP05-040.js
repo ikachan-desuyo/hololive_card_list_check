@@ -1,7 +1,7 @@
 /** miComet (hBP05-040) 赤・1st */
 export default {
   number: 'hBP05-040',
-  ai: { roleTags: ['comboPiece', 'ramp'], synergyWith: { names: ['さくらみこ', '星街すいせい'] } },
+  ai: { roleTags: ['comboPiece', 'ramp'], synergyWith: { names: ['さくらみこ', '星街すいせい'] }, collabValue: ({ engine, player }) => (player.life.length <= 3 && player.center && player.center.bloomedTurn === engine.state.turn && (engine._nameIs(player.center.stack[0], 'さくらみこ') || engine._nameIs(player.center.stack[0], '星街すいせい')) && player.hand.some((c) => c.kind === 'holomen' && engine._canBloom(player.center, c, { ignorePlacedThisTurn: true, ignoreBloomedThisTurn: true })) ? 38 : 0), },
   collabEffect: {
     name: 'ビジネスフレンド',
     *run(ctx) {

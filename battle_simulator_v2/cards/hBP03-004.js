@@ -27,7 +27,20 @@ export default {
     name: 'BAU BAU!',
     aiSkip(engine, ownerIdx) {
       const p = engine.state.players[ownerIdx];
-      return !engine._stageHolomems(p).some((h) => (h.stack[0].tags || []).includes('Advent'));
+      const opp = engine.state.players[1 - ownerIdx];
+      if (engine.state.firstPlayer === ownerIdx && p.turnCount === 1) return true;
+      if ((opp.back || []).length === 0) return true;
+      return ![p.center, p.collab].some((h) => h && !h.rested && (h.stack[0].tags || []).includes('Advent')
+        && (h.stack[0].arts || []).some((a) => engine._canPayCheers(h.cheers, a.cost)));
+    },
+    ai: {
+      value({ engine, idx, player, opp }) {
+        if (engine.state.firstPlayer === idx && player.turnCount === 1) return -10;
+        if ((opp.back || []).length === 0) return -10;
+        const ready = [player.center, player.collab].some((h) => h && !h.rested && (h.stack[0].tags || []).includes('Advent')
+          && (h.stack[0].arts || []).some((a) => engine._canPayCheers(h.cheers, a.cost)));
+        return ready ? 42 : -10;
+      },
     },
     *run(ctx) {
       const entry = yield ctx.chooseHolomem({

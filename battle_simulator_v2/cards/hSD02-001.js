@@ -12,6 +12,13 @@ export default {
   spOshiSkill: {
     name: 'さあ！もう一度！',
     aiSkip: (eng, idx) => !eng.state.players[idx].archive.some((c) => c?.kind === 'holomen' && eng._hasColorCard(c, '赤')),
+    ai: {
+      value({ engine, player }) {
+        const reds = player.archive.filter((c) => c?.kind === 'holomen' && engine._hasColorCard(c, '赤'));
+        if (reds.length === 0) return -10;
+        return reds.some((c) => engine._hasBloomLevel(c, '2nd')) ? 26 : 16;
+      },
+    },
     *run(ctx) {
       yield* ctx.recoverArchiveToHand({ match: { kind: 'holomen', color: '赤' }, count: 1, title: 'アーカイブから手札に戻す赤ホロメンを選択' });
     },

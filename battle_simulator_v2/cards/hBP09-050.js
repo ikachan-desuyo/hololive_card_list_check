@@ -32,5 +32,6 @@ export default {
   ai: {
     roleTags: ['disrupt', 'finisher'],
     synergyWith: { names: ['大空スバル', 'ハコス・ベールズ'], tags: ['Promise'] },
+    collabValue: ({ engine, player, opp }) => (player.oshi && engine._nameIs(player.oshi, '大空スバル') && opp.back.length > 0 ? 28 : 0),
   },
 };

@@ -51,5 +51,6 @@ export default {
   ai: {
     roleTags: ['search', 'removal'],
     synergyWith: { names: ['大空スバル', 'ハコス・ベールズ'], tags: ['Promise'] },
+    bloomValue: ({ engine, player }) => (player.oshi && engine._nameIs(player.oshi, '大空スバル') && player.deck.length > 0 ? 44 : 0),
   },
 };

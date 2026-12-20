@@ -21,5 +21,5 @@ export default {
       },
     },
   },
-  ai: { roleTags: ['search', 'draw'], synergyWith: { names: ['アキ・ローゼンタール'], tags: ['1期生'] } },
+  ai: { roleTags: ['search', 'draw'], synergyWith: { names: ['アキ・ローゼンタール'], tags: ['1期生'] }, bloomValue: ({ engine, player }) => (engine._stageCount(player) <= 3 && player.deck.length > 0 ? 36 : 0), },
 };

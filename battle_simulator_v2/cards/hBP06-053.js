@@ -9,6 +9,11 @@ export default {
         side: 'opp',
         filter: { zone: ['center', 'collab'] },
         title: '特殊ダメージを与える相手ホロメンを選択（センターかコラボ）',
+        intent: 'specialDamage',
+        specialAmount: (e) => e.holomem.damage || 0,
+        noLifeOnDown: false,
+        sourceHolomem: ctx.sourceHolomem,
+        sourceCard: ctx.sourceCard,
       });
       if (target && target.holomem.damage > 0) yield* ctx.dealSpecialDamage(target, target.holomem.damage);
     },

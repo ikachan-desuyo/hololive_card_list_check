@@ -1,7 +1,7 @@
 /** 沙花叉クロヱ (hBP06-055) 青・2nd */
 export default {
   number: 'hBP06-055',
-  ai: { roleTags: ['ramp', 'draw', 'finisher'], synergyWith: { names: ['紫咲シオン'] } },
+  ai: { roleTags: ['ramp', 'draw', 'finisher'], synergyWith: { names: ['紫咲シオン'] }, collabValue: ({ engine, player, opp }) => (player.oshi && engine._nameIs(player.oshi, '紫咲シオン') && (opp.archive.some((c) => c.kind === 'cheer') || player.deck.length > 0) ? 24 : 0), },
   collabEffect: {
     name: 'ワンワーーン！！！',
     *run(ctx) {

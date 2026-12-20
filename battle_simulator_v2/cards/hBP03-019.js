@@ -8,6 +8,7 @@ export default {
       const opp = engine.state.players[1 - idx];
       return opp.center || opp.collab ? 8 : -5;
     },
+    bloomValue: ({ engine, idx }) => (engine.state.modifiers.some((m) => m.kind === 'oncePerTurnUsed' && m.key === 'hBP03-019:歌う事は楽しい事' && m.ownerIdx === idx) ? 0 : 30),
   },
   bloomEffect: {
     name: '歌う事は楽しい事',

@@ -1,7 +1,7 @@
 /** 戌神ころね (hBP06-068) 紫・1st */
 export default {
   number: 'hBP06-068',
-  ai: { roleTags: ['search', 'draw'], synergyWith: { names: ['ゆび'] } },
+  ai: { roleTags: ['search', 'draw'], synergyWith: { names: ['ゆび'] }, bloomValue: ({ engine, idx, player }) => (engine.state.modifiers.some((m) => m.kind === 'oncePerTurnUsed' && m.key === 'hBP06-068:まかしなー' && m.ownerIdx === idx) || player.deck.length === 0 ? 0 : 34), },
   bloomEffect: {
     name: 'まかしなー',
     *run(ctx) {

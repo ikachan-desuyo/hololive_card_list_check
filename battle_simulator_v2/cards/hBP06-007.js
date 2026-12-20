@@ -24,6 +24,16 @@ export default {
       const p = engine.state.players[idx];
       return p.deck.length === 0 && !p.archive.some((c) => nameIs(engine, c, 'ろぼさー'));
     },
+    ai: {
+      value({ engine, player }) {
+        const robosaa = player.archive.filter((c) => nameIs(engine, c, 'ろぼさー')).length;
+        const hasHost = engine._stageHolomems(player).some((h) => nameIs(engine, h.stack[0], 'ロボ子さん'));
+        const attachVal = hasHost ? robosaa * 14 : 0;
+        const drawVal = player.hand.length <= 2 && player.deck.length >= 2 ? 18 : 0;
+        const total = attachVal + drawVal;
+        return total > 0 ? total : -10;
+      },
+    },
     *run(ctx) {
       ctx.draw(2);
       const n = Math.min(2, ctx.player.hand.length);

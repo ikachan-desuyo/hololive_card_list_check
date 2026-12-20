@@ -52,6 +52,15 @@ export default {
       const opp = engine.state.players[1 - idx];
       return !(opp.center || opp.collab);
     },
+    ai: {
+      value({ opp }) {
+        const targets = [opp.center, opp.collab].filter(Boolean);
+        if (targets.length === 0) return -10;
+        const maxDmg = Math.max(0, ...targets.map((h) => h.damage || 0));
+        const maxCh = Math.max(0, ...targets.map((h) => (h.cheers || []).length));
+        return maxDmg >= 40 || maxCh >= 2 ? 24 : 8;
+      },
+    },
     *run(ctx) {
       const oppIdx = 1 - ctx.playerIdx;
       const opp = ctx.opponent;

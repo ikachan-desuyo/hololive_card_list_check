@@ -1,7 +1,7 @@
 /** シオリ・ノヴェラ (hBP04-053) 青・1st・Buzz */
 export default {
   number: 'hBP04-053',
-  ai: { roleTags: ['ramp', 'removal'], synergyWith: { tags: ['EN'] } },
+  ai: { roleTags: ['ramp', 'removal'], synergyWith: { tags: ['EN'] }, bloomValue: ({ engine, player }) => (player.cheerDeck.length > 0 && engine._stageHolomems(player).some((h) => (h.stack[0].tags || []).includes('EN')) ? 40 : 0), },
   bloomEffect: {
     name: '禁断の知識',
     *run(ctx) {

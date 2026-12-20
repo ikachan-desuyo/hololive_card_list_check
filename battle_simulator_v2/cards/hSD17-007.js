@@ -1,6 +1,7 @@
 /** 星街すいせい (hSD17-007) 青・1st・HP130 */
 export default {
   number: 'hSD17-007',
+  ai: { bloomValue: ({ player, holomem, opp }) => (player.back.includes(holomem) && opp.back.length > 0 ? 20 : 0) },
   bloomEffect: {
     name: 'Message for You -すいせい-',
     zone: ['back'],

@@ -1,7 +1,7 @@
 /** アイラニ・イオフィフティーン (hBP01-054) 緑・1st */
 export default {
   number: 'hBP01-054',
-  ai: { roleTags: ['ramp'], synergyWith: { tags: ['ID'] } },
+  ai: { roleTags: ['ramp'], synergyWith: { tags: ['ID'] }, bloomValue: ({ engine, player }) => (player.cheerDeck.length > 0 && engine._stageHolomems(player).some((h) => (h.stack[0].tags || []).includes('ID') && !engine._nameIs(h.stack[0], 'アイラニ・イオフィフティーン')) ? 40 : 0), },
   bloomEffect: {
     name: '緑の光が広がる海',
     *run(ctx) {

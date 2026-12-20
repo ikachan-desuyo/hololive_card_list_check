@@ -4,6 +4,7 @@ export default {
   ai: {
     roleTags: ['draw'],
     confirmValue: ({ engine, idx }) => (engine.state.players[idx].deck.length >= 2 ? 14 : -10),
+    collabValue: ({ engine, player, holomem }) => (player.oshi && engine._nameIs(player.oshi, '星街すいせい') && (holomem?.cheers || []).some((c) => engine.effects.cheerEffectiveColors(holomem, c).has('青')) ? 20 : 0),
   },
   collabEffect: {
     name: '煌きのワードローブ',

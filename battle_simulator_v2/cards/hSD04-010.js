@@ -1,6 +1,7 @@
 /** 大空スバル (hSD04-010) 無色・Spot・HP60 */
 export default {
   number: 'hSD04-010',
+  ai: { collabValue: ({ engine, player }) => (player.center && engine._nameIs(player.center.stack[0], '癒月ちょこ') && player.archive.some((c) => c.kind === 'cheer') ? 30 : 0) },
   collabEffect: {
     name: 'ちよこーーッ！！',
     *run(ctx) {

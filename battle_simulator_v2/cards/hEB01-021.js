@@ -24,5 +24,6 @@ export default {
   ai: {
     roleTags: ['comboPiece'],
     synergyWith: { names: ['博衣こより', 'こよりの助手くん'] },
+    collabValue: ({ engine, player }) => (engine._stageHolomems(player).some((h) => (h.attachments || []).some((a) => engine._nameIs(a, 'こよりの助手くん'))) && engine._stageHolomems(player).some((h) => (h.damage || 0) > 0) ? 20 : 0),
   },
 };

@@ -16,6 +16,7 @@
  */
 export default {
   number: 'hBP02-012',
+  ai: { bloomValue: ({ engine, player }) => (engine._stageHolomems(player).some((h) => (h.attachments || []).some((a) => a.supportType === 'マスコット')) ? 24 : 0) },
   bloomEffect: {
     name: 'ちょっと動かしますね',
     *run(ctx) {

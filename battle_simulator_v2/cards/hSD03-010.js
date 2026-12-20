@@ -1,6 +1,7 @@
 /** 戌神ころね (hSD03-010) 無色・Spot・HP70 */
 export default {
   number: 'hSD03-010',
+  ai: { collabValue: ({ engine, player }) => (player.center && engine._nameIs(player.center.stack[0], '猫又おかゆ') && player.deck.length > 0 ? 28 : 0) },
   collabEffect: {
     name: '泥棒建設インターン',
     *run(ctx) {

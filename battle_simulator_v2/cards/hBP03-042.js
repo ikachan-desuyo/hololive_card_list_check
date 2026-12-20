@@ -9,6 +9,13 @@
  */
 export default {
   number: 'hBP03-042',
+  ai: {
+    bloomValue: ({ engine, player, opp }) => (
+      engine._stageHolomems(player).some((h) => engine._nameIs(h.stack[0], 'モココ・アビスガード'))
+        && (opp.center || opp.back.length > 0)
+        ? 30 : 0
+    ),
+  },
   bloomEffect: {
     name: 'フワ花流水',
     *run(ctx) {
@@ -19,6 +26,11 @@ export default {
         side: 'opp',
         filter: (e) => e.pos.zone === 'center' || e.pos.zone === 'back',
         title: '特殊ダメージ20を与える相手ホロメンを選択（センターかバック）',
+        intent: 'specialDamage',
+        specialAmount: 20,
+        noLifeOnDown: true,
+        sourceHolomem: ctx.sourceHolomem,
+        sourceCard: ctx.sourceCard,
       });
       if (!target) return;
       yield* ctx.dealSpecialDamage(target, 20, { noLifeOnDown: true });

@@ -1,7 +1,7 @@
 /** 尾丸ポルカ (hBP05-034) 赤・2nd */
 export default {
   number: 'hBP05-034',
-  ai: { roleTags: ['recycle', 'finisher'], synergyWith: { names: ['尾丸ポルカ', '座員'] } },
+  ai: { roleTags: ['recycle', 'finisher'], synergyWith: { names: ['尾丸ポルカ', '座員'] }, bloomValue: ({ player, holomem }) => (player.center === holomem && player.hand.length > 0 ? 26 : 0), },
   bloomEffect: {
     name: 'おまたせ～！',
     zone: ['center'],

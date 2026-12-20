@@ -28,6 +28,14 @@ export default {
       const c = engine.state.players[idx].center;
       return !c || !engine._hasBloomLevel(c, '2nd') || !engine._nameIs(c.stack[0], '綺々羅々ヴィヴィ');
     },
+    ai: {
+      value({ engine, player, opp }) {
+        const c = player.center;
+        if (!c || !engine._hasBloomLevel(c, '2nd') || !engine._nameIs(c.stack[0], '綺々羅々ヴィヴィ')) return -10;
+        if (player.hand.length <= 2 && opp.hand.length >= 5) return 36;
+        return player.hand.length <= 3 ? 16 : -10;
+      },
+    },
     *run(ctx) {
       const c = ctx.player.center;
       if (!c || !ctx.isBloomLevel(c, '2nd') || !ctx.nameIs(c.stack[0], '綺々羅々ヴィヴィ')) return;

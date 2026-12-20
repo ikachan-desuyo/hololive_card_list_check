@@ -33,5 +33,6 @@ export default {
     roleTags: ['ramp'],
     synergyWith: { names: ['大神ミオ'], tags: ['ゲーマーズ'] },
     confirmValue: ({ player }) => (player.deck.length > 5 && player.cheerDeck.length > 0 ? 1 : -1),
+    bloomValue: ({ player }) => (player.deck.length > 0 ? 22 : 0),
   },
 };

@@ -5,6 +5,7 @@ export default {
     roleTags: ['removal'],
     synergyWith: { tags: ['ID'] },
     confirmValue: ({ engine, idx }) => (engine.state.players[1 - idx].back.length >= 2 ? 12 : -5),
+    bloomValue: ({ engine, player, opp }) => (opp.back.length > 0 && engine._stageHolomems(player).some((h) => (h.stack[0].tags || []).includes('ID') && (h.cheers || []).length > 0) ? 24 : 0),
   },
   bloomEffect: {
     name: 'バーチャルマーケティング',

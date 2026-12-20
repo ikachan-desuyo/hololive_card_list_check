@@ -7,7 +7,12 @@ export default {
       *run(ctx) {
         const nonPurple = ctx.sourceHolomem.cheers.filter((c) => !ctx.cheerEffectiveColors(ctx.sourceHolomem, c).has('紫'));
         if (nonPurple.length === 0 || !ctx.hasCards('archive', { kind: 'holomen' })) return;
-        const ok = yield ctx.confirm('紫以外のエール1枚をアーカイブして、アーカイブのホロメン1枚を手札に戻しますか？');
+        const ok = yield ctx.confirm('紫以外のエール1枚をアーカイブして、アーカイブのホロメン1枚を手札に戻しますか？', '発動する', '発動しない', {
+          intent: 'optionalCheerCost',
+          cheerCostType: 'selfCheer',
+          cheerCostCount: 1,
+          sourceHolomem: ctx.sourceHolomem,
+        });
         if (!ok) return;
         const cheer = yield ctx.chooseCard({ cards: nonPurple, title: 'コスト: アーカイブする紫以外のエールを選択', intent: 'discard' });
         if (!cheer) return;

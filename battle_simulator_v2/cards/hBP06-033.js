@@ -1,7 +1,7 @@
 /** 儒烏風亭らでん (hBP06-033) 緑・1st */
 export default {
   number: 'hBP06-033',
-  ai: { roleTags: ['draw', 'ramp'], synergyWith: { tags: ['きのこ', 'ReGLOSS'] } },
+  ai: { roleTags: ['draw', 'ramp'], synergyWith: { tags: ['きのこ', 'ReGLOSS'] }, bloomValue: ({ engine, idx, player }) => (!engine.state.modifiers.some((m) => m.kind === 'oncePerTurnUsed' && m.key === 'hBP06-033:濡羽色のほころび' && m.ownerIdx === idx) && (player.supportsPlayedThisTurn || []).some((c) => c.supportType === 'イベント' && (c.tags || []).includes('きのこ')) ? 40 : 0), },
   bloomEffect: {
     name: '濡羽色のほころび',
     *run(ctx) {

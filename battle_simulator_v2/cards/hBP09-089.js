@@ -46,5 +46,6 @@ export default {
   ai: {
     roleTags: ['ramp', 'finisher'],
     synergyWith: { names: ['アユンダ・リス'], tags: ['ID1期生'] },
+    bloomValue: ({ engine, idx }) => { const cols = engine._effectContext(idx).ownStageCheerColors(); return ['緑', '青', '黄'].every((c) => cols.includes(c)) ? 34 : 0; },
   },
 };

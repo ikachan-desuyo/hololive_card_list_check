@@ -30,5 +30,5 @@ export default {
       },
     },
   },
-  ai: { roleTags: ['recycle', 'finisher'], synergyWith: { names: ['姫森ルーナ', 'ルーナイト'] } },
+  ai: { roleTags: ['recycle', 'finisher'], synergyWith: { names: ['姫森ルーナ', 'ルーナイト'] }, collabValue: ({ engine, player }) => (player.oshi && engine._nameIs(player.oshi, '姫森ルーナ') && player.archive.some((c) => engine._nameIs(c, 'ルーナイト')) && engine._stageHolomems(player).some((h) => engine._nameIs(h.stack[0], '姫森ルーナ')) ? 26 : 0), },
 };

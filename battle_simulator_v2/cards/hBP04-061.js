@@ -1,7 +1,7 @@
 /** クレイジー・オリー (hBP04-061) 紫・2nd */
 export default {
   number: 'hBP04-061',
-  ai: { roleTags: ['wall', 'finisher'], synergyWith: { names: ['クレイジー・オリー'], tags: ['ID2期生'] } },
+  ai: { roleTags: ['wall', 'finisher'], synergyWith: { names: ['クレイジー・オリー'], tags: ['ID2期生'] }, bloomValue: () => 0, },
   bloomEffect: {
     name: 'オリーを見てください！',
     *run(ctx) {

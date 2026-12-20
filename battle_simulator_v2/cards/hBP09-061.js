@@ -34,5 +34,6 @@ export default {
   ai: {
     roleTags: ['ramp'],
     synergyWith: { names: ['ムーナ・ホシノヴァ'], tags: ['ID1期生'] },
+    collabValue: ({ engine, player }) => (player.oshi && engine._nameIs(player.oshi, 'ムーナ・ホシノヴァ') && player.cheerDeck.length > 0 ? 32 : 0),
   },
 };

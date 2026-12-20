@@ -23,5 +23,5 @@ export default {
       },
     },
   },
-  ai: { roleTags: ['ramp', 'draw', 'finisher'], synergyWith: { names: ['百灯キョーコ'], tags: ['アソビ★まわり隊！'] } },
+  ai: { roleTags: ['ramp', 'draw', 'finisher'], synergyWith: { names: ['百灯キョーコ'], tags: ['アソビ★まわり隊！'] }, bloomValue: ({ engine, player }) => (player.oshi && engine._nameIs(player.oshi, '百灯キョーコ') && player.archive.some((c) => c.kind === 'cheer') ? 40 : 0), },
 };

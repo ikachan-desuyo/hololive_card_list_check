@@ -23,6 +23,14 @@ export default {
       const p = eng.state.players[idx];
       return !p.archive.some((c) => c.kind === 'holomen' && (c.tags || []).includes('Justice')) || eng._stageCount(p) >= 6;
     },
+    ai: {
+      value({ engine, player }) {
+        const hasJustice = player.archive.some((c) => c.kind === 'holomen' && (c.tags || []).includes('Justice'));
+        if (!hasJustice || engine._stageCount(player) >= 6) return -10;
+        const cheers = player.archive.filter((c) => c.kind === 'cheer').length;
+        return 24 + Math.min(5, cheers) * 8;
+      },
+    },
     *run(ctx) {
       const [target] = yield* ctx.recoverArchiveToStage({
         match: { kind: 'holomen', tag: 'Justice' },

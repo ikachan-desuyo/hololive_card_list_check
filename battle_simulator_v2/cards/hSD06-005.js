@@ -1,6 +1,7 @@
 /** 風真いろは (hSD06-005) 緑・1st・HP120 */
 export default {
   number: 'hSD06-005',
+  ai: { bloomValue: ({ engine, player }) => (player.cheerDeck.length > 0 && engine._stageHolomems(player).some((h) => (h.stack[0].tags || []).includes('秘密結社holoX')) ? 40 : 0) },
   bloomEffect: {
     name: 'かざまとおでかけ',
     *run(ctx) {

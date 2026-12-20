@@ -20,8 +20,20 @@ export default {
     },
   },
   spOshiSkill: {
-    aiSkip: (engine, idx) => !engine._stageHolomems(engine.state.players[idx])
-      .some((h) => (h.stack[0].tags || []).includes('秘密結社holoX')),
+    aiSkip: (engine, idx) => {
+      const p = engine.state.players[idx];
+      if (engine.state.firstPlayer === idx && p.turnCount === 1) return true;
+      return ![p.center, p.collab].some((h) => h && !h.rested && (h.stack[0].tags || []).includes('秘密結社holoX'));
+    },
+    ai: {
+      value({ engine, idx, player }) {
+        if (engine.state.firstPlayer === idx && player.turnCount === 1) return -10;
+        const fronts = [player.center, player.collab].filter((h) => h && !h.rested && (h.stack[0].tags || []).includes('秘密結社holoX'));
+        if (fronts.length === 0) return -10;
+        const unlocksBigArt = fronts.some((h) => (h.stack[0].arts || []).some((a) => !engine._canPayCheers(h.cheers, a.cost)));
+        return unlocksBigArt ? 50 : 12;
+      },
+    },
     *run(ctx) {
       const entry = yield ctx.chooseHolomem({
         side: 'self',

@@ -3,6 +3,7 @@ import { pushHoloPower } from '../core/zones.js';
 
 export default {
   number: 'hSD01-007',
+  ai: { collabValue: ({ player }) => (player.holoPower.length > 0 ? 18 : 0) },
   collabEffect: {
     name: 'HOPE',
     *run(ctx) {

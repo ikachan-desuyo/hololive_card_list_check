@@ -11,6 +11,7 @@
  */
 export default {
   number: 'hBP01-083',
+  ai: { collabValue: ({ player }) => (player.center && (player.center.stack[0].tags || []).includes('ID') && player.cheerDeck.length > 0 ? 24 : 0) },
   collabEffect: {
     name: 'こぼを海に連れて！',
     *run(ctx) {

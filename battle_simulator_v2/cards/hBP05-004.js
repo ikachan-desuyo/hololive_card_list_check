@@ -28,6 +28,14 @@ export default {
       const canDraw = !!p.center && engine._nameIs(p.center.stack[0], '猫又おかゆ') && p.deck.length > 0;
       return !canSwap && !canDraw;
     },
+    ai: {
+      value({ engine, player, opp }) {
+        const canSwap = !!opp.center && (opp.back || []).some((h) => h && h.damage > 0);
+        const canDraw = !!player.center && engine._nameIs(player.center.stack[0], '猫又おかゆ') && player.deck.length > 0;
+        if (!canSwap && !canDraw) return -10;
+        return (canDraw ? 34 : 0) + (canSwap ? 16 : 0);
+      },
+    },
     *run(ctx) {
       if (ctx.opponent.center && ctx.findHolomems('opp', { zone: 'back', damaged: true }).length > 0) {
         if (yield ctx.confirm('相手のセンターとHPが減っているバック1人を交代させますか？', '交代する', '交代しない')) {

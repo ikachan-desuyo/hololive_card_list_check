@@ -22,5 +22,5 @@ export default {
       dmgBonus: (ctx) => (ctx.opponent.hand.length >= 7 ? 50 : 0),
     },
   },
-  ai: { roleTags: ['recycle', 'finisher'], synergyWith: { names: ['綺々羅々ヴィヴィ'], tags: ['FLOW', 'GLOW'] } },
+  ai: { roleTags: ['recycle', 'finisher'], synergyWith: { names: ['綺々羅々ヴィヴィ'], tags: ['FLOW', 'GLOW'] }, bloomValue: ({ engine, idx, player }) => (!engine.state.modifiers.some((m) => m.kind === 'oncePerTurnUsed' && m.key === 'hBP10-068:bloom:お金取るで？' && m.ownerIdx === idx) && player.archive.some((c) => c.kind === 'holomen' && (c.tags || []).includes('FLOW') && (c.tags || []).includes('GLOW')) ? 32 : 0), },
 };

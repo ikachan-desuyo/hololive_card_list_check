@@ -32,6 +32,16 @@ export default {
       const ctx = engine._effectContext(idx);
       return ctx.countCards('archive', { kind: 'cheer', color: '赤' }) === 0 || (!opp.center && !opp.collab);
     },
+    ai: {
+      value({ engine, idx, opp }) {
+        const ctx = engine._effectContext(idx);
+        const amt = ctx.countCards('archive', { kind: 'cheer', color: '赤' }) * 20;
+        const targets = [opp.center, opp.collab].filter(Boolean);
+        if (amt <= 0 || targets.length === 0) return -20;
+        if (targets.some((t) => engine.effectiveHp(t) - (t.damage || 0) <= amt)) return 85;
+        return amt >= 80 ? 55 : Math.max(10, amt * 0.5);
+      },
+    },
     *run(ctx) {
       const amount = ctx.countCards('archive', { kind: 'cheer', color: '赤' }) * 20;
       if (amount === 0) return;

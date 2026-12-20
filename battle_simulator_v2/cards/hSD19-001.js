@@ -15,6 +15,14 @@ export default {
       const p = eng.state.players[idx];
       return !p.archive.some((c) => c.kind === 'cheer') || !eng._stageHolomems(p).some((h) => eng._nameIs(h.stack[0], '大空スバル'));
     },
+    ai: {
+      value({ engine, player }) {
+        const cheers = player.archive.filter((c) => c.kind === 'cheer').length;
+        const hosts = engine._stageHolomems(player).filter((h) => engine._nameIs(h.stack[0], '大空スバル')).length;
+        if (cheers === 0 || hosts === 0) return -10;
+        return 16 + Math.min(2, cheers, hosts) * 14;
+      },
+    },
     *run(ctx) {
       yield* ctx.sendCheerFromArchive({ target: { name: '大空スバル' }, min: 1, max: 2, eachTarget: true, title: '〈大空スバル〉に送るエールをアーカイブから選択' });
     },

@@ -1,7 +1,7 @@
 /** 兎田ぺこら (hBP01-039) 緑・Debut */
 export default {
   number: 'hBP01-039',
-  ai: { roleTags: ['ramp'] },
+  ai: { roleTags: ['ramp'], collabValue: ({ engine, player }) => (player.oshi && engine._nameIs(player.oshi, '兎田ぺこら') && player.cheerDeck.length > 0 ? 18 : 0), },
   collabEffect: {
     name: 'ギャラクシーアイドル',
     *run(ctx) {

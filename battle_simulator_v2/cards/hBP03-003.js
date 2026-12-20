@@ -33,6 +33,12 @@ export default {
       const p = engine.state.players[idx];
       return p.deck.length === 0 || p.hand.length >= 6;
     },
+    ai: {
+      value({ player }) {
+        if (player.deck.length === 0 || player.hand.length >= 6) return -10;
+        return player.hand.length <= 2 ? 32 : player.hand.length <= 3 ? 20 : -5;
+      },
+    },
     *run(ctx) {
       if (ctx.player.hand.length > 0) {
         yield* ctx.returnCardsToDeck({

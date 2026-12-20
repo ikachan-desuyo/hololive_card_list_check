@@ -25,6 +25,15 @@ export default {
       const opp = engine.state.players[1 - idx];
       return ![opp.center, opp.collab].some((h) => h && !(h.attachments || []).some((a) => a.supportType === 'ツール' && (a.tags || []).includes('恐竜')));
     },
+    ai: {
+      value({ engine, player, opp }) {
+        const noDino = (h) => h && !(h.attachments || []).some((a) => a.supportType === 'ツール' && (a.tags || []).includes('恐竜'));
+        const oppHits = [opp.center, opp.collab].filter(noDino).length;
+        const selfHits = [player.center, player.collab].filter(noDino).length;
+        if (oppHits === 0) return -20;
+        return oppHits > selfHits ? 55 : 22;
+      },
+    },
     *run(ctx) {
       const c = ctx.player.center;
       if (!c || !ctx.isBloomLevel(c, '2nd') || !ctx.nameIs(c.stack[0], 'アキ・ローゼンタール')) return;

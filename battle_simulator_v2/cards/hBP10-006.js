@@ -30,6 +30,10 @@ export default {
       const entry = yield ctx.chooseHolomem({
         side: 'opp',
         title: 'エール数×30の特殊ダメージを与える相手ホロメンを選択',
+        intent: 'specialDamage',
+        specialAmount: (e) => 30 * ctx.engine._cheerCountValue(e.holomem, 1 - ctx.playerIdx),
+        noLifeOnDown: false,
+        sourceCard: ctx.sourceCard,
       });
       if (!entry) return;
       const oppIdx = 1 - ctx.playerIdx;

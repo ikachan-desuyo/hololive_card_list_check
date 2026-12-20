@@ -1,7 +1,7 @@
 /** 角巻わため (hBP03-070) 黄・1st */
 export default {
   number: 'hBP03-070',
-  ai: { roleTags: ['search', 'ramp'], synergyWith: { names: ['角巻わため'] } },
+  ai: { roleTags: ['search', 'ramp'], synergyWith: { names: ['角巻わため'] }, bloomValue: ({ engine, player }) => (engine._stageCount(player) <= 5 && player.deck.length > 0 ? 38 : 0), },
   bloomEffect: {
     name: 'めいっぱい歌って踊ります！',
     *run(ctx) {

@@ -1,7 +1,7 @@
 /** ジジ・ムリン (hSD13-011) 黄・1st・HP140 */
 export default {
   number: 'hSD13-011',
-  ai: { confirmValue: () => 12 },
+  ai: { confirmValue: () => 12, bloomValue: ({ engine, holomem, opp }) => (opp.collab && holomem && (holomem.stack || []).some((c) => engine._hasBloomLevel(c, 'Debut')) ? 24 : 0), },
   bloomEffect: {
     name: 'I am Gonathan G.',
     *run(ctx) {

@@ -29,6 +29,13 @@ export default {
       const opp = engine.state.players[1 - ownerIdx];
       return !opp.center || engine._hasBloomLevel(opp.center, 'Debut');
     },
+    ai: {
+      value({ engine, opp }) {
+        if (!opp.center || engine._hasBloomLevel(opp.center, 'Debut')) return -20;
+        const rem = engine.effectiveHp(opp.center) - (opp.center.damage || 0);
+        return rem <= 100 ? 85 : 42;
+      },
+    },
     *run(ctx) {
       yield* ctx.dealSpecialDamageTo({
         target: { zone: 'center', excludeLevel: 'Debut' },

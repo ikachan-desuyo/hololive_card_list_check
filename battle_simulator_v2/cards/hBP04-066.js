@@ -1,7 +1,7 @@
 /** 古石ビジュー (hBP04-066) 紫・2nd */
 export default {
   number: 'hBP04-066',
-  ai: { roleTags: ['draw', 'finisher'] },
+  ai: { roleTags: ['draw', 'finisher'], bloomValue: ({ engine, idx, player }) => (engine.state.modifiers.some((m) => m.kind === 'oncePerTurnUsed' && m.key === 'hBP04-066:感情結晶体' && m.ownerIdx === idx) || player.hand.length === 0 ? 0 : 24), },
   bloomEffect: {
     name: '『感情結晶体』',
     *run(ctx) {

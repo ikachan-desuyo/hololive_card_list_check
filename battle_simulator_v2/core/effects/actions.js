@@ -1001,6 +1001,10 @@ export function* searchCheerDeckAndSend(ctx, opts = {}) {
         skipLabel: i >= min ? (i > 0 ? '終了する' : skipLabel) : skipLabel,
         displayCards: [...player.cheerDeck],
         deckSearch: false,
+        intent: 'cheerPick',
+        ...(fixedTarget?.pos ? { cheerDestPos: fixedTarget.pos } : {}),
+        cheerTargetPositions: eligibleTargets.map((e) => e.pos),
+        ...(side === 'opp' ? { side } : {}),
       });
       if (!cheer) break;
       let destEntry = !distribute && !eachTarget && fixedTarget ? fixedTarget : null;
@@ -1056,12 +1060,17 @@ export function* lookTopCheerDeckAndSend(ctx, opts = {}) {
 
   try {
     for (let i = 0; i < maxPick && pool.length > 0; i++) {
+      const targetEntries = filterHolomems(ctx, ctx.holomems(side), target);
       const cheer = yield ctx.chooseCard({
         cards: pool,
         title: '送るエールを選択',
         optional: i >= minPick,
         skipLabel: '送らない',
         displayCards: pool,
+        intent: 'cheerPick',
+        ...(targetEntries.length === 1 ? { cheerDestPos: targetEntries[0].pos } : {}),
+        cheerTargetPositions: targetEntries.map((e) => e.pos),
+        ...(side === 'opp' ? { side } : {}),
       });
       if (!cheer) break;
       const entry = yield ctx.chooseHolomem({
@@ -1457,11 +1466,17 @@ export function* recoverArchiveToAttach(ctx, opts = {}) {
       return targetEntries.some((e) => ctx.engine._canAttachSupport(e.holomem, c));
     });
     if (candidates.length === 0) break;
+    const allCheers = candidates.length > 0 && candidates.every((c) => c.kind === 'cheer');
     const card = yield ctx.chooseCard({
       cards: candidates,
       title: max > 1 ? `${title}（${i + 1}/${max}）` : title,
       optional: optional || i >= min,
       skipLabel: '付けない',
+      ...(allCheers ? {
+        intent: 'cheerPick',
+        ...( !distribute && fixedEntry?.pos ? { cheerDestPos: fixedEntry.pos } : {}),
+        cheerTargetPositions: targetEntries.map((e) => e.pos),
+      } : {}),
     });
     if (!card) break;
     const entry = !distribute && fixedEntry && (card.kind === 'cheer' || ctx.engine._canAttachSupport(fixedEntry.holomem, card))
@@ -1545,6 +1560,10 @@ export function* sendCheerFromArchive(ctx, opts = {}) {
       title: max > 1 ? `${title}（${i + 1}/${max}）` : title,
       optional: optional || i >= min,
       skipLabel: '終了する',
+      intent: 'cheerPick',
+      ...(singleTarget && fixedEntry?.pos ? { cheerDestPos: fixedEntry.pos } : {}),
+      cheerTargetPositions: eligible.map((e) => e.pos),
+      ...(side === 'opp' ? { side } : {}),
     });
     if (!cheer) break;
     const entry = singleTarget && fixedEntry
@@ -1782,6 +1801,7 @@ export function* payCost(ctx, spec = {}) {
         max: effMax,
         title: title || `アーカイブする手札を選択（${effMin === effMax ? effMax : `${effMin}〜${effMax}`}枚）`,
         intent: 'discard',
+        ...(spec.discardForArchiveBloom ? { discardForArchiveBloom: true } : {}),
       });
       for (const card of toList(chosen)) {
         if (!card) continue;
@@ -1809,6 +1829,7 @@ export function* payCost(ctx, spec = {}) {
         optional: i >= min,
         skipLabel: 'これ以上払わない',
         intent: 'discard',
+        ...(spec.discardForArchiveBloom ? { discardForArchiveBloom: true } : {}),
       });
       if (!card) break;
       if (ability) yield* ctx.archiveHandCard(card);
@@ -1875,7 +1896,21 @@ export function* payCost(ctx, spec = {}) {
       + initialReps.length;
     if (initialWeight < min) return { paid: false, items: [], count: 0 };
     if (optional && min > 0) {
-      const ok = yield ctx.confirm(title || `エール${min}枚をアーカイブして発動しますか？`);
+      const costTitle = title || `エール${min}枚をアーカイブして発動しますか？`;
+      const spMatch = costTitle.match(/特殊ダメージ\s*(\d+)/);
+      const artMatch = costTitle.match(/アーツ[+＋]\s*(\d+)/);
+      const ok = yield ctx.confirm(costTitle, '発動する', '発動しない', {
+        intent: 'optionalCheerCost',
+        cheerCostType: type,
+        cheerCostCount: min,
+        cheerCostFrom: from || null,
+        sourceHolomem: ctx.sourceHolomem || null,
+        bonusSpecialDamage: spec.bonusSpecialDamage ?? (spMatch ? Number(spMatch[1]) : null),
+        bonusArtsDamage: spec.bonusArtsDamage ?? (artMatch ? Number(artMatch[1]) : null),
+        allBackTarget: /バック[^。]*全員/.test(costTitle),
+        centerOnlyTarget: /相手(?:の)?センター/.test(costTitle) && !/バック|コラボ/.test(costTitle),
+        backOnlyTarget: /相手(?:の)?バック/.test(costTitle) && !/センター|コラボ/.test(costTitle),
+      });
       if (!ok) return { paid: false, items: [], count: 0 };
     }
     let counted = 0;
@@ -2396,6 +2431,11 @@ export function* dealSpecialDamageTo(ctx, opts = {}) {
       side,
       filter: (e) => matchHolomem(ctx, e, target) && !chosen.has(e.holomem),
       title: count > 1 ? `${title}（${i + 1}/${count}）` : title,
+      intent: 'specialDamage',
+      specialAmount: amount,
+      noLifeOnDown: !!noLifeOnDown,
+      sourceHolomem: ctx.sourceHolomem,
+      sourceCard: ctx.sourceCard,
     });
     if (!entry) break;
     chosen.add(entry.holomem);

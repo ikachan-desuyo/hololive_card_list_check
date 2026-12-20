@@ -1,7 +1,7 @@
 /** 雪花ラミィ (hBP06-054) 青・2nd */
 export default {
   number: 'hBP06-054',
-  ai: { roleTags: ['removal', 'draw', 'finisher'], synergyWith: { names: ['雪民'] } },
+  ai: { roleTags: ['removal', 'draw', 'finisher'], synergyWith: { names: ['雪民'] }, bloomValue: ({ engine, holomem }) => { const n = (holomem?.attachments || []).filter((a) => engine._nameIs(a, '雪民')).length; return n === 0 ? 0 : (n >= 3 ? 52 : 38); }, },
   bloomEffect: {
     name: '有言実行！！',
     *run(ctx) {

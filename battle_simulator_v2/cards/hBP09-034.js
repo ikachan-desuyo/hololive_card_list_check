@@ -36,5 +36,6 @@ export default {
     roleTags: ['recycle', 'wall'],
     synergyWith: { names: ['大神ミオ'], tags: ['ゲーマーズ'] },
     confirmValue: ({ player }) => (player.center?.damage >= 50 ? 2 : -1),
+    collabValue: ({ engine, player }) => (player.archive.filter((c) => c.supportType === 'マスコット' || c.supportType === 'ファン').length >= 2 && engine._stageHolomems(player).some((h) => (h.damage || 0) > 0) ? 26 : 0),
   },
 };

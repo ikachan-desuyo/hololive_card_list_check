@@ -17,5 +17,5 @@ export default {
       });
     },
   },
-  ai: { roleTags: ['draw'], synergyWith: { names: ['セシリア・イマーグリーン'] } },
+  ai: { roleTags: ['draw'], synergyWith: { names: ['セシリア・イマーグリーン'] }, bloomValue: ({ engine, player }) => (player.oshi && engine._nameIs(player.oshi, 'セシリア・イマーグリーン') && player.deck.length > 0 ? 22 : 0), },
 };

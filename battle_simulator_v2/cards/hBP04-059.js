@@ -1,7 +1,7 @@
 /** ラプラス・ダークネス (hBP04-059) 紫・2nd */
 export default {
   number: 'hBP04-059',
-  ai: { roleTags: ['draw', 'removal', 'comboPiece'] },
+  ai: { roleTags: ['draw', 'removal', 'comboPiece'], bloomValue: ({ engine, idx, player }) => (engine.state.modifiers.some((m) => m.kind === 'oncePerTurnUsed' && m.key === 'hBP04-059:YesMyDark' && m.ownerIdx === idx) || player.hand.length === 0 ? 0 : 28), },
   bloomEffect: {
     name: 'Yes My Dark！',
     *run(ctx) {

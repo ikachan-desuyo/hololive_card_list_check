@@ -59,5 +59,6 @@ export default {
     roleTags: ['draw', 'finisher'],
     synergyWith: { names: ['大神ミオ'], tags: ['ゲーマーズ'] },
     confirmValue: ({ player }) => (player.deck.length >= 6 ? 2 : -1),
+    bloomValue: ({ engine, player }) => (player.oshi && engine._nameIs(player.oshi, '大神ミオ') && player.deck.length > 0 ? 34 : 0),
   },
 };

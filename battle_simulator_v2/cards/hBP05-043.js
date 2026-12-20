@@ -11,7 +11,13 @@ export default {
       *run(ctx) {
         const h = ctx.sourceHolomem;
         const blues = (h?.cheers || []).filter((c) => ctx.cheerEffectiveColors(h, c).has('青'));
-        if (blues.length === 0 || !(yield ctx.confirm('青エール1枚をアーカイブして特殊ダメージを与えますか？'))) return;
+        if (blues.length === 0 || !(yield ctx.confirm('青エール1枚をアーカイブして特殊ダメージを与えますか？', '発動する', '発動しない', {
+          intent: 'optionalCheerCost',
+          cheerCostType: 'selfCheer',
+          cheerCostCount: 1,
+          sourceHolomem: ctx.sourceHolomem,
+          bonusSpecialDamage: 10,
+        }))) return;
         const cheer = yield ctx.chooseCard({ cards: blues, title: 'アーカイブする青エールを選択' });
         if (!cheer) return;
         yield* ctx.archiveCheer(h, cheer);

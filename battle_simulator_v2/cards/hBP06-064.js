@@ -1,7 +1,7 @@
 /** ロボ子さん (hBP06-064) 紫・1st */
 export default {
   number: 'hBP06-064',
-  ai: { roleTags: ['recycle'], synergyWith: { names: ['ロボ子さん', 'ろぼさー'] } },
+  ai: { roleTags: ['recycle'], synergyWith: { names: ['ロボ子さん', 'ろぼさー'] }, collabValue: ({ engine, player }) => (player.oshi && engine._nameIs(player.oshi, 'ロボ子さん') && player.hand.length > 0 && player.deck.length > 0 ? 22 : 0), },
   collabEffect: {
     name: 'いたずらしちゃうぞ～！',
     *run(ctx) {

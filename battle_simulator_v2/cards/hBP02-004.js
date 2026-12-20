@@ -40,6 +40,14 @@ export default {
       const p = engine.state.players[idx];
       return p.hand.length === 0 && !p.archive.some((c) => c.kind === 'holomen');
     },
+    ai: {
+      value({ player }) {
+        const archHol = player.archive.filter((c) => c.kind === 'holomen').length;
+        if (player.hand.length === 0 && archHol === 0) return -10;
+        if (player.deck.length < player.hand.length) return -10;
+        return (player.hand.length <= 2 || archHol >= 4) ? 26 : -6;
+      },
+    },
     *run(ctx) {
       const handCount = ctx.player.hand.length;
       ctx.returnHandToDeck();

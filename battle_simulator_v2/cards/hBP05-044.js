@@ -1,7 +1,7 @@
 /** 猫又おかゆ (hBP05-044) 青・1st */
 export default {
   number: 'hBP05-044',
-  ai: { roleTags: ['removal'] },
+  ai: { roleTags: ['removal'], bloomValue: ({ engine, idx }) => (engine.state.modifiers.some((m) => m.kind === 'oncePerTurnUsed' && m.key === 'hBP05-044:お弁当タイム' && m.ownerIdx === idx) ? 0 : 28), },
   bloomEffect: {
     name: 'お弁当タイム…？',
     *run(ctx) {

@@ -21,6 +21,7 @@ export default {
   },
   spOshiSkill: {
     aiSkip: (engine, idx) => engine.state.players[idx].deck.length === 0,
+    ai: { value: ({ player }) => (player.deck.length >= 7 ? 30 : player.deck.length > 0 ? 12 : -10) },
     *run(ctx) {
       yield* ctx.lookTopDeckAndPick({
         count: 7,

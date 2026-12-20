@@ -24,6 +24,13 @@ export default {
       const p = eng.state.players[idx];
       return !p.archive.some((c) => c.kind === 'cheer') || !eng._stageHolomems(p).some((h) => eng._hasColor(h, '緑'));
     },
+    ai: {
+      value({ engine, player }) {
+        const ch = player.archive.filter((c) => c.kind === 'cheer').length;
+        if (ch === 0 || !engine._stageHolomems(player).some((h) => engine._hasColor(h, '緑'))) return -10;
+        return 16 + Math.min(4, ch) * 10;
+      },
+    },
     *run(ctx) {
       const max = ctx.countCards('archive', { kind: 'cheer' });
       if (max <= 0) return;

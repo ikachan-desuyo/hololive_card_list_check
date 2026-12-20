@@ -17,5 +17,5 @@ export default {
       if (archived.length >= 1) ctx.draw(1);
     },
   },
-  ai: { roleTags: ['draw'], synergyWith: { names: ['虎金妃笑虎'], tags: ['FLOW', 'GLOW'] } },
+  ai: { roleTags: ['draw'], synergyWith: { names: ['虎金妃笑虎'], tags: ['FLOW', 'GLOW'] }, collabValue: ({ engine, player }) => (player.oshi && engine._nameIs(player.oshi, '虎金妃笑虎') && player.cheerDeck.length > 0 && player.deck.length > 0 ? 22 : 0), },
 };

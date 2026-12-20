@@ -18,5 +18,5 @@ export default {
       yield* ctx.dealSpecialDamageTo({ target: null, amount: 20 });
     },
   },
-  ai: { roleTags: ['removal', 'disrupt'], synergyWith: { names: ['水宮枢'], tags: ['FLOW', 'GLOW'] } },
+  ai: { roleTags: ['removal', 'disrupt'], synergyWith: { names: ['水宮枢'], tags: ['FLOW', 'GLOW'] }, bloomValue: ({ engine, idx, opp }) => { if (engine.state.modifiers.some((m) => m.kind === 'oncePerTurnUsed' && m.key === 'hBP10-056:bloom:8の段言ってみて' && m.ownerIdx === idx) || !opp.center) return 0; const base = (opp.center.stack[0]?.batonTouch || []).filter((c) => c === '無色').length; const red = engine.effects?.batonCostReduction?.(opp.center, 1 - idx)?.['無色'] || 0; return Math.max(0, base - red) >= 3 ? 28 : 0; }, },
 };

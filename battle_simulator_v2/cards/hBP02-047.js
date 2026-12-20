@@ -1,7 +1,7 @@
 /** 紫咲シオン (hBP02-047) 紫・2nd */
 export default {
   number: 'hBP02-047',
-  ai: { roleTags: ['disrupt', 'removal'] },
+  ai: { roleTags: ['disrupt', 'removal'], bloomValue: ({ engine, opp }) => { const ms = engine._stageHolomems(opp); return ms.length >= 2 && ms.some((h) => (h.cheers || []).length > 0) ? 24 : 0; }, },
   bloomEffect: {
     name: 'いたずらの魔法',
     *run(ctx) {

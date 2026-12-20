@@ -3,7 +3,7 @@ import { hasBloomLevel, nameIs } from '../core/effects/matchers.js';
 
 export default {
   number: 'hBP06-083',
-  ai: { roleTags: ['recycle', 'ramp'], synergyWith: { names: ['角巻わため', '大空スバル'] } },
+  ai: { roleTags: ['recycle', 'ramp'], synergyWith: { names: ['角巻わため', '大空スバル'] }, collabValue: ({ engine, player }) => (player.hand.some((c) => c.kind === 'holomen' && engine._nameIs(c, '大空スバル')) && player.archive.some((c) => engine._nameIs(c, '角巻わため') || engine._nameIs(c, '大空スバル')) ? 20 : 0), },
   collabEffect: {
     name: 'おしまいのあじまり',
     *run(ctx) {

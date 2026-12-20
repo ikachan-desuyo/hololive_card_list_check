@@ -4,6 +4,7 @@ export default {
   ai: {
     roleTags: ['draw'],
     confirmValue: ({ engine, idx }) => (engine.state.players[idx].deck.length >= 2 ? 16 : -10),
+    bloomValue: ({ engine, player, holomem }) => (holomem && engine._hasBloomLevel(holomem, 'Debut') && player.hand.length > 0 && player.deck.length > 0 ? 34 : 0),
   },
   bloomEffect: {
     name: '本当にみんなのおかげ！！',

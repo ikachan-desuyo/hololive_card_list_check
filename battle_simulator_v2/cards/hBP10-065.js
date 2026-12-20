@@ -30,5 +30,5 @@ export default {
       },
     },
   },
-  ai: { roleTags: ['disrupt', 'ramp', 'finisher'], synergyWith: { names: ['一条莉々華'], tags: ['ReGLOSS'] } },
+  ai: { roleTags: ['disrupt', 'ramp', 'finisher'], synergyWith: { names: ['一条莉々華'], tags: ['ReGLOSS'] }, bloomValue: ({ player, holomem, opp }) => (player.center === holomem && Math.max(0, (player.initialLife ?? player.oshi?.life ?? 5) - player.life.length) >= 4 && opp.center && (opp.center.cheers || []).length > 0 ? 36 : 0), },
 };

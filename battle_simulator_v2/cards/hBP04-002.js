@@ -23,6 +23,12 @@ export default {
     name: '余った時間でぐるぐる',
     aiSkip: (engine, ownerIdx) => !engine.state.players[ownerIdx].archive
       .some((c) => c.kind === 'support' && c.supportType === 'イベント' && (c.tags || []).includes('きのこ')),
+    ai: {
+      value({ player }) {
+        const cnt = player.archive.filter((c) => c.kind === 'support' && c.supportType === 'イベント' && (c.tags || []).includes('きのこ')).length;
+        return cnt > 0 ? Math.min(4, cnt) * 12 : -10;
+      },
+    },
     *run(ctx) {
       const recovered = yield* ctx.recoverArchiveToHand({
         match: KINOKO_EVENT,

@@ -18,6 +18,9 @@ export default {
           title: `〈${targetName}〉に送るエールを選択（任意）`,
           optional: true,
           skipLabel: '送らない',
+          intent: 'cheerPick',
+          ...(eligible.length === 1 ? { cheerDestPos: eligible[0].pos } : {}),
+          cheerTargetPositions: eligible.map((e) => e.pos),
         });
         if (!picked) continue;
         const target = yield ctx.chooseHolomem({

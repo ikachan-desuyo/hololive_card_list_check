@@ -28,5 +28,5 @@ export default {
       },
     },
   },
-  ai: { roleTags: ['ramp', 'comboPiece'], synergyWith: { tags: ['FLOW', 'GLOW'] } },
+  ai: { roleTags: ['ramp', 'comboPiece'], synergyWith: { tags: ['FLOW', 'GLOW'] }, bloomValue: ({ player }) => ((player.downedCardsLastOppTurn || []).some((c) => (c.tags || []).includes('FLOW') && (c.tags || []).includes('GLOW')) ? 36 : 0), },
 };

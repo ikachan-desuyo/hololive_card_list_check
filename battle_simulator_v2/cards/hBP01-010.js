@@ -10,6 +10,7 @@
  */
 export default {
   number: 'hBP01-010',
+  ai: { collabValue: ({ player }) => (player.center ? ((player.center.stack[0].tags || []).includes('4期生') ? 28 : 16) : 0) },
   collabEffect: {
     name: 'お出かけ天使',
     *run(ctx) {

@@ -1,7 +1,7 @@
 /** 大空スバル (hBP06-078) 黄・Debut */
 export default {
   number: 'hBP06-078',
-  ai: { roleTags: ['search'] },
+  ai: { roleTags: ['search'], collabValue: ({ player, holomem }) => (player.oshi && (holomem?.cheers || []).length > 0 && player.deck.length > 0 ? 18 : 0), },
   collabEffect: {
     name: '地球&テラ',
     *run(ctx) {

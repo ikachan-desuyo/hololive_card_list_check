@@ -435,6 +435,8 @@ export function executePerformanceAction(engine, action) {
   };
   const runCtx = new EffectContext(engine, s.turnPlayer, ctxOpts);
   runCtx.artTarget = engine._targetHolomem(opp, action.target) || null;
+  runCtx.artObj = art || null;
+  runCtx.artTargetPos = action.target || null;
 
   const resolveDamage = () => {
     const primary = engine._targetHolomem(opp, action.target);

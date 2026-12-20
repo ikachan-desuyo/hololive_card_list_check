@@ -12,6 +12,11 @@ export default {
       const entry = yield ctx.chooseHolomem({
         side: 'opp',
         title: 'エールを送り特殊ダメージ30を与える相手ホロメンを選択',
+        intent: 'specialDamage',
+        specialAmount: 30,
+        noLifeOnDown: false,
+        sourceHolomem: ctx.sourceHolomem,
+        sourceCard: ctx.sourceCard,
       });
       if (!entry) return;
       ctx.markOncePerTurn(key);
@@ -28,5 +33,5 @@ export default {
       },
     },
   },
-  ai: { roleTags: ['removal', 'comboPiece'], synergyWith: { names: ['鈴鳴つづり'], tags: ['アソビ★まわり隊！'] } },
+  ai: { roleTags: ['removal', 'comboPiece'], synergyWith: { names: ['鈴鳴つづり'], tags: ['アソビ★まわり隊！'] }, bloomValue: ({ engine, idx, opp }) => (!engine.state.modifiers.some((m) => m.kind === 'oncePerTurnUsed' && m.key === 'hBP10-075:bloom:どんどん届けちゃいますよ？' && m.ownerIdx === idx) && opp.cheerDeck.length > 0 && engine._stageHolomems(opp).length > 0 ? 28 : 0), },
 };

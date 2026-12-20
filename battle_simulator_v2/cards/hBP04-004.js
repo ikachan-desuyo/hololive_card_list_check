@@ -30,12 +30,50 @@ export default {
     },
   },
   spOshiSkill: {
-    aiSkip: (engine, idx) => !engine._stageHolomems(engine.state.players[idx]).some((h) => engine._nameIs(h.stack[0], '雪花ラミィ')),
+    aiSkip: (engine, idx) => {
+      const p = engine.state.players[idx];
+      const lamys = engine._stageHolomems(p).filter((h) => engine._nameIs(h.stack[0], '雪花ラミィ'));
+      return !lamys.some((h) => {
+        if (h.rested) return false;
+        const top = h.stack[0];
+        const hasArtSp = (top.arts || []).some((a) => /特殊ダメージ/.test(a.text || '') && engine._canPayCheers(h.cheers, a.cost));
+        const hasCollabSp = engine._zoneOf(h) === 'back' && !p.usedCollabThisTurn && !p.collab
+          && (top.keywords || []).some((k) => /コラボ/.test(k.subtype || '') && /特殊ダメージ/.test(k.text || ''))
+          && engine._stageHolomems(p).some((x) => engine._nameIs(x.stack[0], '雪花ラミィ') && (x.attachments || []).some((a) => engine._nameIs(a, '雪民')));
+        return hasArtSp || hasCollabSp;
+      });
+    },
+    ai: {
+      value: ({ engine, player, opp }) => {
+        const stage = engine._stageHolomems(player);
+        const oppTargets = engine._stageHolomems(opp);
+        if (oppTargets.length === 0) return -20;
+        const hasYukimin = stage.some((x) => engine._nameIs(x.stack[0], '雪花ラミィ') && (x.attachments || []).some((a) => engine._nameIs(a, '雪民')));
+        let best = -20;
+        for (const h of stage) {
+          if (h.rested || !engine._nameIs(h.stack[0], '雪花ラミィ')) continue;
+          const top = h.stack[0];
+          const zone = engine._zoneOf(h);
+          const arts = top.arts || [];
+          const hasPayableLifeArt = arts.some((a) => /特殊ダメージ/.test(a.text || '') && !/ライフは減らない/.test(a.text || '') && engine._canPayCheers(h.cheers, a.cost));
+          const hasPayableNoLifeArt = arts.some((a) => /特殊ダメージ/.test(a.text || '') && /ライフは減らない/.test(a.text || '') && engine._canPayCheers(h.cheers, a.cost));
+          if (hasPayableLifeArt && (zone === 'center' || zone === 'collab')) {
+            best = Math.max(best, 85);
+          } else if (zone === 'back' && !player.usedCollabThisTurn && !player.collab && hasYukimin && (top.keywords || []).some((k) => /コラボ/.test(k.subtype || '') && /特殊ダメージ/.test(k.text || ''))) {
+            best = Math.max(best, 48);
+          } else if (hasPayableNoLifeArt && (zone === 'center' || zone === 'collab')) {
+            best = Math.max(best, 36);
+          }
+        }
+        return best;
+      },
+    },
     *run(ctx) {
       const entry = yield ctx.chooseHolomem({
         side: 'self',
         filter: { name: '雪花ラミィ' },
         title: 'SP推しスキル: 対象の〈雪花ラミィ〉を選択',
+        intent: 'specialDmgBuffTarget',
       });
       if (!entry) return;
       const chosen = entry.holomem;

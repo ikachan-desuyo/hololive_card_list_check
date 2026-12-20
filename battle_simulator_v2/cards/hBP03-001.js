@@ -24,6 +24,12 @@ export default {
       const p = engine.state.players[ownerIdx];
       return p.deck.length === 0 || !engine._stageHolomems(p).some((h) => engine._nameIs(h.stack[0], '姫森ルーナ'));
     },
+    ai: {
+      value({ engine, player }) {
+        if (player.deck.length === 0 || !engine._stageHolomems(player).some((h) => engine._nameIs(h.stack[0], '姫森ルーナ'))) return -10;
+        return 38;
+      },
+    },
     *run(ctx) {
       if (ctx.holomems('self', { name: '姫森ルーナ' }).length === 0) {
         ctx.shuffleDeck();

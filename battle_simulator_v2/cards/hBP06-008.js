@@ -7,8 +7,20 @@ export default {
   ai: { roleTags: ['search', 'ramp', 'comboPiece'], synergyWith: { names: ['夏色まつり'] } },
   spOshiSkill: {
     name: '絶対勝ちたい！！！！！！！',
-    aiSkip: (engine, ownerIdx) => !(engine.state.players[ownerIdx].center
-      && nameIs(engine, engine.state.players[ownerIdx].center.stack[0], '夏色まつり')),
+    aiSkip: (engine, ownerIdx) => {
+      const p = engine.state.players[ownerIdx];
+      if (!p.center || !nameIs(engine, p.center.stack[0], '夏色まつり')) return true;
+      const limInHand = p.hand.filter((c) => c.kind === 'support' && c.limited).length;
+      return (p.limitedPlayedThisTurn || 0) >= 2 || (p.limitedPlayedThisTurn || 0) + limInHand < 2;
+    },
+    ai: {
+      value({ engine, player }) {
+        if (!player.center || !nameIs(engine, player.center.stack[0], '夏色まつり')) return -10;
+        const limInHand = player.hand.filter((c) => c.kind === 'support' && c.limited).length;
+        if ((player.limitedPlayedThisTurn || 0) >= 2 || (player.limitedPlayedThisTurn || 0) + limInHand < 2) return -10;
+        return 32;
+      },
+    },
     *run(ctx) {
       if (!ctx.player.center || !ctx.nameIs(ctx.player.center.stack[0], '夏色まつり')) return;
       ctx.addTurnModifier({

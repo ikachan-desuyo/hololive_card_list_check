@@ -1,7 +1,7 @@
 /** パヴォリア・レイネ (hBP02-021) 緑・1st */
 export default {
   number: 'hBP02-021',
-  ai: { roleTags: ['ramp'] },
+  ai: { roleTags: ['ramp'], bloomValue: ({ engine, idx, player }) => (engine._effectContext(idx).ownStageCheerColors().length > 0 && engine._stageHolomems(player).some((h) => (h.damage || 0) > 0) ? 22 : 0), },
   bloomEffect: {
     name: '心を込めて歌って、踊ります。',
     *run(ctx) {

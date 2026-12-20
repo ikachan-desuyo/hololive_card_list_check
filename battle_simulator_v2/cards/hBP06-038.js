@@ -1,7 +1,7 @@
 /** 百鬼あやめ (hBP06-038) 赤・1st */
 export default {
   number: 'hBP06-038',
-  ai: { roleTags: ['recycle', 'removal'], synergyWith: { names: ['百鬼あやめ'] } },
+  ai: { roleTags: ['recycle', 'removal'], synergyWith: { names: ['百鬼あやめ'] }, collabValue: ({ engine, player }) => (player.cheerDeck.length > 0 && player.archive.some((c) => engine._nameIs(c, '百鬼あやめ')) ? 22 : 0), },
   collabEffect: {
     name: 'たまに増える余',
     *run(ctx) {

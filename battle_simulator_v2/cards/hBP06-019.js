@@ -1,7 +1,7 @@
 /** 響咲リオナ (hBP06-019) 白・1st */
 export default {
   number: 'hBP06-019',
-  ai: { roleTags: ['draw'], synergyWith: { names: ['響咲リオナ'] } },
+  ai: { roleTags: ['draw'], synergyWith: { names: ['響咲リオナ'] }, bloomValue: ({ engine, player }) => (player.oshi && engine._nameIs(player.oshi, '響咲リオナ') && player.deck.length > 0 ? 26 : 0), },
   bloomEffect: {
     name: 'ストイック負けず嫌い王',
     *run(ctx) {

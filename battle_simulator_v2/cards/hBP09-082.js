@@ -24,5 +24,6 @@ export default {
   ai: {
     roleTags: ['ramp'],
     synergyWith: { names: ['雪花ラミィ'], tags: ['ラミィのお酒', '5期生'] },
+    bloomValue: ({ engine, player }) => (player.cheerDeck.length > 0 && player.archive.some((c) => c.kind === 'support' && (c.tags || []).includes('ラミィのお酒')) && engine._stageHolomems(player).some((h) => engine._nameIs(h.stack[0], '雪花ラミィ')) ? 42 : 0),
   },
 };

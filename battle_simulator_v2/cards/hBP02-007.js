@@ -39,6 +39,14 @@ export default {
       if (engine.state.firstPlayer === idx && p.turnCount === 1) return true;
       return ![p.center, p.collab].some((h) => h && !h.rested && engine._nameIs(h.stack[0], CALLI_NAME) && (h.stack[0].arts || []).some((a) => engine._canPayCheers(h.cheers, a.cost)));
     },
+    ai: {
+      value({ engine, idx, player }) {
+        if (engine.state.firstPlayer === idx && player.turnCount === 1) return -10;
+        const ready = [player.center, player.collab].some((h) => h && !h.rested && engine._nameIs(h.stack[0], CALLI_NAME)
+          && (h.stack[0].arts || []).some((a) => engine._canPayCheers(h.cheers, a.cost)));
+        return ready ? 56 : -10;
+      },
+    },
     *run(ctx) {
       const cands = ctx.holomems('self', { name: CALLI_NAME });
       if (cands.length === 0) return;

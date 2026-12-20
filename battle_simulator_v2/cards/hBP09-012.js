@@ -32,5 +32,6 @@ export default {
   ai: {
     roleTags: ['ramp', 'finisher'],
     synergyWith: { names: ['大空スバル'], tags: ['2期生'] },
+    bloomValue: ({ engine, idx, player, opp }) => (player.oshi && engine._nameIs(player.oshi, '大空スバル') && opp.holoPower.length >= 2 && !engine.state.modifiers.some((m) => m.kind === 'oncePerTurnUsed' && m.key === 'hBP09-012:BIG3懇親会 side S' && m.ownerIdx === idx) ? 28 : 0),
   },
 };

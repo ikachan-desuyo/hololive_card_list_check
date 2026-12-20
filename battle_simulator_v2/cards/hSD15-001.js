@@ -18,6 +18,14 @@ export default {
       const canSend = p.cheerDeck.length > 0 && eng._stageHolomems(p).some((h) => eng._nameIs(h.stack[0], '儒烏風亭らでん'));
       return !canSend && !p.archive.some((c) => c.supportType === 'イベント' && (c.tags || []).includes('きのこ'));
     },
+    ai: {
+      value({ engine, player }) {
+        const canSend = player.cheerDeck.length > 0 && engine._stageHolomems(player).some((h) => engine._nameIs(h.stack[0], '儒烏風亭らでん'));
+        const hasKinoko = player.archive.some((c) => c.supportType === 'イベント' && (c.tags || []).includes('きのこ'));
+        if (!canSend && !hasKinoko) return -10;
+        return (canSend ? 20 : 0) + (hasKinoko ? 18 : 0);
+      },
+    },
     *run(ctx) {
       const radens = ctx.findHolomems('self', { name: '儒烏風亭らでん' });
       if (radens.length > 0 && ctx.player.cheerDeck.length > 0) {

@@ -3,7 +3,7 @@ import { getEffectiveCheerCount } from '../core/effects/matchers.js';
 
 export default {
   number: 'hSD11-004',
-  ai: { confirmValue: ({ engine, idx }) => (engine._stageHolomems(engine.state.players[idx]).reduce((s, h) => s + h.cheers.length, 0) >= 3 ? 12 : -5) },
+  ai: { confirmValue: ({ engine, idx }) => (engine._stageHolomems(engine.state.players[idx]).reduce((s, h) => s + h.cheers.length, 0) >= 3 ? 12 : -5), bloomValue: ({ engine, player }) => (player.archive.some((c) => engine._nameIs(c, '虎金妃笑虎')) && engine._stageHolomems(player).reduce((s, h) => s + (h.cheers || []).length, 0) >= 2 ? 24 : 0), },
   bloomEffect: {
     name: '人を笑顔にするためならば',
     *run(ctx) {

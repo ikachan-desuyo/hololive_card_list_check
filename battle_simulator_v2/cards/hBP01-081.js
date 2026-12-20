@@ -14,6 +14,7 @@
  */
 export default {
   number: 'hBP01-081',
+  ai: { collabValue: ({ engine, player }) => (player.cheerDeck.length > 0 && engine._stageHolomems(player).some((h) => engine._hasColor(h, '青')) ? 32 : 0) },
   collabEffect: {
     name: '空を駆ける光',
     *run(ctx) {
@@ -50,7 +51,17 @@ export default {
         if (stacked === 0 && oppBack.length === 0) return; // 加算もバック対象変更も起きない
         const extraNote = oppBack.length > 0 ? '／相手バックへ対象変更可' : '';
         const ok = yield ctx.confirm(
-          `青エール2枚をアーカイブしてこのアーツ+${stacked * 60}${extraNote}しますか？`);
+          `青エール2枚をアーカイブしてこのアーツ+${stacked * 60}${extraNote}しますか？`,
+          '発動する',
+          '発動しない',
+          {
+            intent: 'optionalCheerCost',
+            cheerCostType: 'selfCheer',
+            cheerCostCount: 2,
+            sourceHolomem: ctx.sourceHolomem,
+            bonusArtsDamage: stacked * 60,
+          },
+        );
         if (!ok) return;
         const picked = yield ctx.chooseCards({
           cards: blueCheers,

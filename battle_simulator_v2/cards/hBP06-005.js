@@ -16,6 +16,11 @@ export default {
       // 手札が多い時に暴発させない（手札2枚以下で『混沌の化身』を解放する時のみ）
       return p.hand.length > 2 || p.deck.length < 4;
     },
+    ai: {
+      value({ player }) {
+        return player.hand.length <= 1 && player.deck.length >= 4 ? 14 : -12;
+      },
+    },
     *run(ctx) {
       const value = yield* ctx.rollDice();
       const count = Math.min(value, ctx.player.hand.length);

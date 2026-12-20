@@ -3,6 +3,7 @@ const TARGET_NAMES = ['尾丸ポルカ', 'さくらみこ', '星街すいせい'
 
 export default {
   number: 'hSD07-003',
+  ai: { collabValue: ({ engine, player }) => (engine._stageCount(player) <= 5 && player.deck.length > 0 ? 30 : 0) },
   collabEffect: {
     name: '大切な仲間たちと',
     *run(ctx) {

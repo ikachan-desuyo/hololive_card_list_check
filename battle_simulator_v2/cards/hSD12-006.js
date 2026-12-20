@@ -1,7 +1,7 @@
 /** シオリ・ノヴェラ (hSD12-006) 青・1st・HP250・Buzz */
 export default {
   number: 'hSD12-006',
-  ai: { confirmValue: ({ engine, idx }) => (engine.state.players[idx].hand.filter((c) => c.kind === 'support').length >= 1 && engine.state.players[idx].hand.length >= 2 ? 12 : -5) },
+  ai: { confirmValue: ({ engine, idx }) => (engine.state.players[idx].hand.filter((c) => c.kind === 'support').length >= 1 && engine.state.players[idx].hand.length >= 2 ? 12 : -5), bloomValue: ({ player }) => (player.hand.some((c) => c.kind === 'support') && player.deck.length > 0 ? 28 : 0), },
   bloomEffect: {
     name: 'A Study in Advent',
     *run(ctx) {

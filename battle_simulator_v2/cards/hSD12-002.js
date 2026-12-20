@@ -19,6 +19,14 @@ export default {
   spOshiSkill: {
     name: '古代魔石の輝き',
     aiSkip: (eng, idx) => !eng.state.players[1 - idx].center || !eng.state.players[idx].archive.some(isAdventOrCheer),
+    ai: {
+      value({ engine, player, opp }) {
+        const amt = player.archive.filter(isAdventOrCheer).length * 10;
+        if (!opp.center || amt <= 0) return -20;
+        if (engine.effectiveHp(opp.center) - (opp.center.damage || 0) <= amt) return 85;
+        return amt >= 80 ? 52 : Math.max(8, amt * 0.55);
+      },
+    },
     *run(ctx) {
       const count = ctx.countCards('archive', isAdventOrCheer);
       if (count > 0) yield* ctx.dealSpecialDamageTo({ target: { zone: 'center' }, select: 'unique', amount: count * 10 });

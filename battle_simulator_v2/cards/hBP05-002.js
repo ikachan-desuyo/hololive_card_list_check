@@ -26,6 +26,13 @@ export default {
       const cheerCount = engine._stageHolomems(p).reduce((s, h) => s + h.cheers.length, 0);
       return cheerCount < 2 || p.deck.length === 0;
     },
+    ai: {
+      value({ engine, player }) {
+        const cheerCount = engine._stageHolomems(player).reduce((s, h) => s + h.cheers.length, 0);
+        if (cheerCount < 2 || player.deck.length === 0) return -10;
+        return cheerCount >= 4 && player.hand.length <= 3 ? 26 : -8;
+      },
+    },
     *run(ctx) {
       const paid = yield* ctx.payCost({
         type: 'stageCheer',

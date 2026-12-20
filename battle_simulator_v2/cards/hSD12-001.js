@@ -24,6 +24,15 @@ export default {
       return !opp.back.some((h) => h && !eng._hasBloomLevel(h, 'Debut'))
         || !eng.state.players[idx].archive.some((c) => c?.kind === 'support');
     },
+    ai: {
+      value({ engine, player, opp }) {
+        const amt = player.archive.filter((c) => c?.kind === 'support').length * 10;
+        const targets = opp.back.filter((h) => h && !engine._hasBloomLevel(h, 'Debut'));
+        if (amt <= 0 || targets.length === 0) return -20;
+        if (targets.some((t) => engine.effectiveHp(t) - (t.damage || 0) <= amt)) return 85;
+        return amt >= 60 ? 50 : Math.max(8, amt * 0.6);
+      },
+    },
     *run(ctx) {
       const amount = ctx.countCards('archive', { kind: 'support' }) * 10;
       if (amount <= 0) return;

@@ -22,5 +22,5 @@ export default {
       dmgBonus: (ctx) => (ctx.findHolomems('self', { name: '大空スバル' }).length >= 4 ? 70 : 0),
     },
   },
-  ai: { roleTags: ['finisher'], synergyWith: { names: ['大空スバル', 'ハコス・ベールズ'] } },
+  ai: { roleTags: ['finisher'], synergyWith: { names: ['大空スバル', 'ハコス・ベールズ'] }, collabValue: ({ engine, player }) => (engine._stageHolomems(player).some((h) => engine._nameIs(h.stack[0], 'ハコス・ベールズ')) ? 26 : 0), },
 };

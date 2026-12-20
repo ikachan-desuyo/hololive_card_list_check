@@ -22,6 +22,13 @@ export default {
       const p = engine.state.players[ownerIdx];
       return !p.center || !engine._hasColor(p.center, '緑') || p.center.damage <= 0;
     },
+    ai: {
+      value({ engine, player }) {
+        const c = player.center;
+        if (!c || !engine._hasColor(c, '緑') || (c.damage || 0) <= 0) return -10;
+        return c.damage >= 80 ? 38 : c.damage >= 40 ? 22 : -6;
+      },
+    },
     *run(ctx) {
       const center = ctx.player.center;
       if (center && ctx.engine._hasColor(center, '緑')) ctx.healAll(center);

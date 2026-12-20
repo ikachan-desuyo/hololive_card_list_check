@@ -37,5 +37,6 @@ export default {
   ai: {
     roleTags: ['recycle', 'finisher'],
     synergyWith: { names: ['夏色まつり'], tags: ['1期生'] },
+    bloomValue: ({ engine, player }) => (player.oshi && engine._nameIs(player.oshi, '夏色まつり') && player.archive.some((c) => c.kind === 'support' && c.limited) ? 26 : 0),
   },
 };

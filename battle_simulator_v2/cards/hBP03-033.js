@@ -1,7 +1,7 @@
 /** 赤井はあと (hBP03-033) 赤・1st */
 export default {
   number: 'hBP03-033',
-  ai: { roleTags: ['removal'] },
+  ai: { roleTags: ['removal'], bloomValue: ({ opp }) => (opp.center ? 28 : 0), },
   bloomEffect: {
     name: '全力でいくぞおおお！',
     *run(ctx) {

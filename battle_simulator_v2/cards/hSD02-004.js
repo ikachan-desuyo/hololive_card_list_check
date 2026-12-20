@@ -1,6 +1,7 @@
 /** 百鬼あやめ (hSD02-004) 赤・Debut・HP60 */
 export default {
   number: 'hSD02-004',
+  ai: { collabValue: ({ engine, player, holomem }) => (player.center && (holomem?.attachments || []).some((a) => engine._nameIs(a, 'ぽよ余')) ? 20 : 0) },
   collabEffect: {
     name: 'あやめのひととせ',
     *run(ctx) {

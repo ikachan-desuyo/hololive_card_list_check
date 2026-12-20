@@ -22,5 +22,6 @@ export default {
   ai: {
     roleTags: ['draw'],
     synergyWith: { names: ['綺々羅々ヴィヴィ'], tags: ['FLOW', 'GLOW'] },
+    bloomValue: ({ engine, idx, player }) => (player.oshi && engine._nameIs(player.oshi, '綺々羅々ヴィヴィ') && !engine.state.modifiers.some((m) => m.kind === 'oncePerTurnUsed' && m.key === 'hBP09-067:あまあまヴィヴィ' && m.ownerIdx === idx) ? 30 : 0),
   },
 };

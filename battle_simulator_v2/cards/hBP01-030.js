@@ -6,6 +6,7 @@
  */
 export default {
   number: 'hBP01-030',
+  ai: { bloomValue: ({ player }) => ([player.center, player.collab].some((h) => h && (h.stack[0].tags || []).includes('Promise')) ? 36 : 0) },
   bloomEffect: {
     name: 'ステージを希望で包もう！',
     *run(ctx) {

@@ -25,5 +25,5 @@ export default {
       }
     },
   },
-  ai: { roleTags: ['draw', 'ramp'], synergyWith: { names: ['儒烏風亭らでん'], tags: ['ReGLOSS', '文化'] } },
+  ai: { roleTags: ['draw', 'ramp'], synergyWith: { names: ['儒烏風亭らでん'], tags: ['ReGLOSS', '文化'] }, bloomValue: ({ engine, idx, player }) => (player.holoPower.length >= 5 && !engine.state.modifiers.some((m) => m.kind === 'oncePerTurnUsed' && m.key === 'hBP10-050:bloom:湧き出る知識' && m.ownerIdx === idx) ? 36 : 0), },
 };

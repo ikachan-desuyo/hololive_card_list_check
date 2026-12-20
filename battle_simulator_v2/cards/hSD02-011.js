@@ -1,7 +1,7 @@
 /** 大神ミオ (hSD02-011) 無色・Spot・HP50 */
 export default {
   number: 'hSD02-011',
-  ai: { confirmValue: ({ engine, idx }) => (engine.state.players[idx].hand.filter((c) => c.kind === 'holomen').length >= 2 ? 12 : -5) },
+  ai: { confirmValue: ({ engine, idx }) => (engine.state.players[idx].hand.filter((c) => c.kind === 'holomen').length >= 2 ? 12 : -5), collabValue: ({ engine, player }) => (player.cheerDeck.length > 0 && player.hand.some((c) => c.kind === 'holomen') && engine._stageHolomems(player).some((h) => engine._hasBloomLevel(h, 'Debut')) ? 22 : 0), },
   collabEffect: {
     name: 'おにけもの会',
     *run(ctx) {

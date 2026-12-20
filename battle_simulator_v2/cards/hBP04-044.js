@@ -1,7 +1,7 @@
 /** 雪花ラミィ (hBP04-044) 青・Debut */
 export default {
   number: 'hBP04-044',
-  ai: { roleTags: ['search'], synergyWith: { names: ['雪民', '雪花ラミィ'] } },
+  ai: { roleTags: ['search'], synergyWith: { names: ['雪民', '雪花ラミィ'] }, collabValue: ({ engine, player }) => (player.deck.length === 0 || engine._stageHolomems(player).some((h) => engine._nameIs(h.stack[0], '雪花ラミィ') && (h.attachments || []).some((a) => engine._nameIs(a, '雪民'))) ? 0 : 45), },
   collabEffect: {
     name: 'Snow flower',
     *run(ctx) {

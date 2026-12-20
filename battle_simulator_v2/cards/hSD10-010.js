@@ -1,7 +1,7 @@
 /** 響咲リオナ (hSD10-010) 無色・Spot・HP170 */
 export default {
   number: 'hSD10-010',
-  ai: { confirmValue: ({ engine, idx }) => (engine.state.players[idx].hand.length >= 2 ? 12 : -5) },
+  ai: { confirmValue: ({ engine, idx }) => (engine.state.players[idx].hand.length >= 2 ? 12 : -5), collabValue: ({ player }) => (player.hand.length > 0 && player.deck.length > 0 ? 22 : 0), },
   collabEffect: {
     name: '私の元においで～っ',
     *run(ctx) {

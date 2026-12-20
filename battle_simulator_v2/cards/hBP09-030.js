@@ -32,5 +32,6 @@ export default {
   ai: {
     roleTags: ['wall', 'finisher'],
     synergyWith: { names: ['白銀ノエル', '牛丼'], tags: ['3期生'] },
+    collabValue: ({ engine, player }) => (player.archive.some((c) => engine._nameIs(c, '牛丼')) && engine._stageHolomems(player).some((h) => (h.damage || 0) > 0) ? 18 : 0),
   },
 };

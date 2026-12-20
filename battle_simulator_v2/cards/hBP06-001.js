@@ -10,6 +10,11 @@ export default {
       const p = engine.state.players[idx];
       return !engine._stageHolomems(p).some((h) => nameIs(engine, h.stack[0], 'ラオーラ・パンテーラ'));
     },
+    ai: {
+      value({ engine, player }) {
+        return engine._stageHolomems(player).some((h) => nameIs(engine, h.stack[0], 'ラオーラ・パンテーラ')) ? 38 : -10;
+      },
+    },
     *run(ctx) {
       ctx.addTurnModifier({
         kind: 'noRestOnReset',

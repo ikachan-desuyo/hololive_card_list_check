@@ -233,7 +233,7 @@ export class EffectContext {
    * deckSearch:true を明示してもよい。確認したら効果完了時に必ずシャッフルされる
    * （_deckViewedNeedsShuffle フラグ→engine._runEffect で flush。ctx.shuffleDeck() で明示シャッフル済みなら二重シャッフルしない）。
    */
-  chooseCard({ cards, title, optional = false, skipLabel = '選ばない', displayCards = [], deckSearch = undefined, intent = undefined, cheerSourcePos = undefined, side = undefined }) {
+  chooseCard({ cards, title, optional = false, skipLabel = '選ばない', displayCards = [], deckSearch = undefined, intent = undefined, cheerSourcePos = undefined, cheerDestPos = undefined, cheerTargetPositions = undefined, discardForArchiveBloom = undefined, side = undefined }) {
     const deck = this.player.deck;
     // デッキサーチ判定: 明示指定 / deckCards(...) のタグ付き配列 / 候補が全てデッキ内
     const isDeckSearch = deckSearch === true
@@ -250,10 +250,14 @@ export class EffectContext {
       sourceMeta: this._buildSourceMeta(),
       deckSearch: isDeckSearch,
       // AI用の意図ヒント: 'gain'(手札/盤面に得る=最有用を選ぶ) / 'discard'(コスト破棄=最も不要を選ぶ)
-      //  / 'cheerSource'(付け替え・除去元エール選択=cheerSourcePosで元のホロメン位置を通知)。
+      //  / 'cheerSource'(付け替え・除去元エール選択=cheerSourcePosで元のホロメン位置を通知)
+      //  / 'cheerPick'(エールデッキ・アーカイブ等から送るエール選択=不足色・多様性採点)。
       // 未指定ならデッキサーチは得る前提で 'gain'。それ以外は汎用（カード価値で選ぶ）。
       intent: intent || (isDeckSearch ? 'gain' : undefined),
       ...(cheerSourcePos ? { cheerSourcePos } : {}),
+      ...(cheerDestPos ? { cheerDestPos } : {}),
+      ...(cheerTargetPositions ? { cheerTargetPositions } : {}),
+      ...(discardForArchiveBloom ? { discardForArchiveBloom: true } : {}),
       ...(side ? { side } : {}),
       displayCards: displayCards.filter((c) => !cards.includes(c)),
       buildOptions: () => [
@@ -279,6 +283,8 @@ export class EffectContext {
     intent = undefined,
     cheerSourcePos = undefined,
     cheerDestPos = undefined,
+    cheerTargetPositions = undefined,
+    discardForArchiveBloom = undefined,
     side = undefined,
     deckSearch = undefined,
     displayCards = [],
@@ -314,6 +320,8 @@ export class EffectContext {
       intent,
       ...(cheerSourcePos ? { cheerSourcePos } : {}),
       ...(cheerDestPos ? { cheerDestPos } : {}),
+      ...(cheerTargetPositions ? { cheerTargetPositions } : {}),
+      ...(discardForArchiveBloom ? { discardForArchiveBloom: true } : {}),
       ...(side ? { side } : {}),
       deckSearch: isDeckSearch,
       min: lo,
@@ -351,16 +359,75 @@ export class EffectContext {
   }
 
   /** 自分/相手のホロメンを1人選ぶ（filter適用後）。optional 可 */
-  chooseHolomem({ side = 'self', filter = null, title, optional = false, intent = undefined }) {
+  chooseHolomem({
+    side = 'self',
+    filter = null,
+    title,
+    optional = false,
+    intent = undefined,
+    specialAmount = undefined,
+    noLifeOnDown = undefined,
+    sourceHolomem = undefined,
+    sourceCard = undefined,
+  }) {
     const entries = this.holomems(side, filter);
+    const resolvedIntent = intent || (side === 'opp' ? 'damage' : 'benefit');
+    const srcH = sourceHolomem !== undefined ? sourceHolomem : this.sourceHolomem;
+    const srcC = sourceCard !== undefined ? sourceCard : this.sourceCard;
+    const sourceIsOshi = !srcH && !!srcC && srcC === this.player.oshi;
+    const sourceHolomemUid = srcH?.uid ?? null;
+    let sourceHolomemPos = null;
+    if (srcH) {
+      for (const pos of this.engine._stagePositions(this.player)) {
+        if (this.engine._holomemAt(this.player, pos) === srcH) { sourceHolomemPos = pos; break; }
+      }
+    }
+    let effSpecialAmount;
+    let specialAmountByPos;
+    if (typeof specialAmount === 'function') {
+      specialAmountByPos = {};
+      for (const e of entries) {
+        const key = `${e.pos.zone}:${e.pos.index ?? 0}`;
+        specialAmountByPos[key] = Number(specialAmount(e)) || 0;
+      }
+    } else if (specialAmount != null) {
+      effSpecialAmount = Number(specialAmount) || 0;
+    }
+    let pendingArtDmg;
+    let pendingArtTargetPos;
+    if (resolvedIntent === 'specialDamage' && this.artObj && this.artTarget && this.artTargetPos) {
+      try {
+        const targetColor = this.artTarget.stack?.[0]?.color;
+        pendingArtDmg = this.engine._artEffectiveDamage(
+          srcH || this.sourceHolomem,
+          this.artObj,
+          this.playerIdx,
+          targetColor,
+          this.artTarget,
+        );
+        pendingArtTargetPos = { zone: this.artTargetPos.zone, index: this.artTargetPos.index ?? 0 };
+      } catch {
+        pendingArtDmg = undefined;
+        pendingArtTargetPos = undefined;
+      }
+    }
     return {
       kind: 'chooseHolomem',
       player: this.playerIdx,
+      sourceNumber: srcC?.number ?? this.sourceCard?.number ?? null,
       title,
-      sourceMeta: this._buildSourceMeta(),
-      // AI用の意図ヒント: 'damage'(相手を狙う=倒しやすい個体) / 'benefit'(自分への利益=主力)
+      sourceMeta: this._buildSourceMeta({ card: srcC }),
+      // AI用の意図ヒント: 'damage'(相手を狙う=倒しやすい個体) / 'specialDamage'(特殊ダメージ実効値) / 'benefit'(自分への利益=主力)
       //  / 'sacrifice'|'returnToDeck'(自分を失う=価値の低い個体)。未指定なら相手=damage・自分=benefit。
-      intent: intent || (side === 'opp' ? 'damage' : 'benefit'),
+      intent: resolvedIntent,
+      ...(effSpecialAmount !== undefined ? { specialAmount: effSpecialAmount } : {}),
+      ...(specialAmountByPos ? { specialAmountByPos } : {}),
+      ...(noLifeOnDown != null ? { noLifeOnDown: !!noLifeOnDown } : {}),
+      ...(sourceHolomemUid != null ? { sourceHolomemUid } : {}),
+      ...(sourceHolomemPos ? { sourceHolomemPos } : {}),
+      ...(sourceIsOshi ? { sourceIsOshi: true } : {}),
+      ...(pendingArtDmg != null ? { pendingArtDmg } : {}),
+      ...(pendingArtTargetPos ? { pendingArtTargetPos } : {}),
       buildOptions: () => [
         ...entries.map((e, i) => ({
           id: `mem_${e.pos.zone}_${e.pos.index}`,
@@ -375,18 +442,44 @@ export class EffectContext {
   }
 
   /** はい/いいえ の確認（任意効果「～できる」用） */
-  confirm(title, yesLabel = '発動する', noLabel = '発動しない') {
+  confirm(title, yesLabel = '発動する', noLabel = '発動しない', opts = {}) {
+    const extra = {};
+    if (opts && typeof opts === 'object') {
+      const { sourceHolomem, ...rest } = opts;
+      Object.assign(extra, rest);
+      const srcH = sourceHolomem !== undefined ? sourceHolomem : (opts.intent === 'optionalCheerCost' ? this.sourceHolomem : null);
+      if (srcH) {
+        if (srcH.uid != null) extra.sourceHolomemUid = srcH.uid;
+        for (const pos of this.engine._stagePositions(this.player)) {
+          if (this.engine._holomemAt(this.player, pos) === srcH) { extra.sourceHolomemPos = pos; break; }
+        }
+      }
+      if (opts.intent === 'optionalCheerCost' && this.artObj && this.artTarget && this.artTargetPos) {
+        try {
+          const targetColor = this.artTarget.stack?.[0]?.color;
+          extra.pendingArtDmg = this.engine._artEffectiveDamage(
+            srcH || this.sourceHolomem,
+            this.artObj,
+            this.playerIdx,
+            targetColor,
+            this.artTarget,
+          );
+          extra.pendingArtTargetPos = { zone: this.artTargetPos.zone, index: this.artTargetPos.index ?? 0 };
+        } catch { /* ignore */ }
+      }
+    }
     return {
       kind: 'confirm',
       player: this.playerIdx,
       // AI が発生源カードの ai.confirmValue を引けるよう発生源カード番号を載せる（任意効果の発動可否判断用）
-      sourceNumber: this.sourceCard?.number,
+      sourceNumber: extra.sourceNumber ?? this.sourceCard?.number,
       title,
       sourceMeta: this._buildSourceMeta(),
       // デフォルトラベル（発動する/発動しない）= 任意効果の「発動するか」ゲート。
       // 設定「任意効果の発動確認」がOFFのとき、エンジンが確認を出さず自動で発動(true)する対象。
       // 中途の選択（独自ラベルの confirm。例「振る/振らない」）は対象外で常に確認する。
       activation: yesLabel === '発動する' && noLabel === '発動しない',
+      ...extra,
       buildOptions: () => [
         { id: 'yes', label: yesLabel, value: true },
         { id: 'no', label: noLabel, value: false },
@@ -582,6 +675,11 @@ export class EffectContext {
       if (!used && me.holoPower.length >= oshiDef.cost && (!oshiDef.canUse || oshiDef.canUse(eng, this.playerIdx, info))) {
         const use = yield {
           kind: 'confirm', player: this.playerIdx,
+          sourceNumber: me.oshi?.number ?? null,
+          intent: 'oshiSkillConfirm',
+          oshiSkillKey: 'onDiceRollOshiSkill',
+          oshiSkillCost: oshiDef.cost ?? 0,
+          isSpOshiSkill: !!oshiDef.sp,
           title: oshiDef.title || '推しスキルを使いますか？（サイコロ）',
           buildOptions: () => [
             { id: 'yes', label: `${oshiDef.sp ? 'SP' : ''}推しスキルを使う（ホロパワー-${oshiDef.cost}）`, value: true },
@@ -1206,6 +1304,11 @@ export class EffectContext {
           if (!used && p.holoPower.length >= (od.cost || 0) && (!od.canUse || od.canUse(this.engine, this.playerIdx, info))) {
             const use = yield {
               kind: 'confirm', player: this.playerIdx,
+              sourceNumber: p.oshi?.number ?? null,
+              intent: 'oshiSkillConfirm',
+              oshiSkillKey: 'onCheerArchivedOshiSkill',
+              oshiSkillCost: od.cost ?? 0,
+              isSpOshiSkill: !!od.sp,
               title: od.title || '推しスキルを使いますか？',
               buildOptions: () => [
                 { id: 'yes', label: `${od.sp ? 'SP' : ''}推しスキルを使う（ホロパワー-${od.cost}）`, value: true },
@@ -1412,6 +1515,11 @@ export class EffectContext {
     if (!used && pp.holoPower.length >= (od.cost || 0) && (!od.canUse || od.canUse(eng, this.playerIdx, info))) {
       const use = yield {
         kind: 'confirm', player: this.playerIdx,
+        sourceNumber: pp.oshi?.number ?? null,
+        intent: 'oshiSkillConfirm',
+        oshiSkillKey: 'onSpecialDamageDealtOshiSkill',
+        oshiSkillCost: od.cost ?? 0,
+        isSpOshiSkill: !!od.sp,
         title: od.title || '推しスキルを使いますか？',
         buildOptions: () => [
           { id: 'yes', label: `${od.sp ? 'SP' : ''}推しスキルを使う（ホロパワー-${od.cost}）`, value: true },
