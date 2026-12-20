@@ -534,6 +534,11 @@
         };
         const sum = summarizeDeck({ o1: 1, h1: 30, s1: 20, c1: 20 }, fakeLib);
         assert(sum.oshi?.name === '推しテスト' && sum.mainCount === 50 && sum.cheerCount === 20, 'deck summary counts');
+        // デッキビルダーの保存デッキ形式（カードID配列）でも枚数が集計されること（全部0表示の回帰防止）
+        const savedArray = ['o1', ...Array(30).fill('h1'), ...Array(20).fill('s1'), ...Array(20).fill('c1')];
+        const sumArr = summarizeDeck(savedArray, fakeLib);
+        assert(sumArr.oshi?.name === '推しテスト' && sumArr.mainCount === 50 && sumArr.cheerCount === 20
+          && sumArr.holomemCount === 30 && sumArr.supportCount === 20, 'deck summary counts (saved-deck id array)');
         const box = document.createElement('div');
         renderDeckPreview(box, sum, 'ok');
         assert(box.textContent.includes('推しテスト') && box.textContent.includes('メイン 50') && box.textContent.includes('♥ 5'), 'deck preview DOM');

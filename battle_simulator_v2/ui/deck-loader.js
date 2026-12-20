@@ -2,6 +2,8 @@
  * デッキ一覧の取得とデッキ構成の解決（test_deck/ + localStorage の保存デッキ）
  */
 
+import { CardLibrary } from '../core/cards.js';
+
 // test_deck/ にあるデッキ一覧の取得に失敗した時のフォールバック（通常は manifest.json を読む）
 export const TEST_DECKS_FALLBACK = ['ラミィデッキ', 'あの青空のせいだ', 'ジジ', 'FUWAMOCO'];
 
@@ -98,6 +100,9 @@ export function summarizeDeck(deckMap, lib) {
     unknownCount: 0,
   };
   if (!deckMap || !lib) return summary;
+  // デッキビルダーの保存デッキはカードID配列（枚数分並ぶ）形式なので、{ID: 枚数} に正規化してから集計する
+  // （ゲーム開始側と同じ CardLibrary.normalizeDeckMap を使う。未正規化だと全枚数0になっていた）
+  deckMap = CardLibrary.normalizeDeckMap(deckMap);
   const colorCounts = new Map();
   const addColor = (colorStr, n) => {
     for (const c of colorTokens(colorStr)) {
