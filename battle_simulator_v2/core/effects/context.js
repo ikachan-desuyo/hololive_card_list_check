@@ -487,6 +487,29 @@ export class EffectContext {
     };
   }
 
+  /**
+   * 整数値を選ばせる汎用プロンプト（可変コスト payX・枚数宣言等）。
+   * 既存の confirm ループと並行して利用可能。
+   */
+  chooseNumber({ min = 0, max = 1, title = '数値を選択', intent = 'number', ...extra } = {}) {
+    const lo = Math.floor(Number(min) || 0);
+    const hi = Math.max(lo, Math.floor(Number(max) || lo));
+    const vals = [];
+    for (let n = lo; n <= hi; n++) vals.push(n);
+    return {
+      kind: 'chooseNumber',
+      player: this.playerIdx,
+      sourceNumber: extra.sourceNumber ?? this.sourceCard?.number,
+      title,
+      sourceMeta: this._buildSourceMeta(),
+      intent,
+      min: lo,
+      max: hi,
+      ...extra,
+      buildOptions: () => vals.map((n) => ({ id: `num_${n}`, label: String(n), value: n })),
+    };
+  }
+
   // ============ 基本操作（同期） ============
 
   /** デッキからN枚引く (5.7)。opts.side: 'self'|'opp'|'both' */

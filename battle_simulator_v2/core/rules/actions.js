@@ -621,7 +621,13 @@ export function executeMainAction(engine, action) {
             while (ctx.player.holoPower.length > 0) {
               if (n >= 1) {
                 const more = yield ctx.confirm(
-                  `さらにホロパワーをアーカイブする？（${n}枚支払い済み）`, 'アーカイブする', 'やめる');
+                  `さらにホロパワーをアーカイブする？（${n}枚支払い済み）`, 'アーカイブする', 'やめる', {
+                    intent: 'payXContinue',
+                    paidSoFar: n,
+                    remainingHoloPower: ctx.player.holoPower.length,
+                    oshiSkillKey: skill.sp ? 'spOshiSkill' : 'oshiSkill',
+                    isSpOshiSkill: !!skill.sp,
+                  });
                 if (!more) break;
               }
               const popped = archiveHoloPower(ctx.player, 1);

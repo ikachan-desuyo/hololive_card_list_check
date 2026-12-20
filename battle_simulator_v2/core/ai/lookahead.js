@@ -29,6 +29,7 @@ import {
   isFreePlaySupport,
   isNonLimitedLookSearchSupport,
   isRefreshSupport,
+  evaluateRefreshSupport,
   scorePlaceDebut,
   isOshiSkillSkipped,
   findHandLimitLockoutIds,
@@ -196,6 +197,9 @@ function pickBestEntry(entries, useWinProb = true) {
           ? COLLAB_SAFETY_MARGIN
           : (Number.isFinite(e.prior) && e.prior >= 20 ? 0 : PASS_SAFETY_MARGIN);
         if (e.winProb <= passEntry.winProb + margin) return false;
+      } else if (e.opt?.kind === 'baton' && Number.isFinite(e.prior) && e.prior >= 20) {
+        // 高評価の攻めバトン（実質0コスト・打点急上昇・KO到達・誘発込み）は微差勝率のpassに潰されないようにする
+        if (e.winProb < passEntry.winProb) return false;
       } else if (isResourceCostOpt(e.opt) && e.winProb <= passEntry.winProb + PASS_SAFETY_MARGIN) {
         return false;
       }
@@ -230,6 +234,16 @@ function findGreedyMainShortcut(engine, playerIdx, cands) {
   const me = engine.state.players[playerIdx];
   if (!me || !Array.isArray(cands) || cands.length === 0) return null;
   const stageCount = engine._stageCount(me);
+
+  // 高価値ハンデス・リカバリー時のリフレッシュ（evaluateRefreshSupport >= 70）がある場合は
+  // 展開/place/純ドローのショートカットで不当にスキップしない
+  const hasHighValueRefresh = cands.some((o) => {
+    if (o.kind !== 'support') return false;
+    const c = me.hand[o.handIndex];
+    if (!c || !isRefreshSupport(c)) return false;
+    return evaluateRefreshSupport(engine, playerIdx, c) >= 70;
+  });
+  if (hasHighValueRefresh) return null;
 
   // 1) 山札圧縮・展開サポート
   const devCands = cands.filter((o) => {
@@ -400,14 +414,17 @@ function filterAndCapOptions(engine, playerIdx, pending, hscores, maxBranch) {
       if (hasNonNegAlt && o.kind === 'oshiSkill' && (isOshiSkillSkipped(engine, playerIdx, o.skillIndex) || (hscores[o.id] ?? 0) < 0)) return false;
       // 危険・無価値コラボとしてヒューリスティックが明確に拒否した手を枝刈り（pass 等の0以上の手がある場合）
       if (hasNonNegAlt && o.kind === 'collab' && (hscores[o.id] ?? 0) <= -10) return false;
+      // 即敗北リスク等で大幅な負評価（<= -50）を受けた進化（終盤低ライフの危険なBuzz Bloom等）を枝刈り
+      if (hasNonNegAlt && o.kind === 'bloom' && (hscores[o.id] ?? 0) <= -50) return false;
       // 瀕死前衛への無駄貼り／条件付きコラボを自爆不発にする装備手貼りを枝刈り（pass 等の0以上の手がある場合）
       if (hasNonNegAlt && o.kind === 'supportAttach' && (hscores[o.id] ?? 0) < 0) return false;
       // 手札上限条件付きサポートをロックアウトする純増ドローサポートを、両方撃てる局面では枝刈りして厳密に後回し
       if (lockoutMap.has(o.id) && canPlayBothSup(o)) return false;
-      // 手札に先に使える展開/装着札がある間は、リフレッシュ系(マネちゃん等)を枝刈りして厳密に後回し
-      if (hasBetterBeforeRefresh && o.kind === 'support'
-        && isRefreshSupport(me.hand[o.handIndex]) && (hscores[o.id] ?? 0) < 0) {
-        return false;
+      // 評価負値（<= -5）のリフレッシュ誤爆、または先に使える展開/装着札がある間のリフレッシュ後回しを枝刈り
+      if (o.kind === 'support' && isRefreshSupport(me.hand[o.handIndex])) {
+        const hs = hscores[o.id] ?? 0;
+        if (hasNonNegAlt && hs <= -5) return false;
+        if (hasBetterBeforeRefresh && hs < 0) return false;
       }
       return true;
     });

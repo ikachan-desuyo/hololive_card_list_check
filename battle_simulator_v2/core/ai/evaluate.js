@@ -381,6 +381,85 @@ export function expectedLifeLossOf(h) {
   return Math.max(0, base - (h.lifeReductionOnDown || 0));
 }
 
+/** 候補カード（Evolution先など）を基準ホロメン上に置いた時のダウン時ライフ喪失枚数 */
+export function expectedLifeLossOfCard(card, baseHolomem = null) {
+  if (!card) return 0;
+  if (baseHolomem?.noLifeOnDown) return 0;
+  const base = card.extraLifeLossOnDown ?? (card.buzz ? 2 : 1);
+  return Math.max(0, base - (baseHolomem?.lifeReductionOnDown || 0));
+}
+
+/** アーツテキストに内蔵された条件なしの相手センター向け特殊ダメージ基礎値（公開到達打点補助） */
+function artBuiltInSpecialDmgToCenter(engine, attackerH, art, attackerIdx) {
+  const text = art?.text || '';
+  if (!text || !/特殊ダメージ/.test(text)) return 0;
+  if (/サイコロ|オーバーしていた|アーカイブできる|バトンタッチに必要な|ゲーム中に/.test(text)) return 0;
+  const cm = text.match(/このホロメンに([白緑赤青紫黄])エールが付いているなら/);
+  if (cm && !(attackerH.cheers || []).some((c) => engine._cheerEffectiveColors(attackerH, c, attackerIdx).has(cm[1]))) return 0;
+  const cntM = text.match(/このホロメンにエールが\s*([0-9０-９]+)\s*枚以上付いているなら/);
+  if (cntM) {
+    const need = Number(String(cntM[1]).replace(/[０-９]/g, (ch) => String('０１２３４５６７８９'.indexOf(ch)))) || 0;
+    if ((attackerH.cheers || []).length < need) return 0;
+  }
+  const m = text.match(/相手の(?:センターホロメンとコラボホロメン|センターホロメンかコラボホロメン|センターホロメン|ホロメン(?:1人)?)に特殊ダメージ\s*([0-9０-９]+)/);
+  if (!m) return 0;
+  return Number(String(m[1]).replace(/[０-９]/g, (ch) => String('０１２３４５６７８９'.indexOf(ch)))) || 0;
+}
+
+/**
+ * 公開情報のみに基づく相手次ターンの現実的な最大到達打点見積り（Buzzリスク制御等）。
+ *   - maxSingle: 相手ステージのアクティブなホロメン1体が現在エール＋extraCheers(既定+1)＋公開バフ・特攻で出せる最大単体打点
+ *   - maxTurnTotal: 同条件の上位2体合計打点（1ターンに倒され得る現実的上限）
+ *   - 非公開情報（opp.hand要素 / opp.deck / 未公開進化先 higherFormArts）は一切参照しない
+ */
+export function estimateOppReachDamage(engine, attacker, attackerIdx, targetCard, {
+  extraCheers = 1,
+  includeBackAttackers = true,
+} = {}) {
+  if (!attacker || !targetCard) return { maxSingle: 0, maxTurnTotal: 0 };
+  const defColor = targetCard.color ?? null;
+  const pool = [attacker.center, attacker.collab];
+  if (includeBackAttackers) pool.push(...(attacker.back || []));
+  const perAttacker = [];
+  for (const h of pool) {
+    if (!h || h.rested) continue;
+    let best = 0;
+    for (const a of (h.stack[0].arts || [])) {
+      if (engine._canPayCheers(h.cheers, a.cost) || unmetCost(h.cheers, a.cost) <= extraCheers) {
+        let d = artDamageVs(engine, h, a, defColor, attackerIdx);
+        d += artBuiltInSpecialDmgToCenter(engine, h, a, attackerIdx);
+        if (d > best) best = d;
+      }
+    }
+    if (best > 0) perAttacker.push(best);
+  }
+  perAttacker.sort((x, y) => y - x);
+  return {
+    maxSingle: perAttacker[0] || 0,
+    maxTurnTotal: perAttacker.slice(0, 2).reduce((s, d) => s + d, 0),
+  };
+}
+
+/** プレイヤーのフロント Buzz（ダウン時2ライフ以上喪失）が相手公開打点で即敗北圏内にある場合の安全ペナルティ */
+function buzzFrontExposurePenalty(engine, defender, attacker, attackerIdx) {
+  const defLife = defender?.life?.length ?? 0;
+  if (defLife >= 4 || defLife <= 0) return 0;
+  let penalty = 0;
+  for (const fh of [defender?.center, defender?.collab]) {
+    if (!fh) continue;
+    const loss = expectedLifeLossOf(fh);
+    if (loss < 2 || defLife > loss + 1) continue;
+    const rem = remainHp(engine, fh);
+    if (rem <= 0) continue;
+    const reach = estimateOppReachDamage(engine, attacker, attackerIdx, fh.stack[0], { extraCheers: 1, includeBackAttackers: true });
+    const threat = Math.max(reach.maxSingle, reach.maxTurnTotal);
+    if (threat >= rem) {
+      penalty -= defLife <= loss ? 60 : 20;
+    }
+  }
+  return penalty;
+}
+
 /**
  * 推しリソース価値（未消費SP推しスキル権利価値 + SP到達までのホロパワー貯蓄カーブ + 追加ターン権利）。
  * 空撃ち・効果不発でSP権利を消費した盤面が pass より明確に低評価になるようにする。
@@ -406,18 +485,32 @@ function oshiResourceDelta(engine, p, pIdx) {
       v += (3 + i * 5.0);
     }
   } else if (!spSkill) {
-    // SP無しデッキ（FUWAMOCO等）: 通常推しスキルを回すためのホロパワー確保を評価
+    // SP無しデッキ（FUWAMOCO・轟はじめ等）: 通常推しスキル／閾値ボーナスに向けたホロパワー貯蓄を評価
     const normalSkill = (oshi.oshiSkills || []).find((sk) => !sk.sp);
     if (normalSkill) {
-      const oshiCostNum = normalSkill.cost === 'X' ? 2 : Math.max(1, engine._effectiveOshiCost(normalSkill, pIdx));
+      const skText = normalSkill.text || '';
+      const thrM = skText.match(/さらに、?\s*([0-9０-９]+)\s*枚以上/)
+        || skText.match(/自分のホロパワー(?:が|を)\s*([0-9０-９]+)\s*枚以上/);
+      const thrNum = thrM
+        ? (Number(String(thrM[1]).replace(/[０-９]/g, (c) => String('０１２３４５６７８９'.indexOf(c)))) || 0)
+        : 0;
+      const oshiCostNum = normalSkill.cost === 'X'
+        ? (thrNum > 0 ? thrNum : 2)
+        : Math.max(1, Math.max(engine._effectiveOshiCost(normalSkill, pIdx), thrNum));
       const skipFn = odef?.oshiSkill?.aiSkip || odef?.oshiSkill?.ai?.aiSkip || odef?.ai?.aiSkip;
       let skipped = false;
       if (skipFn) {
         try { skipped = !!(typeof skipFn === 'function' ? skipFn(engine, pIdx, normalSkill) : skipFn); } catch { skipped = false; }
       }
       const hpLen = p.holoPower?.length || 0;
-      const perHp = skipped ? 3 : 5;
-      v += Math.min(hpLen, oshiCostNum) * perHp;
+      if (thrNum > 0 && normalSkill.cost === 'X') {
+        // 閾値バースト型 [-X] スキル: 閾値到達まで逓増カーブで温存を促す（i=1..thrNum）
+        const upto = Math.min(hpLen, thrNum);
+        for (let i = 1; i <= upto; i++) v += 4 + i * 2.5;
+      } else {
+        const perHp = skipped ? 3 : 5;
+        v += Math.min(hpLen, oshiCostNum) * perHp;
+      }
     }
   }
   // 追加ターン獲得済み（時間の典獄等）の即時価値（地平線外で取りこぼさないための安全評価）
@@ -878,6 +971,10 @@ export function evaluateState(engine, idx, opts = {}) {
     parts.lethal += meThreatInfo.maxLifeLoss * WEIGHTS.lethalChanceToOpp;
     if (meThreatInfo.gameLethal) parts.lethal += 40;
   }
+
+  // 5.1) 終盤低ライフ時のフロント Buzz 公開打点リスク（対称適用・非公開情報参照なし）
+  parts.buzzRisk = buzzFrontExposurePenalty(engine, me, opp, 1 - idx)
+    - buzzFrontExposurePenalty(engine, opp, me, idx);
 
   // 5.2) BeliefState 相手脅威予測（2nd進化バースト・強制交代『じゃあ敵だね』警戒）
   parts.beliefThreat = beliefThreatDelta(engine, me, opp, idx, 1 - idx, evalOptsWithBelief);
