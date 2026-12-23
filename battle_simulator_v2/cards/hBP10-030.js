@@ -24,6 +24,7 @@ export default {
           min: 1,
           max: 2,
           optional: true,
+          costReward: { bonusArtDmgPerCard: 50 },
           title: 'アーカイブする「パソコン」アイテムを選択（最大2枚）',
         });
         if (paid.paid) ctx.addArtBonus(50 * paid.count, '姫は強きパソコンを所望する');

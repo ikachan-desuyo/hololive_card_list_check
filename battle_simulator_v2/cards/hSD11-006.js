@@ -21,6 +21,7 @@ export default {
           cards: [...ctx.sourceHolomem.cheers], min: 0,
           title: 'このアーツ+40するためアーカイブするエールを選択（好きな枚数）',
           intent: 'discard',
+          costReward: { bonusArtDmgPerCard: 40, respectCheerMultiplier: true, isCheerCost: true },
         });
         let counted = 0;
         for (const cheer of archived) {

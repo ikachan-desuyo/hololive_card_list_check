@@ -38,6 +38,12 @@ export default {
           `青エール5枚をアーカイブしてアーツ+${id1Count * 20}しますか？`,
           'アーカイブする',
           'しない',
+          {
+            intent: 'optionalCheerCost',
+            cheerCostCount: 5,
+            cheerCostType: 'selfCheer',
+            costReward: { bonusArtDmgFlat: id1Count * 20 },
+          },
         );
         if (!ok) return;
         const paid = yield* ctx.payCost({
@@ -56,6 +62,5 @@ export default {
   ai: {
     roleTags: ['removal', 'finisher'],
     synergyWith: { names: ['ムーナ・ホシノヴァ'], tags: ['ID1期生'] },
-    confirmValue: ({ player }) => (player.center?.cheers?.length >= 5 ? 3 : -1),
   },
 };

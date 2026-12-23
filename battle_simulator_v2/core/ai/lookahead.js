@@ -30,6 +30,7 @@ import {
   isNonLimitedLookSearchSupport,
   isRefreshSupport,
   evaluateRefreshSupport,
+  isHandDiscardAmmoForReadyArt,
   scorePlaceDebut,
   isOshiSkillSkipped,
   findHandLimitLockoutIds,
@@ -197,8 +198,8 @@ function pickBestEntry(entries, useWinProb = true) {
           ? COLLAB_SAFETY_MARGIN
           : (Number.isFinite(e.prior) && e.prior >= 20 ? 0 : PASS_SAFETY_MARGIN);
         if (e.winProb <= passEntry.winProb + margin) return false;
-      } else if (e.opt?.kind === 'baton' && Number.isFinite(e.prior) && e.prior >= 20) {
-        // 高評価の攻めバトン（実質0コスト・打点急上昇・KO到達・誘発込み）は微差勝率のpassに潰されないようにする
+      } else if ((e.opt?.kind === 'baton' || e.opt?.kind === 'oshiSkill') && Number.isFinite(e.prior) && e.prior >= 20) {
+        // 高評価の攻めバトン／キーサーチ推しスキルは微差勝率のpassに潰されないようにする
         if (e.winProb < passEntry.winProb) return false;
       } else if (isResourceCostOpt(e.opt) && e.winProb <= passEntry.winProb + PASS_SAFETY_MARGIN) {
         return false;
@@ -245,7 +246,7 @@ function findGreedyMainShortcut(engine, playerIdx, cands) {
   });
   if (hasHighValueRefresh) return null;
 
-  // 1) 山札圧縮・展開サポート
+  // 1) 山札圧縮・展開サポート（前衛アーツの手札破棄弾薬として温存すべき札はショートカットしない）
   const devCands = cands.filter((o) => {
     if (o.kind !== 'support') return false;
     const c = me.hand[o.handIndex];
@@ -253,6 +254,7 @@ function findGreedyMainShortcut(engine, playerIdx, cands) {
     if (me.deck.length <= 4 || stageCount >= 6) return false;
     // 手札戻しを伴う展開札（フレンドリーパソコン等）は手札が2枚以下の時に切り札を誤破棄しないよう通常探索へ
     if (/デッキの下に戻/.test(c.supportText || '') && me.hand.length <= 2) return false;
+    if (isHandDiscardAmmoForReadyArt(engine, playerIdx, c)) return false;
     return true;
   });
   if (devCands.length > 0) {
@@ -292,7 +294,9 @@ function findGreedyMainShortcut(engine, playerIdx, cands) {
     const lookCands = cands.filter((o) => {
       if (o.kind !== 'support') return false;
       const c = me.hand[o.handIndex];
-      return c && isNonLimitedLookSearchSupport(engine, c);
+      if (!c || !isNonLimitedLookSearchSupport(engine, c)) return false;
+      if (isHandDiscardAmmoForReadyArt(engine, playerIdx, c)) return false;
+      return true;
     });
     if (lookCands.length > 0) {
       let sc = {};
@@ -418,6 +422,8 @@ function filterAndCapOptions(engine, playerIdx, pending, hscores, maxBranch) {
       if (hasNonNegAlt && o.kind === 'bloom' && (hscores[o.id] ?? 0) <= -50) return false;
       // 瀕死前衛への無駄貼り／条件付きコラボを自爆不発にする装備手貼りを枝刈り（pass 等の0以上の手がある場合）
       if (hasNonNegAlt && o.kind === 'supportAttach' && (hscores[o.id] ?? 0) < 0) return false;
+      // 弾薬温存・反応型推しHP閾値割れ・空撃ち等で明確に負評価を受けたサポートを枝刈り（pass 等の0以上の手がある場合）
+      if (hasNonNegAlt && o.kind === 'support' && !isRefreshSupport(me.hand[o.handIndex]) && (hscores[o.id] ?? 0) < 0) return false;
       // 手札上限条件付きサポートをロックアウトする純増ドローサポートを、両方撃てる局面では枝刈りして厳密に後回し
       if (lockoutMap.has(o.id) && canPlayBothSup(o)) return false;
       // 評価負値（<= -5）のリフレッシュ誤爆、または先に使える展開/装着札がある間のリフレッシュ後回しを枝刈り

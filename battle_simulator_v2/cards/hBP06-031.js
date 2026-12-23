@@ -6,12 +6,14 @@ export default {
     name: 'んなっしょい！',
     *run(ctx) {
       if (!ctx.nameIs(ctx.player.oshi, '姫森ルーナ')) return;
+      const condMet = ctx.player.cheerDeck.length > 0 && ctx.findHolomems('self', { name: '姫森ルーナ' }).length > 0;
       const paid = yield* ctx.payCost({
         type: 'attachment',
         match: { name: 'ルーナイト' },
         min: 1,
         max: 2,
         optional: true,
+        condMet,
         title: 'ステージの〈ルーナイト〉をアーカイブしてエールを送りますか？',
       });
       if (!paid.paid || ctx.player.cheerDeck.length === 0) return;

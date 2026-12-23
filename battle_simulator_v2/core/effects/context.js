@@ -69,7 +69,9 @@ export class EffectContext {
     // UI表示用メタデータ（発生源効果種別・効果名 / structuredClone 安全なプレーン文字列）
     this.effectCategory = opts.effectCategory || null;
     this.effectTitle = opts.effectTitle || null;
+    this.artObj = opts.artObj || null;
     this.artTarget = opts.artTarget ?? null;
+    this.artTargetPos = opts.artTargetPos || null;
   }
 
   /** 選択リクエストに添付する発生源メタデータ（循環参照を避けたプレーンオブジェクト） */
@@ -233,7 +235,7 @@ export class EffectContext {
    * deckSearch:true を明示してもよい。確認したら効果完了時に必ずシャッフルされる
    * （_deckViewedNeedsShuffle フラグ→engine._runEffect で flush。ctx.shuffleDeck() で明示シャッフル済みなら二重シャッフルしない）。
    */
-  chooseCard({ cards, title, optional = false, skipLabel = '選ばない', displayCards = [], deckSearch = undefined, intent = undefined, cheerSourcePos = undefined, cheerDestPos = undefined, cheerTargetPositions = undefined, discardForArchiveBloom = undefined, side = undefined }) {
+  chooseCard({ cards, title, optional = false, skipLabel = '選ばない', displayCards = [], deckSearch = undefined, intent = undefined, cheerSourcePos = undefined, cheerDestPos = undefined, cheerTargetPositions = undefined, discardForArchiveBloom = undefined, side = undefined, costReward = undefined }) {
     const deck = this.player.deck;
     // デッキサーチ判定: 明示指定 / deckCards(...) のタグ付き配列 / 候補が全てデッキ内
     const isDeckSearch = deckSearch === true
@@ -243,6 +245,7 @@ export class EffectContext {
       displayCards = [...deck]; // デッキ全体を確認用に見せる（対象が無くても確認できる）
       this.player._deckViewedNeedsShuffle = true; // 確認後のシャッフルを保証する
     }
+    const rewardMeta = this._buildCostRewardMeta(costReward);
     return {
       kind: 'chooseCard',
       player: this.playerIdx,
@@ -259,12 +262,40 @@ export class EffectContext {
       ...(cheerTargetPositions ? { cheerTargetPositions } : {}),
       ...(discardForArchiveBloom ? { discardForArchiveBloom: true } : {}),
       ...(side ? { side } : {}),
+      ...rewardMeta,
       displayCards: displayCards.filter((c) => !cards.includes(c)),
       buildOptions: () => [
         ...cards.map((c, i) => ({ id: `card_${i}`, label: c.name, card: c, value: c })),
         ...(optional ? [{ id: 'skip', label: skipLabel, value: null }] : []),
       ],
     };
+  }
+
+  /** costReward 付きの選択リクエストへ発生源ホロメン＆現在のアーツ予定打点を添付する（plain object・clone安全） */
+  _buildCostRewardMeta(costReward, sourceHolomem = undefined) {
+    if (!costReward) return {};
+    const extra = { costReward: { ...costReward } };
+    const srcH = sourceHolomem !== undefined ? sourceHolomem : this.sourceHolomem;
+    if (srcH) {
+      if (srcH.uid != null) extra.sourceHolomemUid = srcH.uid;
+      for (const pos of this.engine._stagePositions(this.player)) {
+        if (this.engine._holomemAt(this.player, pos) === srcH) { extra.sourceHolomemPos = pos; break; }
+      }
+    }
+    if (this.artObj && this.artTarget && this.artTargetPos) {
+      try {
+        const targetColor = this.artTarget.stack?.[0]?.color;
+        extra.pendingArtDmg = this.engine._artEffectiveDamage(
+          srcH || this.sourceHolomem,
+          this.artObj,
+          this.playerIdx,
+          targetColor,
+          this.artTarget,
+        );
+        extra.pendingArtTargetPos = { zone: this.artTargetPos.zone, index: this.artTargetPos.index ?? 0 };
+      } catch { /* ignore */ }
+    }
+    return extra;
   }
 
   /**
@@ -286,6 +317,7 @@ export class EffectContext {
     cheerTargetPositions = undefined,
     discardForArchiveBloom = undefined,
     side = undefined,
+    costReward = undefined,
     deckSearch = undefined,
     displayCards = [],
     distinctBy = null,
@@ -312,6 +344,7 @@ export class EffectContext {
       displayCards = [...deck];
       this.player._deckViewedNeedsShuffle = true;
     }
+    const rewardMeta = this._buildCostRewardMeta(costReward);
     return {
       kind: 'chooseCards',
       player: this.playerIdx,
@@ -323,6 +356,7 @@ export class EffectContext {
       ...(cheerTargetPositions ? { cheerTargetPositions } : {}),
       ...(discardForArchiveBloom ? { discardForArchiveBloom: true } : {}),
       ...(side ? { side } : {}),
+      ...rewardMeta,
       deckSearch: isDeckSearch,
       min: lo,
       max: hi,
@@ -447,14 +481,14 @@ export class EffectContext {
     if (opts && typeof opts === 'object') {
       const { sourceHolomem, ...rest } = opts;
       Object.assign(extra, rest);
-      const srcH = sourceHolomem !== undefined ? sourceHolomem : (opts.intent === 'optionalCheerCost' ? this.sourceHolomem : null);
+      const srcH = sourceHolomem !== undefined ? sourceHolomem : ((opts.intent === 'optionalCheerCost' || opts.costReward || opts.condMet !== undefined) ? this.sourceHolomem : null);
       if (srcH) {
         if (srcH.uid != null) extra.sourceHolomemUid = srcH.uid;
         for (const pos of this.engine._stagePositions(this.player)) {
           if (this.engine._holomemAt(this.player, pos) === srcH) { extra.sourceHolomemPos = pos; break; }
         }
       }
-      if (opts.intent === 'optionalCheerCost' && this.artObj && this.artTarget && this.artTargetPos) {
+      if ((opts.intent === 'optionalCheerCost' || opts.costReward || opts.condMet !== undefined) && this.artObj && this.artTarget && this.artTargetPos) {
         try {
           const targetColor = this.artTarget.stack?.[0]?.color;
           extra.pendingArtDmg = this.engine._artEffectiveDamage(

@@ -11,8 +11,11 @@ export default {
     zone: ['center'],
     *run(ctx) {
       if (!ctx.inSourceZone('center')) return;
+      const oppCheck = ctx.holomems('opp');
+      const condMet = oppCheck.length >= 2 && oppCheck.some((e) => (e.holomem.cheers || []).length > 0);
       const paid = yield* ctx.payCost({
         type: 'hand', count: 2, optional: true,
+        condMet,
         title: 'ブルームエフェクト「ヴァイオレットドミネーション」: 手札2枚をアーカイブして相手のエール1枚を付け替えますか？',
       });
       if (!paid.paid) return;

@@ -12,8 +12,11 @@ export default {
     '紡いだ軌跡 すべてに捧ぐ歌': {
       *run(ctx) {
         if (!ctx.player.oshi || !ctx.nameIs(ctx.player.oshi, 'AZKi')) return;
+        const condMet = ctx.countCards('archive', { name: 'フロンティアスピリット' }) >= 4;
         const paid = yield* ctx.payCost({
           type: 'holoPower', count: 4, optional: true,
+          condMet,
+          costReward: { reduceOppLife: 1 },
           title: 'ホロパワーの上から4枚をアーカイブしますか？（アーカイブに〈フロンティアスピリット〉が4枚あれば相手のライフ-1）',
         });
         if (!paid.paid) return;

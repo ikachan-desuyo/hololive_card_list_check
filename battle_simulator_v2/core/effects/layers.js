@@ -466,6 +466,18 @@ export class EffectSystem {
         : selfDef.cheerCountMultiplier;
       mult = Math.max(mult, v || 1);
     }
+    const ownerPlayer = this.engine.state?.players?.[effOwner];
+    if (ownerPlayer) {
+      for (const src of this.engine._stageHolomems(ownerPlayer)) {
+        if (src === holomem) continue;
+        const sDef = this.registry.get(topCard(src)?.number);
+        if (!sDef?.cheerCountMultiplier) continue;
+        const v = typeof sDef.cheerCountMultiplier === 'function'
+          ? sDef.cheerCountMultiplier(holomem, this.engine, effOwner, cheer)
+          : sDef.cheerCountMultiplier;
+        mult = Math.max(mult, v || 1);
+      }
+    }
     for (const { attached } of this._attachedDefs(holomem)) {
       if (attached.cheerCountMultiplier) {
         const v = typeof attached.cheerCountMultiplier === 'function'

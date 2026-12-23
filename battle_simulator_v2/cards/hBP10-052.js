@@ -15,14 +15,17 @@ export default {
     'マジ雅じゃんそれ～！': {
       *run(ctx) {
         if (!ctx.nameIs(ctx.player.oshi, '儒烏風亭らでん')) return;
+        const condMet = ctx.countCards('archive', { kind: 'support', tag: '文化' }) >= 5;
         const paid = yield* ctx.payCost({
           type: 'holoPower',
           count: 3,
           optional: true,
+          condMet,
+          costReward: { specialDmgEach: 100, specialDmgTargets: 2, excludeLevel: 'Debut' },
           title: 'ホロパワー3枚をアーカイブしますか？',
         });
         if (!paid.paid) return;
-        if (ctx.countCards('archive', { kind: 'support', tag: '文化' }) < 5) return;
+        if (!condMet) return;
         yield* ctx.dealSpecialDamageTo({
           target: { excludeLevel: 'Debut' },
           count: 2,

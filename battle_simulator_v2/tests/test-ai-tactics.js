@@ -8,14 +8,21 @@ import { EffectRegistry } from '../core/effects/registry.js';
 import { BeliefState } from '../core/ai/belief.js';
 import {
   evaluateState,
+  evaluateWinProb,
+  deckOutRisk,
+  canPayCheersPerf,
   evaluateIncomingThreat,
   buildBeliefThreatSummary,
   estimateTokkouThreatAddon,
   estimateOppReachDamage,
+  expectedLifeLossOf,
+  effectiveCheerCapFor,
+  analyzeCheerDeckRampSpTiming,
 } from '../core/ai/evaluate.js';
 import { buildBeliefForViewer } from '../core/ai/determinize.js';
 import {
   scoreOptions,
+  scorePlaceDebut,
   isRefreshSupport,
   estimateSupportNetHandDelta,
   evaluateRefreshSupport,
@@ -164,6 +171,19 @@ export async function runAiTacticsTests() {
     await regHajime.preload(['hBP02-076', 'hBP05-074', 'hBP02-077', 'hBP08-099', 'hBP07-100', 'hBP06-089', 'hEB01-032', 'hBP09-098', 'hEB01-026', 'hBP06-087', 'hBP09-104', 'hBP07-094'], lib);
     const regHaato = await buildRegistryForDecks(lib, haatoMap, gozaruMap);
     await regHaato.preload(['hSD01-017', 'hBP09-016', 'hBP01-092', 'hBP10-047'], lib);
+    const radenMap = await (await fetch('../test_deck/' + encodeURIComponent('儒烏風亭らでん') + '.json')).json();
+    const lunaMap = await (await fetch('../test_deck/' + encodeURIComponent('姫森ルーナ') + '.json')).json();
+    const nikoMap = await (await fetch('../test_deck/' + encodeURIComponent('虎金妃笑虎') + '.json')).json();
+    const akiMap = await (await fetch('../test_deck/' + encodeURIComponent('アキ・ローゼンタール') + '.json')).json();
+    const pekoraMap = await (await fetch('../test_deck/' + encodeURIComponent('兎田ぺこら') + '.json')).json();
+    const tsuzuriMap = await (await fetch('../test_deck/' + encodeURIComponent('鈴鳴つづり') + '.json')).json();
+    const botanMap = await (await fetch('../test_deck/' + encodeURIComponent('獅白ぼたん') + '.json')).json();
+    const ririkaMap = await (await fetch('../test_deck/' + encodeURIComponent('一条莉々華') + '.json')).json();
+    const risuMap = await (await fetch('../test_deck/' + encodeURIComponent('アユンダ・リス') + '.json')).json();
+    const moonaMap = await (await fetch('../test_deck/' + encodeURIComponent('ムーナ') + '.json')).json();
+    const regHbp10 = await buildRegistryForDecks(lib, radenMap, lunaMap, nikoMap, akiMap, pekoraMap, tsuzuriMap, botanMap, ririkaMap, risuMap, gozaruMap);
+    await regHbp10.preload(['hBP10-094', 'hBP10-093', 'hBP10-100', 'hBP10-101', 'hBP10-102', 'hBP09-090', 'hBP05-074', 'hBP01-104', 'hSD01-018', 'hSD01-016', 'hBP01-028'], lib);
+    const regMoona = await buildRegistryForDecks(lib, moonaMap, gozaruMap);
 
     // ------------------------------------------------------------------
     // 1. 先攻1T目の無意味な低HP Debut (hBP01-092 HP70) コラボ抑制
@@ -911,7 +931,7 @@ export async function runAiTacticsTests() {
       r0.collab.cheers = makeCheers(lib, 'hY03-001', 3, 'rf2y');
       r0.artsUsedNamesThisTurn = [];
       r1.center = eRel._createHolomem(cardCopy(lib, 'hBP06-026', 'ro_c'), 1);
-      r1.center.hpMod = 40; // 250 + 40 = 290
+      r1.center.stack[0] = { ...r1.center.stack[0], hp: 290 }; // 250 + 40 = 290（effectiveHp で反映）
       r1.collab = null;
       eRel.state.step = 'performance';
       eRel.state.perfUsed = { center: false, collab: false };
@@ -2462,6 +2482,928 @@ export async function runAiTacticsTests() {
 
       assertEq(trapHits, 0, '非公開領域へのアクセスは0回であるべき');
       log(`ev=${ev.total.toFixed(1)} reach=${reach.maxSingle}/${reach.maxTurnTotal} giri=${giriVal} tar=${scPerf.tar_c.toFixed(1)} | trapHits=${trapHits}`);
+    });
+
+    // ------------------------------------------------------------------
+    // 32. P1検証: 前提未達任意コスト空払い防止・弾薬温存・2枚破棄KO/過剰停止・エール破棄ドロー/倍率
+    // ------------------------------------------------------------------
+    await testAsync('戦術32: P1任意コスト空払い防止(052)・弾薬温存＆ExactKO停止(030)・エール破棄報酬連動(083/hSD11-006)', async (log) => {
+      let uidSeq = 1;
+      const mc = (num) => cardCopy(lib, num, `t32_${uidSeq++}`);
+      const mh = (e, ownerIdx, nums, { cheers = [], attachments = [], damage = 0 } = {}) => {
+        const h = e._createHolomem(mc(nums[0]), ownerIdx);
+        h.stack = nums.map((n) => mc(n));
+        h.cheers = cheers.map((n) => mc(n));
+        h.attachments = attachments.map((n) => mc(n));
+        h.damage = damage;
+        return h;
+      };
+      const runArt = (e, num, artName, targetPos = { zone: 'center', index: 0 }) => {
+        const p0 = e.state.players[0];
+        const p1 = e.state.players[1];
+        const art = p0.center.stack[0].arts.find((a) => a.name === artName);
+        const target = e._holomemAt(p1, targetPos);
+        e.state.step = 'performance';
+        e.state.turnPlayer = 0;
+        e._runEffect(
+          regHbp10.getArt(num, artName),
+          { playerIdx: 0, sourceCard: p0.center.stack[0], sourceHolomem: p0.center, artObj: art, artTarget: target, artTargetPos: targetPos },
+          () => { e.state.pending = null; },
+        );
+      };
+
+      // (a) hBP10-052: #文化=2 (<5) は confirm=no (-50), #文化=5 かつ非Debut2体は confirm=yes (>=100)
+      const eR2 = makeMainEngine(lib, regHbp10, radenMap, gozaruMap, { firstPlayer: 0, turn: 5, p0TurnCount: 3, p1TurnCount: 2 });
+      eR2.state.players[0].center = mh(eR2, 0, ['hBP10-052', 'hBP10-050', 'hBP10-046'], { cheers: ['hY04-001', 'hY04-001', 'hY04-001', 'hY04-001'] });
+      eR2.state.players[0].archive = [mc('hBP10-093'), mc('hBP10-094')];
+      eR2.state.players[0].holoPower = Array.from({ length: 8 }, () => mc('hBP04-020'));
+      eR2.state.players[1].center = mh(eR2, 1, ['hBP06-027', 'hBP06-026', 'hBP01-048']);
+      runArt(eR2, 'hBP10-052', 'マジ雅じゃんそれ～！');
+      const scR2 = scoreOptions(eR2, 0);
+      assert(scR2.yes <= -40 && scR2.no === 0, `052 #文化<5 は no を選ぶべき (${JSON.stringify(scR2)})`);
+      assertEq(new HeuristicAI(0).choose(eR2), 'no', '052 #文化<5 で空払いしてはならない');
+
+      const eR3 = makeMainEngine(lib, regHbp10, radenMap, gozaruMap, { firstPlayer: 0, turn: 5, p0TurnCount: 3, p1TurnCount: 2 });
+      eR3.state.players[0].center = mh(eR3, 0, ['hBP10-052', 'hBP10-050', 'hBP10-046'], { cheers: ['hY04-001', 'hY04-001', 'hY04-001', 'hY04-001'] });
+      eR3.state.players[0].archive = [mc('hBP10-093'), mc('hBP10-093'), mc('hBP10-094'), mc('hBP10-094'), mc('hBP10-094')];
+      eR3.state.players[0].holoPower = Array.from({ length: 8 }, () => mc('hBP04-020'));
+      eR3.state.players[1].center = mh(eR3, 1, ['hBP06-027', 'hBP06-026', 'hBP01-048']);
+      eR3.state.players[1].back = [
+        mh(eR3, 1, ['hBP06-026', 'hBP01-048'], { damage: 150 }),
+        mh(eR3, 1, ['hSD06-005', 'hBP01-048'], { damage: 40 }),
+      ];
+      runArt(eR3, 'hBP10-052', 'マジ雅じゃんそれ～！');
+      const scR3 = scoreOptions(eR3, 0);
+      assert(scR3.yes >= 100, `052 #文化>=5 は yes 高評価であるべき (${JSON.stringify(scR3)})`);
+      assertEq(new HeuristicAI(0).choose(eR3), 'yes', '052 #文化>=5 で発動すべき');
+
+      // (b) hBP10-030: P_luna_1 弾薬PCを greedy shortcut で消費せず pass ＆ P_luna_2 2枚破棄 Exact KO (190) / 140HPでは1枚停止
+      const eL1 = makeMainEngine(lib, regHbp10, lunaMap, gozaruMap, { firstPlayer: 0, turn: 5, p0TurnCount: 3, p1TurnCount: 2 });
+      eL1.state.players[0].center = mh(eL1, 0, ['hBP10-030', 'hBP10-029', 'hBP10-028'], { cheers: ['hY02-001', 'hY02-001'] });
+      eL1.state.players[0].back = [mh(eL1, 0, ['hBP06-028']), mh(eL1, 0, ['hBP06-028']), mh(eL1, 0, ['hBP06-028'])];
+      eL1.state.players[0].hand = [mc('hBP01-104'), mc('hSD01-018')];
+      eL1.state.players[1].center = mh(eL1, 1, ['hBP06-027', 'hBP06-026', 'hBP01-048'], { damage: 10, cheers: ['hY02-001', 'hY02-001', 'hY02-001'] });
+      refreshMainPending(eL1, 0);
+      const scL1 = scoreOptions(eL1, 0);
+      assert(scL1.support_0 < 0 && scL1.support_1 < 0, `030 Exact KO弾薬PCは負値で温存すべき (${JSON.stringify(scL1)})`);
+      const picksL1 = pickForDiffs(eL1);
+      for (const d of ['normal', 'hard', 'master']) {
+        assertEq(picksL1[d], 'pass', `${d} は030のKO弾薬PCを消費せず pass すべき (got ${picksL1[d]})`);
+      }
+
+      const eL2 = makeMainEngine(lib, regHbp10, lunaMap, gozaruMap, { firstPlayer: 0, turn: 5, p0TurnCount: 3, p1TurnCount: 2 });
+      eL2.state.players[0].center = mh(eL2, 0, ['hBP10-030', 'hBP10-029', 'hBP10-028'], { cheers: ['hY02-001', 'hY02-001'] });
+      eL2.state.players[0].back = [mh(eL2, 0, ['hBP06-028'])];
+      eL2.state.players[0].hand = [mc('hBP01-104'), mc('hSD01-018')];
+      eL2.state.players[1].center = mh(eL2, 1, ['hBP06-027', 'hBP06-026', 'hBP01-048'], { damage: 10 }); // rem 190
+      runArt(eL2, 'hBP10-030', '姫は強きパソコンを所望する');
+      const hAi = new HeuristicAI(0);
+      while (eL2.state.pending) eL2.apply(hAi.choose(eL2));
+      assertEq(eL2.state.players[0].hand.length, 0, '030 相手残190ではPC2枚とも破棄して200点KOすべき');
+
+      const eL2Stop = makeMainEngine(lib, regHbp10, lunaMap, gozaruMap, { firstPlayer: 0, turn: 5, p0TurnCount: 3, p1TurnCount: 2 });
+      eL2Stop.state.players[0].center = mh(eL2Stop, 0, ['hBP10-030', 'hBP10-029', 'hBP10-028'], { cheers: ['hY02-001', 'hY02-001'] });
+      eL2Stop.state.players[0].back = [mh(eL2Stop, 0, ['hBP06-028'])];
+      eL2Stop.state.players[0].hand = [mc('hBP01-104'), mc('hSD01-018')];
+      eL2Stop.state.players[1].center = mh(eL2Stop, 1, ['hBP06-027', 'hBP06-026', 'hBP01-048'], { damage: 60 }); // rem 140
+      runArt(eL2Stop, 'hBP10-030', '姫は強きパソコンを所望する');
+      while (eL2Stop.state.pending) eL2Stop.apply(hAi.choose(eL2Stop));
+      assertEq(eL2Stop.state.players[0].hand.length, 1, '030 相手残140ではPC1枚(150KO)でピタリ停止すべき');
+
+      // (c) hBP10-083 (2破棄2ドロー+SP60KO) ＆ hSD11-006 (倍率+80×2枚=200KOで3枚目残し)
+      const eN2 = makeMainEngine(lib, regHbp10, nikoMap, gozaruMap, { firstPlayer: 0, turn: 3, p0TurnCount: 2, p1TurnCount: 1 });
+      eN2.state.players[0].center = mh(eN2, 0, ['hBP10-083', 'hSD11-002'], { cheers: ['hY06-001', 'hY06-001'] });
+      eN2.state.players[0].holoPower = [mc('hSD11-002'), mc('hSD11-002')];
+      eN2.state.players[1].center = mh(eN2, 1, ['hBP06-026', 'hBP01-048'], { damage: 150 }); // rem 100
+      runArt(eN2, 'hBP10-083', '笑いに捧げた人生');
+      const scN2 = scoreOptions(eN2, 0);
+      assert(scN2.yes >= 50, `083 2破棄2ドロー+SP60KO は高評価yesであるべき (${JSON.stringify(scN2)})`);
+      assertEq(hAi.choose(eN2), 'yes', '083 で yes を選ぶべき');
+
+      const eN3 = makeMainEngine(lib, regHbp10, nikoMap, gozaruMap, { firstPlayer: 0, turn: 5, p0TurnCount: 3, p1TurnCount: 2 });
+      eN3.state.players[0].center = mh(eN3, 0, ['hSD11-006', 'hSD11-005', 'hSD11-002'], { cheers: ['hY06-001', 'hY06-001', 'hY06-001'] });
+      eN3.state.players[0].back = [mh(eN3, 0, ['hBP10-084', 'hSD11-005', 'hSD11-002'])];
+      eN3.state.players[0].holoPower = [mc('hSD11-002'), mc('hSD11-002')];
+      eN3.state.players[1].center = mh(eN3, 1, ['hBP06-027', 'hBP06-026', 'hBP01-048'], { damage: 20 }); // rem 180
+      runArt(eN3, 'hSD11-006', '虎嘯風生');
+      let guard = 0;
+      while (eN3.state.pending && guard++ < 8) eN3.apply(hAi.choose(eN3));
+      assertEq(eN3.state.players[0].center.cheers.length, 1, 'hSD11-006(084共存)は黄2枚破棄(200KO)で3枚目を残すべき');
+
+      log(`raden=${scR2.yes}/${scR3.yes} | luna=${JSON.stringify(picksL1)},hand=0/1 | niko2=${scN2.yes},niko3Left=${eN3.state.players[0].center.cheers.length}`);
+    });
+
+    // ------------------------------------------------------------------
+    // 33. P2検証: cheerCountMultiplier 過剰エール回避 ＆ 条件付き装備・downLifeAdd 統合
+    // ------------------------------------------------------------------
+    await testAsync('戦術33: P2エール2枚扱い過剰付与回避(084)＆条件付き装備非適格回避・downLifeAdd統合(ティラノ/ライフル)', async (log) => {
+      let uidSeq = 1;
+      const mc = (num) => cardCopy(lib, num, `t33_${uidSeq++}`);
+      const mh = (e, ownerIdx, nums, { cheers = [], attachments = [] } = {}) => {
+        const h = e._createHolomem(mc(nums[0]), ownerIdx);
+        h.stack = nums.map((n) => mc(n));
+        h.cheers = cheers.map((n) => mc(n));
+        h.attachments = attachments.map((n) => mc(n));
+        return h;
+      };
+
+      // (a) hBP10-084 黄2枚(=実質4枚>=コスト3)は過剰減点、バック083(0枚)へ配分
+      const eN1 = makeMainEngine(lib, regHbp10, nikoMap, gozaruMap, { firstPlayer: 0, turn: 5, p0TurnCount: 3, p1TurnCount: 2 });
+      eN1.state.players[0].center = mh(eN1, 0, ['hBP10-084', 'hSD11-005', 'hSD11-002'], { cheers: ['hY06-001', 'hY06-001'] });
+      eN1.state.players[0].back = [mh(eN1, 0, ['hBP10-083', 'hSD11-002'])];
+      eN1.state.players[1].center = mh(eN1, 1, ['hBP06-027', 'hBP06-026', 'hBP01-048'], { cheers: ['hY02-001', 'hY02-001', 'hY02-001'] });
+      eN1.state.step = 'cheer';
+      eN1.state.pending = {
+        type: 'attachCheer', player: 0, cheer: mc('hY06-001'),
+        options: [
+          { id: 'cheer_center_0', pos: { zone: 'center', index: 0 } },
+          { id: 'cheer_back_0', pos: { zone: 'back', index: 0 } },
+        ],
+      };
+      const scN1 = scoreOptions(eN1, 0);
+      assert(scN1.cheer_center_0 < -50 && scN1.cheer_back_0 > 0, `084(実質4黄)への3枚目は大幅負、バック083へ振るべき (${JSON.stringify(scN1)})`);
+      const picksN1 = pickForDiffs(eN1);
+      for (const d of ['normal', 'hard', 'master']) {
+        assertEq(picksN1[d], 'cheer_back_0', `${d} が実質充足済みの084に過剰エールを貼った (${picksN1[d]})`);
+      }
+
+      // (b) ティラノサウルス: downLifeAdd=+2 認識、非適格1st 035 装着回避、本命2nd 039 優先
+      const eA1 = makeMainEngine(lib, regHbp10, akiMap, gozaruMap, { firstPlayer: 0, turn: 5, p0TurnCount: 3, p1TurnCount: 2 });
+      eA1.state.players[0].center = mh(eA1, 0, ['hBP10-039', 'hBP10-035', 'hBP01-032'], { cheers: ['hY03-001', 'hY03-001', 'hY03-001'] });
+      eA1.state.players[0].collab = mh(eA1, 0, ['hBP10-036', 'hBP10-033'], { cheers: ['hY03-001'] });
+      eA1.state.players[0].back = [
+        mh(eA1, 0, ['hBP10-038', 'hBP10-035', 'hBP01-032']),
+        mh(eA1, 0, ['hBP10-035', 'hBP01-032']),
+      ];
+      eA1.state.players[0].usedCollabThisTurn = true;
+      eA1.state.players[0].hand = [mc('hBP10-100')];
+      eA1.state.players[1].center = mh(eA1, 1, ['hBP06-027', 'hBP06-026', 'hBP01-048'], { cheers: ['hY02-001', 'hY02-001', 'hY02-001'] });
+      eA1.state.players[1].collab = mh(eA1, 1, ['hBP01-048']);
+      refreshMainPending(eA1, 0);
+      const scA1 = scoreOptions(eA1, 0);
+      assert(scA1.support_0_center_0 >= 90, `2nd 039 へのティラノ装着は高評価であるべき (${scA1.support_0_center_0})`);
+      assert(scA1.support_0_back_1 <= -60, `非適格 1st 035 へのティラノ装着は <= -60 であるべき (${scA1.support_0_back_1})`);
+      assertEq(new HeuristicAI(0).choose(eA1), 'support_0_center_0', 'easy は2nd 039にティラノを装着すべき');
+      const picksA1 = pickForDiffs(eA1, ['hard', 'master']);
+      for (const d of ['hard', 'master']) {
+        assertEq(picksA1[d], 'support_0_center_0', `${d} は2nd 039にティラノを装着すべき (got ${picksA1[d]})`);
+      }
+      const normA1 = createAIForDifficulty(0, 'normal', { seed: 4242, maxTimeMs: 0, noiseTemperature: 0 }).choose(eA1);
+      assertEq(normA1, 'support_0_center_0', `normal(ノイズ0) は2nd 039にティラノを装着すべき (got ${normA1})`);
+      const normNoisy = createAIForDifficulty(0, 'normal', { seed: 4242, maxTimeMs: 0 }).choose(eA1);
+      assert(normNoisy !== 'support_0_back_1' && normNoisy !== 'support_0_collab_0', `normal が非適格ホストにティラノを装着してはならない (${normNoisy})`);
+      eA1.state.players[0].center.attachments.push(mc('hBP10-100'));
+      assertEq(expectedLifeLossOf(eA1.state.players[0].center, eA1, 0), 3, '2ndアキ+ティラノのダウン時ライフ喪失は3であるべき');
+
+      // (c) ライフル (hBP10-102): ◆1st以上条件を満たさない Debut 装着回避
+      const eT = makeMainEngine(lib, regHbp10, tsuzuriMap, gozaruMap, { firstPlayer: 0, turn: 3, p0TurnCount: 2, p1TurnCount: 1 });
+      eT.state.players[0].center = mh(eT, 0, ['hBP10-072'], { cheers: ['hY06-001'] });
+      eT.state.players[0].hand = [mc('hBP10-102')];
+      eT.state.players[1].center = mh(eT, 1, ['hBP06-026', 'hBP01-048'], { cheers: ['hY02-001', 'hY02-001'] });
+      refreshMainPending(eT, 0);
+      const scRifle = scoreOptions(eT, 0);
+      assert(scRifle.support_0_center_0 <= -60, `1st以上条件のライフルをDebutへ装着する手は <= -60 であるべき (${scRifle.support_0_center_0})`);
+
+      log(`niko1=${scN1.cheer_center_0}/${scN1.cheer_back_0} | aki=${scA1.support_0_center_0}/${scA1.support_0_back_1} | rifle=${scRifle.support_0_center_0}`);
+    });
+
+    // ------------------------------------------------------------------
+    // 34. P3検証: コラボ攻撃ロック解除&誘導 / ダイス6固定SP / 可変特殊ダメSP / 墓地#文化閾値
+    // ------------------------------------------------------------------
+    await testAsync('戦術34: P3コラボ攻撃解除＆誘導(036)・ダイス6固定SP(幸運兎)・エール比例SP(お届け)・墓地#タグ閾値(093/094)', async (log) => {
+      let uidSeq = 1;
+      const mc = (num) => cardCopy(lib, num, `t34_${uidSeq++}`);
+      const mh = (e, ownerIdx, nums, { cheers = [], attachments = [], damage = 0 } = {}) => {
+        const h = e._createHolomem(mc(nums[0]), ownerIdx);
+        h.stack = nums.map((n) => mc(n));
+        h.cheers = cheers.map((n) => mc(n));
+        h.attachments = attachments.map((n) => mc(n));
+        h.damage = damage;
+        return h;
+      };
+
+      // (a) hBP10-036 コラボ: センター039(ティラノ装着済)の攻撃ロック解除 ＋ 誘導(collabThreat=0)
+      const eA3 = makeMainEngine(lib, regHbp10, akiMap, gozaruMap, { firstPlayer: 0, turn: 3, p0TurnCount: 2, p1TurnCount: 1 });
+      eA3.state.players[0].center = mh(eA3, 0, ['hBP10-039', 'hBP10-035', 'hBP01-032'], { cheers: ['hY03-001', 'hY03-001', 'hY03-001'], attachments: ['hBP10-100'] });
+      eA3.state.players[0].back = [
+        mh(eA3, 0, ['hBP10-036', 'hBP10-033'], { cheers: ['hY03-001'] }),
+        mh(eA3, 0, ['hBP01-032']),
+      ];
+      eA3.state.players[1].center = mh(eA3, 1, ['hBP06-027', 'hBP06-026', 'hBP01-048'], { cheers: ['hY02-001', 'hY02-001', 'hY02-001'] });
+      eA3.state.players[1].collab = mh(eA3, 1, ['hBP01-048']);
+      eA3.state.players[1].back = [mh(eA3, 1, ['hBP01-048'])];
+      refreshMainPending(eA3, 0);
+      const scA3 = scoreOptions(eA3, 0);
+      assert(scA3.collab_0 > scA3.collab_1 && scA3.collab_0 >= 100 && scA3.collab_1 > 0,
+        `036誘導コラボ>バニラコラボ>0であるべき (${JSON.stringify(scA3)})`);
+      assertEq(new HeuristicAI(0).choose(eA3), 'collab_0', '036誘導コラボを最優先に選ぶべき');
+      const eA3After = eA3.clone();
+      eA3After.apply('collab_0');
+      const thA3 = evaluateIncomingThreat(eA3After, eA3After.state.players[1], 1, eA3After.state.players[0], { extraCheers: 1, includeBackAttackers: true });
+      assertEq(thA3.collabThreat, 0, '036誘導時は oppArtsTargetRestrict により collabThreat=0 であるべき');
+
+      // (b) ダイス6固定SP『幸運兎』: 在場時高評価(45〜75) / 不在・先攻1T時 <= -15 で pass
+      const eP2 = makeMainEngine(lib, regHbp10, pekoraMap, gozaruMap, { firstPlayer: 0, turn: 5, p0TurnCount: 3, p1TurnCount: 2 });
+      eP2.state.players[0].center = mh(eP2, 0, ['hBP10-017', 'hBP05-015', 'hBP10-015'], { cheers: ['hY01-001', 'hY01-001', 'hY01-001'] });
+      eP2.state.players[0].collab = mh(eP2, 0, ['hBP10-017', 'hBP05-015', 'hBP10-015']);
+      eP2.state.players[0].usedCollabThisTurn = true;
+      eP2.state.players[0].holoPower = [mc('hBP01-038'), mc('hBP01-038'), mc('hBP01-038')];
+      eP2.state.players[0].hand = [mc('hBP05-015'), mc('hBP05-016')];
+      eP2.state.modifiers.push({ kind: 'spOshiCostOverride', ownerIdx: 0, match: (sk) => !!sk?.text?.includes('幸運兎') || sk?.name === '幸運兎', cost: 1, description: 'test' });
+      eP2.state.players[1].center = mh(eP2, 1, ['hBP06-027', 'hBP06-026', 'hBP01-048'], { cheers: ['hY02-001', 'hY02-001', 'hY02-001'] });
+      refreshMainPending(eP2, 0);
+      const scP2 = scoreOptions(eP2, 0);
+      assert(scP2.oshi_1 >= 45 && scP2.oshi_1 <= 75, `幸運兎SPはダイスアタッカー在場時 45〜75 であるべき (${scP2.oshi_1})`);
+      assert(scP2.bloom_1_center_0 < 0, `3エール017→4エール05-016の自爆ブルームは負であるべき (${scP2.bloom_1_center_0})`);
+
+      const eP3 = makeMainEngine(lib, regHbp10, pekoraMap, gozaruMap, { firstPlayer: 0, turn: 1, p0TurnCount: 1, p1TurnCount: 0 });
+      eP3.state.players[0].center = mh(eP3, 0, ['hBP10-015'], { cheers: ['hY01-001'] });
+      eP3.state.players[0].holoPower = [mc('hBP01-038'), mc('hBP01-038'), mc('hBP01-038')];
+      eP3.state.players[1].center = mh(eP3, 1, ['hBP01-048']);
+      refreshMainPending(eP3, 0);
+      const picksP3 = pickForDiffs(eP3);
+      for (const d of ['normal', 'hard', 'master']) {
+        assertEq(picksP3[d], 'pass', `${d} は攻撃不能/ダイス不在時に幸運兎SPを空撃ちしないべき (${picksP3[d]})`);
+      }
+
+      // (c) 相手エール比例SP『お届けの報酬』: 1エール(30点非KO)温存 / 5エール(150点KO)高評価
+      const eTLow = makeMainEngine(lib, regHbp10, tsuzuriMap, gozaruMap, { firstPlayer: 0, turn: 5, p0TurnCount: 3, p1TurnCount: 2 });
+      eTLow.state.players[0].center = mh(eTLow, 0, ['hBP10-078', 'hBP10-075', 'hBP10-072'], { cheers: ['hY06-001', 'hY06-001'] });
+      eTLow.state.players[0].holoPower = [mc('hBP10-072'), mc('hBP10-072')];
+      eTLow.state.players[1].center = mh(eTLow, 1, ['hBP06-026', 'hBP01-048'], { cheers: ['hY02-001'] });
+      refreshMainPending(eTLow, 0);
+      const scTLow = scoreOptions(eTLow, 0);
+      assert(scTLow.oshi_1 < 0, `相手1エール(30点)でのお届けの報酬SPは負で温存すべき (${scTLow.oshi_1})`);
+      for (const d of ['normal', 'hard', 'master']) {
+        assert(pickForDiffs(eTLow, [d])[d] !== 'oshi_1', `${d} は1エール相手へSPを空撃ちしないべき`);
+      }
+
+      const eTHigh = makeMainEngine(lib, regHbp10, tsuzuriMap, gozaruMap, { firstPlayer: 0, turn: 5, p0TurnCount: 3, p1TurnCount: 2 });
+      eTHigh.state.players[0].center = mh(eTHigh, 0, ['hBP10-078', 'hBP10-075', 'hBP10-072'], { cheers: ['hY06-001', 'hY06-001'] });
+      eTHigh.state.players[0].holoPower = [mc('hBP10-072'), mc('hBP10-072')];
+      eTHigh.state.players[1].center = mh(eTHigh, 1, ['hBP06-026', 'hBP01-048'], { cheers: ['hY02-001', 'hY02-001', 'hY02-001', 'hY02-001', 'hY02-001'], damage: 100 });
+      refreshMainPending(eTHigh, 0);
+      const scTHigh = scoreOptions(eTHigh, 0);
+      assert(scTHigh.oshi_1 >= 90, `相手5エール(150点KO)でのお届けの報酬SPは高評価であるべき (${scTHigh.oshi_1})`);
+
+      // (d) 墓地 #文化 4→5枚閾値到達ボーナス (hBP10-093 / hBP10-094)
+      const eRa = makeMainEngine(lib, regHbp10, radenMap, gozaruMap, { firstPlayer: 0, turn: 5, p0TurnCount: 3, p1TurnCount: 2 });
+      eRa.state.players[0].center = mh(eRa, 0, ['hBP10-052', 'hBP10-050', 'hBP10-046'], { cheers: ['hY04-001', 'hY04-001', 'hY04-001', 'hY04-001'] });
+      eRa.state.players[0].archive = [mc('hBP10-093'), mc('hBP10-093'), mc('hBP10-094'), mc('hBP10-094')];
+      eRa.state.players[0].holoPower = Array.from({ length: 10 }, () => mc('hBP04-020'));
+      eRa.state.players[0].hand = [mc('hSD01-016'), mc('hBP10-093'), mc('hBP10-094')];
+      eRa.state.players[1].center = mh(eRa, 1, ['hBP06-027', 'hBP06-026', 'hBP01-048'], { cheers: ['hY02-001', 'hY02-001'] });
+      refreshMainPending(eRa, 0);
+      const scRa4 = scoreOptions(eRa, 0);
+      eRa.state.players[0].archive.push(mc('hBP10-094'));
+      const scRa5 = scoreOptions(eRa, 0);
+      assert(scRa4.support_1 > scRa4.support_0 + 25, `#文化=4 では093(${scRa4.support_1})がのどか(${scRa4.support_0})を大きく上回るべき`);
+      assert(scRa4.support_2 - scRa5.support_2 >= 25, `#文化=4→5 到達で094評価が大きく跳ねるべき (${scRa4.support_2} vs ${scRa5.support_2})`);
+
+      log(`aki3=${scA3.collab_0}>${scA3.collab_1} | pek2=${scP2.oshi_1},brick=${scP2.bloom_1_center_0} | tsuz=${scTLow.oshi_1}/${scTHigh.oshi_1} | raden=${scRa4.support_1}/${scRa4.support_2}`);
+    });
+
+    // ------------------------------------------------------------------
+    // 35. P4検証: 反応型推しHP保護(E6)・2枚サーチ推し均衡(P_aki_2)・初期ライフ10正規化(P_ririka_1)・山札差deckOutRisk
+    // ------------------------------------------------------------------
+    await testAsync('戦術35: P4反応型推しHP保護(E6)・2枚サーチ推し発動(P_aki_2)・初期ライフ10非飽和(P_ririka_1)・段階的deckOutRisk', async (log) => {
+      let uidSeq = 1;
+      const mc = (num) => cardCopy(lib, num, `t35_${uidSeq++}`);
+      const mh = (e, ownerIdx, nums, { cheers = [], attachments = [], damage = 0 } = {}) => {
+        const h = e._createHolomem(mc(nums[0]), ownerIdx);
+        h.stack = nums.map((n) => mc(n));
+        h.cheers = cheers.map((n) => mc(n));
+        h.attachments = attachments.map((n) => mc(n));
+        h.damage = damage;
+        return h;
+      };
+
+      // (a) E6: hBP10-001 反応型推しスキル(onDamageDealtOshiSkills コスト3)圏内のホロパワー消費(コラボPC)抑止
+      const e6 = makeMainEngine(lib, regHbp10, botanMap, gozaruMap, { firstPlayer: 0, turn: 5, p0TurnCount: 3, p1TurnCount: 2 });
+      e6.state.players[0].center = mh(e6, 0, ['hBP10-013', 'hBP10-011', 'hBP10-008'], { cheers: ['hY01-001', 'hY01-001'] });
+      e6.state.players[0].collab = mh(e6, 0, ['hBP10-012', 'hBP10-011', 'hBP10-008'], { cheers: ['hY01-001'] });
+      e6.state.players[0].usedCollabThisTurn = true;
+      e6.state.players[0].holoPower = [mc('hBP10-008'), mc('hBP10-008'), mc('hBP10-008')];
+      e6.state.players[0].hand = [mc('hBP09-090')];
+      e6.state.players[1].center = mh(e6, 1, ['hBP06-027', 'hBP06-026', 'hBP01-048'], { cheers: ['hY02-001', 'hY02-001', 'hY02-001'] });
+      e6.state.players[1].back = [mh(e6, 1, ['hBP01-048'])];
+      refreshMainPending(e6, 0);
+      const scE6 = scoreOptions(e6, 0);
+      assert(scE6.support_0 < 0, `E6 反応型コスト3圏内のコラボPCは負値であるべき (${scE6.support_0})`);
+      assertEq(new HeuristicAI(0).choose(e6), 'pass', 'E6 easy(決定的) はコラボPCを使わず pass すべき');
+      const e6Aft = e6.clone();
+      e6Aft.state.players[0].holoPower.pop();
+      e6Aft.state.players[0].hand = [mc('hBP10-008')];
+      assert(evaluateState(e6Aft, 0).parts.oshi < evaluateState(e6, 0).parts.oshi - 20,
+        'E6 HP3→2割れは evaluateState.parts.oshi で大幅減点されるべき');
+      const picksE6 = pickForDiffs(e6, ['normal', 'hard', 'master']);
+      for (const d of ['normal', 'hard', 'master']) {
+        assertEq(picksE6[d], 'pass', `${d} は E6 で反応型HP3を割らず pass すべき (got ${picksE6[d]})`);
+      }
+
+      // (b) P_aki_2: 手札 #恐竜ツール0枚・HP2枚時の2枚サーチ推しスキル『最強テイマー』発動
+      const eA2 = makeMainEngine(lib, regHbp10, akiMap, gozaruMap, { firstPlayer: 0, turn: 5, p0TurnCount: 3, p1TurnCount: 2 });
+      eA2.state.players[0].center = mh(eA2, 0, ['hBP10-039', 'hBP10-035', 'hBP01-032'], { cheers: ['hY03-001', 'hY03-001', 'hY03-001'] });
+      eA2.state.players[0].collab = mh(eA2, 0, ['hBP10-036', 'hBP01-032'], { cheers: ['hY03-001'] });
+      eA2.state.players[0].usedCollabThisTurn = true;
+      eA2.state.players[0].hand = [];
+      eA2.state.players[0].holoPower = [mc('hBP01-032'), mc('hBP01-032')];
+      eA2.state.players[0].deck = [
+        ...Array.from({ length: 4 }, () => mc('hBP10-100')),
+        ...Array.from({ length: 4 }, () => mc('hBP10-101')),
+        ...Array.from({ length: 22 }, () => mc('hBP01-032')),
+      ];
+      eA2.state.players[1].center = mh(eA2, 1, ['hBP06-026', 'hBP01-048'], { cheers: ['hY02-001', 'hY02-001'] });
+      eA2.state.players[1].back = [mh(eA2, 1, ['hBP01-048'])];
+      refreshMainPending(eA2, 0);
+      const scA2 = scoreOptions(eA2, 0);
+      assert(scA2.oshi_0 > 0, `P_aki_2 最強テイマーは正評価であるべき (${scA2.oshi_0})`);
+      const eA2After = eA2.clone();
+      eA2After.state.players[0].holoPower = [];
+      eA2After.state.players[0].hand.push(mc('hBP10-100'), mc('hBP10-101'));
+      assert(evaluateState(eA2After, 0).total > evaluateState(eA2, 0).total,
+        'P_aki_2 2種#恐竜ツール獲得は SP貯蓄減を上回り純増であるべき');
+      const picksA2 = pickForDiffs(eA2, ['normal', 'hard', 'master']);
+      for (const d of ['normal', 'hard', 'master']) {
+        assertEq(picksA2[d], 'oshi_0', `${d} は P_aki_2 で『最強テイマー』(oshi_0) を発動すべき (got ${picksA2[d]})`);
+      }
+
+      // (c) P_ririka_1: initialLife=10 の開幕 winProb 非飽和（< 0.80）＆展開勾配確認
+      const eRi = makeMainEngine(lib, regHbp10, ririkaMap, gozaruMap, { firstPlayer: 0, turn: 1, p0TurnCount: 1, p1TurnCount: 0 });
+      eRi.state.players[0].initialLife = eRi.state.players[0].life.length;
+      eRi.state.players[1].initialLife = eRi.state.players[1].life.length;
+      eRi.state.players[0].center = mh(eRi, 0, ['hBP10-059'], { cheers: ['hY05-001'] });
+      eRi.state.players[0].hand = [mc('hBP10-059'), mc('hSD01-016')];
+      eRi.state.players[1].center = mh(eRi, 1, ['hBP01-048']);
+      const evRi0 = evaluateState(eRi, 0);
+      const wpRi0 = evaluateWinProb(eRi, 0);
+      assert(wpRi0 > 0.40 && wpRi0 < 0.80, `P_ririka_1 開幕 winProb は非飽和(0.40〜0.80)であるべき (${wpRi0.toFixed(4)})`);
+      assert(evRi0.parts.life < 120, `P_ririka_1 parts.life は +600 暴走せず正規化されるべき (${evRi0.parts.life.toFixed(1)})`);
+      const eRi1 = eRi.clone();
+      eRi1.state.players[0].back.push(mh(eRi1, 0, ['hBP10-059']));
+      const wpRi1 = evaluateWinProb(eRi1, 0);
+      assert(wpRi1 > wpRi0 + 0.02, `P_ririka_1 盤面展開による winProb 勾配が十分効くべき (${wpRi0.toFixed(4)} -> ${wpRi1.toFixed(4)})`);
+
+      // (d) 公開山札枚数差による段階的 deckOutRisk
+      assertEq(deckOutRisk(8, 9), 0, '山札差が小さい(8 vs 9)時は通常通り 0 であるべき');
+      assertEq(deckOutRisk(12, 22), 0, '残11枚超(12 vs 22)はまだ 0 であるべき');
+      assert(deckOutRisk(8, 18) < 0 && deckOutRisk(5, 18) < deckOutRisk(8, 18),
+        `山札大幅劣勢(<=10枚)で段階的に警戒ペナルティが強まるべき (8:${deckOutRisk(8, 18)}, 5:${deckOutRisk(5, 18)})`);
+
+      log(`E6=${scE6.support_0}/${JSON.stringify(picksE6)} | aki2=${JSON.stringify(picksA2)} | ririka=${wpRi0.toFixed(3)}->${wpRi1.toFixed(3)}(life=${evRi0.parts.life.toFixed(1)}) | deckRisk=${deckOutRisk(8, 18)}/${deckOutRisk(5, 18)}`);
+    });
+
+    // ------------------------------------------------------------------
+    // 36. P5検証: 4連撃reArts&N回目順序(E4)・強制退避ロック(E8)・6エール集中・エール押し付け閾値・フレンドリーPC2枚展開
+    // ------------------------------------------------------------------
+    await testAsync('戦術36: P5 4連撃reArts順序(E4全難易度)・スタンコンボ(E8)・6エール集中・相手エール閾値・フレンドリーPC2枚', async (log) => {
+      let uidSeq = 1;
+      const mc = (num) => cardCopy(lib, num, `t36_${uidSeq++}`);
+      const mh = (e, ownerIdx, nums, { cheers = [], attachments = [], damage = 0 } = {}) => {
+        const h = e._createHolomem(mc(nums[0]), ownerIdx);
+        h.stack = nums.map((n) => mc(n));
+        h.cheers = cheers.map((n) => mc(n));
+        h.attachments = attachments.map((n) => mc(n));
+        h.damage = damage;
+        return h;
+      };
+
+      // (a) E4: コラボ2連撃(ラッシュ！) → センター(どんどん行こうか[3回目] → ずっと、ぼターン！[4回目] 200点KO) を全4難易度で実行
+      const e4Summary = {};
+      for (const diff of ['easy', 'normal', 'hard', 'master']) {
+        const e4 = makeMainEngine(lib, regHbp10, botanMap, gozaruMap, { firstPlayer: 0, turn: 5, p0TurnCount: 3, p1TurnCount: 2 });
+        e4.state.players[0].center = mh(e4, 0, ['hBP10-013', 'hBP10-011', 'hBP10-008'], { cheers: ['hY01-001', 'hY01-001'] });
+        e4.state.players[0].collab = mh(e4, 0, ['hBP10-012', 'hBP10-011', 'hBP10-008'], { cheers: ['hY01-001'] });
+        e4.state.players[0].holoPower = [mc('hBP10-008'), mc('hBP10-008'), mc('hBP10-008')];
+        e4.state.players[1].center = mh(e4, 1, ['hBP06-027', 'hBP06-026', 'hBP01-048'], { cheers: ['hY02-001', 'hY02-001', 'hY02-001'] });
+        e4.state.players[1].back = [mh(e4, 1, ['hBP01-048'])];
+        e4.state.step = 'performance';
+        e4.state.perfUsed = { center: false, collab: false };
+        e4.state.perfUsedBy = { center: null, collab: null };
+        e4.state.reArtsPending = null;
+        e4.state.pending = { type: 'performance', player: 0, options: e4._performanceActions() };
+        const ai = createAIForDifficulty(0, diff, { seed: 4242, maxTimeMs: 0 });
+        const seq = [];
+        let guard = 0;
+        while (e4.state.pending && e4.state.step === 'performance' && e4.state.phase === 'playing' && guard++ < 12) {
+          const pd = e4.state.pending;
+          if (pd.type === 'performance') {
+            const id = ai.choose(e4);
+            if (id === 'pass') break;
+            seq.push(id);
+            e4.apply(id);
+          } else {
+            e4.apply(new HeuristicAI(pd.player).choose(e4));
+          }
+        }
+        assertEq(seq.length, 4, `${diff} は E4 で4連撃完走すべき (got ${JSON.stringify(seq)})`);
+        assert(seq[0].startsWith('art_collab_0_') && seq[1].startsWith('artre_collab_0_'),
+          `${diff} はコラボ『ラッシュ！』を先に2連撃すべき (${JSON.stringify(seq)})`);
+        assert(seq[2].startsWith('art_center_0_') && seq[3].startsWith('artre_center_1_'),
+          `${diff} はセンター『どんどん行こうか』→4回目『ずっと、ぼターン！』順に撃つべき (${JSON.stringify(seq)})`);
+        assertEq(e4.state.players[0].artsUsedCountThisTurn, 4, `${diff} E4 のターン内アーツ回数は4であるべき`);
+        assertEq(e4.state.players[1].life.length, 4, `${diff} E4 で相手センター(HP200)がKOされライフ-1されるべき`);
+        e4Summary[diff] = e4.state.players[0].artsUsedCountThisTurn;
+      }
+
+      // (b) E8: 被ダウン返し強制退避＋お休みロック『スタンコンボ！』
+      const e8 = makeMainEngine(lib, regHbp10, botanMap, gozaruMap, { firstPlayer: 0, turn: 5, p0TurnCount: 3, p1TurnCount: 2 });
+      e8.state.players[0].center = mh(e8, 0, ['hBP10-010', 'hBP10-008'], { cheers: ['hY01-001', 'hY01-001'] });
+      e8.state.players[0].downedCardsLastOppTurn = [mc('hBP10-008')];
+      e8.state.players[1].center = mh(e8, 1, ['hBP06-027', 'hBP06-026', 'hBP01-048'], { cheers: ['hY02-001', 'hY02-001', 'hY02-001'] });
+      e8.state.step = 'performance';
+      e8.state.perfUsed = { center: false, collab: false };
+      e8.state.perfUsedBy = { center: null, collab: null };
+      e8.state.pending = { type: 'performance', player: 0, options: e8._performanceActions() };
+      const scE8On = scoreOptions(e8, 0);
+      e8.state.players[0].downedCardsLastOppTurn = [];
+      const scE8Off = scoreOptions(e8, 0);
+      assert(scE8On.art_center_0_center_0 >= 100 && scE8On.art_center_0_center_0 > scE8Off.art_center_0_center_0 + 80,
+        `E8 スタンコンボ！は被ダウン返し時に大幅加点されるべき (on=${scE8On.art_center_0_center_0}, off=${scE8Off.art_center_0_center_0})`);
+
+      // (c) 6エール3色フィニッシャー(hBP10-026)への集中エール投資
+      const eRi = makeMainEngine(lib, regHbp10, risuMap, gozaruMap, { firstPlayer: 0, turn: 5, p0TurnCount: 3, p1TurnCount: 2 });
+      eRi.state.players[0].center = mh(eRi, 0, ['hBP10-026', 'hBP10-022', 'hBP03-073'], { cheers: ['hY02-001', 'hY02-001', 'hY04-001'] });
+      eRi.state.players[0].back = [mh(eRi, 0, ['hBP10-022', 'hBP03-073']), mh(eRi, 0, ['hBP03-073'])];
+      eRi.state.players[0].hand = [mc('hBP10-026')];
+      eRi.state.players[1].center = mh(eRi, 1, ['hBP06-027', 'hBP06-026', 'hBP01-048'], { cheers: ['hY02-001', 'hY02-001'] });
+      eRi.state.step = 'cheer';
+      eRi.state.pending = {
+        type: 'attachCheer', player: 0, cheer: mc('hY04-001'),
+        options: [
+          { id: 'center_0', pos: { zone: 'center', index: 0 } },
+          { id: 'back_0', pos: { zone: 'back', index: 0 } },
+          { id: 'back_1', pos: { zone: 'back', index: 1 } },
+        ],
+      };
+      const scRisu = scoreOptions(eRi, 0);
+      assert(scRisu.center_0 > scRisu.back_0 + 25 && scRisu.back_0 > scRisu.back_1,
+        `6エール本命 hBP10-026(center_0) へのエール集中がバック分散を上回るべき (${JSON.stringify(scRisu)})`);
+
+      // (d) 相手エール閾値連動（鈴鳴つづり: 相手エール3→5到達で推しスキル評価加点）
+      const eTs = makeMainEngine(lib, regHbp10, tsuzuriMap, gozaruMap, { firstPlayer: 0, turn: 5, p0TurnCount: 3, p1TurnCount: 2 });
+      eTs.state.players[0].center = mh(eTs, 0, ['hBP10-078', 'hBP10-075', 'hBP10-072'], { cheers: ['hY06-001', 'hY06-001'] });
+      eTs.state.players[0].holoPower = [mc('hBP10-072'), mc('hBP10-072')];
+      eTs.state.players[1].center = mh(eTs, 1, ['hBP06-026', 'hBP01-048'], { cheers: ['hY02-001', 'hY02-001', 'hY02-001'] });
+      refreshMainPending(eTs, 0);
+      const scTs3 = scoreOptions(eTs, 0);
+      eTs.state.players[1].center.cheers = makeCheers(lib, 'hY02-001', 5, 'ts5y');
+      const scTs5 = scoreOptions(eTs, 0);
+      assert(scTs3.oshi_0 > scTs5.oshi_0,
+        `相手エール3→5閾値到達時の『運び屋のお仕事』が非到達時を上回るべき (3:${scTs3.oshi_0}, 5:${scTs5.oshi_0})`);
+
+      // (e) フレンドリーパソコン (hBP05-074) 同名無制限Debut 2枚展開確認
+      const eFpc = makeMainEngine(lib, regHbp10, haatoMap, gozaruMap, { firstPlayer: 0, turn: 3, p0TurnCount: 2, p1TurnCount: 1 });
+      eFpc.state.players[0].center = mh(eFpc, 0, ['hBP03-031']);
+      eFpc.state.players[0].back = [];
+      eFpc.state.players[0].hand = [mc('hBP05-074'), mc('hBP03-031'), mc('hBP03-031')];
+      eFpc.state.players[0].deck = [mc('hBP01-028'), mc('hBP01-028'), mc('hBP01-028'), mc('hSD01-016')];
+      eFpc.state.players[1].center = mh(eFpc, 1, ['hBP01-048']);
+      refreshMainPending(eFpc, 0);
+      eFpc.apply('support_0');
+      const fpcAi = createAIForDifficulty(0, 'master', { seed: 42, maxTimeMs: 0 });
+      let fpcGuard = 0;
+      while (eFpc.state.pending?.type === 'effectChoice' && fpcGuard++ < 8) {
+        if (eFpc.state.pending.request?.kind !== 'chooseCards') {
+          eFpc.apply(new HeuristicAI(0).choose(eFpc));
+          break;
+        }
+        eFpc.apply(fpcAi.choose(eFpc));
+      }
+      assertEq(eFpc.state.players[0].back.length, 2, `hBP05-074 は同名無制限Debutを2枚展開すべき (actual=${eFpc.state.players[0].back.length})`);
+
+      log(`E4=${JSON.stringify(e4Summary)} | E8=${scE8On.art_center_0_center_0}/${scE8Off.art_center_0_center_0} | risu=${scRisu.center_0}/${scRisu.back_0}/${scRisu.back_1} | ts=${scTs3.oshi_0}/${scTs5.oshi_0} | fpc=${eFpc.state.players[0].back.length}`);
+    });
+
+    // ------------------------------------------------------------------
+    // 37. 第7弾 P1〜P5 全体 非チート検証 (Proxy トラップ trapHits === 0)
+    // ------------------------------------------------------------------
+    await testAsync('戦術37: 第7弾 P1〜P5 全経路が非公開領域(deck/life/cheerDeck/opp.hand/opp.deck要素)を一切参照しない', async (log) => {
+      let uidSeq = 1;
+      const mc = (num) => cardCopy(lib, num, `t37_${uidSeq++}`);
+      const mh = (e, ownerIdx, nums, { cheers = [], attachments = [], damage = 0 } = {}) => {
+        const h = e._createHolomem(mc(nums[0]), ownerIdx);
+        h.stack = nums.map((n) => mc(n));
+        h.cheers = cheers.map((n) => mc(n));
+        h.attachments = attachments.map((n) => mc(n));
+        h.damage = damage;
+        return h;
+      };
+
+      let trapHits = 0;
+      const trap = (label, len) => new Proxy(new Array(len), {
+        get(target, prop) {
+          if (prop === 'length') return target.length;
+          if (typeof prop === 'string' && /^\d+$/.test(prop)) {
+            trapHits++;
+            throw new Error(`非公開領域 ${label}[${prop}] が直接参照された！`);
+          }
+          if (prop === Symbol.iterator) {
+            trapHits++;
+            throw new Error(`非公開領域 ${label} が反復参照された！`);
+          }
+          return target[prop];
+        },
+      });
+      const installTraps = (e, p0DeckLen, p0LifeLen, p1HandLen = 6) => {
+        const p0 = e.state.players[0];
+        const p1 = e.state.players[1];
+        p0.deck = trap('p0.deck', p0DeckLen);
+        p0.life = trap('p0.life', p0LifeLen);
+        p0.cheerDeck = trap('p0.cheerDeck', p0.cheerDeck.length);
+        p1.hand = trap('p1.hand', p1HandLen);
+        p1.deck = trap('p1.deck', p1.deck.length);
+      };
+
+      // (a) P1/P2/P3/P4: evaluateState + scoreOptions(main) + canPayCheersPerf（初期ライフ10・反応型HP3・弾薬温存・山札差・自手札シナジー装備）
+      const eRi = makeMainEngine(lib, regHbp10, ririkaMap, gozaruMap, { firstPlayer: 0, turn: 5, p0TurnCount: 3, p1TurnCount: 2 });
+      eRi.state.players[0].initialLife = 10;
+      eRi.state.players[0].center = mh(eRi, 0, ['hBP10-065', 'hBP10-061', 'hBP10-059'], { cheers: ['hY05-001', 'hY05-001', 'hY05-001'] });
+      eRi.state.players[0].hand = [mc('hBP10-100'), mc('hBP10-101'), mc('hBP09-090')];
+      eRi.state.players[0].holoPower = [mc('hBP10-059'), mc('hBP10-059'), mc('hBP10-059')];
+      eRi.state.players[1].center = mh(eRi, 1, ['hBP06-027', 'hBP06-026', 'hBP01-048'], { cheers: ['hY02-001', 'hY02-001'] });
+      refreshMainPending(eRi, 0);
+      installTraps(eRi, 8, 10, 7);
+      const evRi = evaluateState(eRi, 0, { cardLibrary: lib });
+      assert(Number.isFinite(evRi.total), 'P4 初期ライフ10 evaluateState が有限値を返すべき');
+      const scRi = scoreOptions(eRi, 0);
+      assert(Object.keys(scRi).length > 0, 'P4 scoreOptions(main) が動作すべき');
+
+      // (b) P2/P5: canPayCheersPerf + attachCheer (6エール本命集中)
+      const eRisu = makeMainEngine(lib, regHbp10, risuMap, gozaruMap, { firstPlayer: 0, turn: 5, p0TurnCount: 3, p1TurnCount: 2 });
+      eRisu.state.players[0].center = mh(eRisu, 0, ['hBP10-026', 'hBP10-022', 'hBP03-073'], { cheers: ['hY02-001', 'hY02-001', 'hY04-001'] });
+      eRisu.state.players[0].back = [mh(eRisu, 0, ['hBP10-022', 'hBP03-073'])];
+      eRisu.state.players[0].hand = [mc('hBP10-026')];
+      eRisu.state.players[1].center = mh(eRisu, 1, ['hBP06-027', 'hBP06-026', 'hBP01-048'], { cheers: ['hY02-001', 'hY02-001'] });
+      installTraps(eRisu, 20, 5, 5);
+      const canPay = canPayCheersPerf(eRisu, eRisu.state.players[0].center.cheers, ['緑', '緑', '青'], eRisu.state.players[0].center, 0);
+      assertEq(canPay, true, 'canPayCheersPerf が Proxy 下で動作すべき');
+      const scCheer = scoreOptions(eRisu, 0, {
+        type: 'attachCheer', player: 0, cheer: mc('hY04-001'),
+        options: [{ id: 'c0', pos: { zone: 'center', index: 0 } }, { id: 'b0', pos: { zone: 'back', index: 0 } }],
+      });
+      assert(scCheer.c0 > scCheer.b0, 'Proxy 下で6エール集中評価が動作すべき');
+
+      // (c) P4/P5: 反応型推しスキル(HP3) + reArts 4連撃 + スタンコンボ！ + chooseCards
+      const eBo = makeMainEngine(lib, regHbp10, botanMap, gozaruMap, { firstPlayer: 0, turn: 5, p0TurnCount: 3, p1TurnCount: 2 });
+      eBo.state.players[0].center = mh(eBo, 0, ['hBP10-013', 'hBP10-011', 'hBP10-008'], { cheers: ['hY01-001', 'hY01-001'] });
+      eBo.state.players[0].collab = mh(eBo, 0, ['hBP10-012', 'hBP10-011', 'hBP10-008'], { cheers: ['hY01-001'] });
+      eBo.state.players[0].holoPower = [mc('hBP10-008'), mc('hBP10-008'), mc('hBP10-008')];
+      eBo.state.players[0].hand = [mc('hBP09-090')];
+      eBo.state.players[0].downedCardsLastOppTurn = [mc('hBP10-008')];
+      eBo.state.players[1].center = mh(eBo, 1, ['hBP06-027', 'hBP06-026', 'hBP01-048'], { cheers: ['hY02-001', 'hY02-001'] });
+      installTraps(eBo, 15, 5, 6);
+      const evBo = evaluateState(eBo, 0, { cardLibrary: lib });
+      assert(Number.isFinite(evBo.parts.oshi), '反応型推し evaluateState が Proxy 下で動作すべき');
+      refreshMainPending(eBo, 0);
+      const scBoMain = scoreOptions(eBo, 0);
+      assert(scBoMain.support_0 < 0, 'Proxy 下で反応型HP3保護が動作すべき');
+      eBo.state.step = 'performance';
+      eBo.state.perfUsed = { center: false, collab: false };
+      eBo.state.perfUsedBy = { center: null, collab: null };
+      eBo.state.reArtsPending = null;
+      const scBoPerf = scoreOptions(eBo, 0, { type: 'performance', player: 0, options: eBo._performanceActions() });
+      assert(scBoPerf.art_collab_0_center_0 > scBoPerf.art_center_0_center_0, 'Proxy 下で reArts/Nth 順序評価が動作すべき');
+
+      const eStun = makeMainEngine(lib, regHbp10, botanMap, gozaruMap, { firstPlayer: 0, turn: 5, p0TurnCount: 3, p1TurnCount: 2 });
+      eStun.state.players[0].center = mh(eStun, 0, ['hBP10-010', 'hBP10-008'], { cheers: ['hY01-001', 'hY01-001'] });
+      eStun.state.players[0].downedCardsLastOppTurn = [mc('hBP10-008')];
+      eStun.state.players[1].center = mh(eStun, 1, ['hBP06-027', 'hBP06-026', 'hBP01-048'], { cheers: ['hY02-001', 'hY02-001'] });
+      installTraps(eStun, 12, 4, 5);
+      eStun.state.step = 'performance';
+      eStun.state.perfUsed = { center: false, collab: false };
+      eStun.state.perfUsedBy = { center: null, collab: null };
+      const scStun = scoreOptions(eStun, 0, { type: 'performance', player: 0, options: eStun._performanceActions() });
+      assert(scStun.art_center_0_center_0 >= 100, 'Proxy 下でスタンコンボ！評価が動作すべき');
+
+      // (d) P4 自手札シナジー装備・P5 chooseCards (2枚目選択)
+      const eAk = makeMainEngine(lib, regHbp10, akiMap, gozaruMap, { firstPlayer: 0, turn: 3, p0TurnCount: 2, p1TurnCount: 1 });
+      eAk.state.players[0].center = mh(eAk, 0, ['hBP10-035', 'hBP01-032'], { cheers: ['hY03-001', 'hY03-001'] });
+      eAk.state.players[0].hand = [mc('hBP10-100'), mc('hBP10-101')];
+      eAk.state.players[1].center = mh(eAk, 1, ['hBP06-026', 'hBP01-048'], { cheers: ['hY02-001', 'hY02-001'] });
+      installTraps(eAk, 20, 5, 6);
+      const evAk = evaluateState(eAk, 0, { cardLibrary: lib });
+      assert(evAk.parts.ownSynergyEquip >= 40, `Proxy 下で自手札シナジー装備評価が動作すべき (${evAk.parts.ownSynergyEquip})`);
+      const d1 = mc('hBP01-028');
+      const d2 = mc('hBP01-028');
+      const scChoose = scoreOptions(eAk, 0, {
+        type: 'effectChoice', player: 0,
+        request: { kind: 'chooseCards', intent: 'gain', deckSearch: true, sourceMeta: { cardNumber: 'hBP05-074' } },
+        multiSelect: { min: 0, max: 2, selected: ['card_0'], distinctBy: null, validateSelection: null, allowEmpty: false },
+        options: [
+          { id: 'card_0', card: d1, value: d1 },
+          { id: 'card_1', card: d2, value: d2 },
+          { id: 'confirm', confirm: true },
+        ],
+      });
+      assert(Number.isFinite(scChoose.card_1) && scChoose.card_1 > 0, `Proxy 下で chooseCards 2枚目選択が動作すべき (${JSON.stringify(scChoose)})`);
+
+      assert(deckOutRisk(7, 17) < 0, 'deckOutRisk が正常動作すべき');
+      assertEq(trapHits, 0, '第7弾 P1〜P5 全経路で非公開領域へのアクセスは0回であるべき');
+      log(`evRi=${evRi.total.toFixed(1)} bo=${scBoPerf.art_collab_0_center_0.toFixed(1)} stun=${scStun.art_center_0_center_0.toFixed(1)} akEq=${evAk.parts.ownSynergyEquip} card1=${scChoose.card_1} | trapHits=${trapHits}`);
+    });
+
+    // ------------------------------------------------------------------
+    // 38. 汎用戦術強化: エール閾値集中/上限・ダメージミラーコラボ＆ギフト・エール山0順序・任意5破棄・人数閾値・Proxy罠
+    // ------------------------------------------------------------------
+    await testAsync('戦術38: 汎用エール閾値集中/上限・ダメージミラー・エール山0順序・任意破棄最適化・反応型推しKO・Proxy罠0回', async (log) => {
+      let uidSeq = 1;
+      const mc = (num) => cardCopy(lib, num, `t38_${uidSeq++}`);
+      const mh = (e, ownerIdx, nums, { cheers = [], attachments = [], damage = 0 } = {}) => {
+        const h = e._createHolomem(mc(nums[0]), ownerIdx);
+        h.stack = nums.map((n) => mc(n));
+        h.cheers = cheers.map((n) => mc(n));
+        h.attachments = attachments.map((n) => mc(n));
+        h.damage = damage;
+        return h;
+      };
+      let trapHits = 0;
+      const trap = (label, len) => new Proxy(new Array(len), {
+        get(target, prop) {
+          if (prop === 'length') return target.length;
+          if (typeof prop === 'string' && /^\d+$/.test(prop)) {
+            trapHits++;
+            throw new Error(`非公開領域 ${label}[${prop}] が直接参照された！`);
+          }
+          if (prop === Symbol.iterator) {
+            trapHits++;
+            throw new Error(`非公開領域 ${label} が反復参照された！`);
+          }
+          return target[prop];
+        },
+      });
+      const installTraps = (e, p0DeckLen, p0LifeLen, p0CdLen, p1HandLen = 5) => {
+        const p0 = e.state.players[0];
+        const p1 = e.state.players[1];
+        p0.deck = trap('p0.deck', p0DeckLen);
+        p0.life = trap('p0.life', p0LifeLen);
+        p0.cheerDeck = trap('p0.cheerDeck', p0CdLen);
+        p1.hand = trap('p1.hand', p1HandLen);
+        p1.deck = trap('p1.deck', p1.deck.length);
+      };
+
+      // (a) コスト2だが「エール4枚以上」追加特殊ダメージ90を持つ2nd: 2→3→4は高評価で集中し、4→5は過剰減点
+      const eThr = makeMainEngine(lib, regMoona, moonaMap, gozaruMap, { firstPlayer: 0, turn: 5, p0TurnCount: 3, p1TurnCount: 2 });
+      eThr.state.players[0].center = mh(eThr, 0, ['hBP06-053', 'hBP09-060', 'hBP09-059'], { cheers: ['hY04-001', 'hY04-001'] });
+      eThr.state.players[0].back = [mh(eThr, 0, ['hBP09-059'])];
+      eThr.state.players[1].center = mh(eThr, 1, ['hBP06-027', 'hBP06-026', 'hBP01-048'], { cheers: ['hY02-001', 'hY02-001'] });
+      installTraps(eThr, 20, 5, 8);
+      const scThr2 = scoreOptions(eThr, 0, {
+        type: 'attachCheer', player: 0, cheer: mc('hY04-001'),
+        options: [{ id: 'c0', pos: { zone: 'center', index: 0 } }, { id: 'b0', pos: { zone: 'back', index: 0 } }],
+      });
+      assert(scThr2.c0 > scThr2.b0 && scThr2.c0 > 30, `2→3エール閾値前進はバックDebutより明確に高評価であるべき (${JSON.stringify(scThr2)})`);
+      eThr.state.players[0].center.cheers = ['hY04-001', 'hY04-001', 'hY04-001', 'hY04-001'].map((n) => mc(n));
+      const scThr4 = scoreOptions(eThr, 0, {
+        type: 'attachCheer', player: 0, cheer: mc('hY04-001'),
+        options: [{ id: 'c0', pos: { zone: 'center', index: 0 } }, { id: 'b0', pos: { zone: 'back', index: 0 } }],
+      });
+      assert(scThr4.c0 < -50 && scThr4.b0 > scThr4.c0, `4→5エール超過は過剰減点されバックへ振るべき (${JSON.stringify(scThr4)})`);
+
+      // (b) ダメージミラーコラボ: 相手被ダメ0ならコラボ価値<=0、被ダメ120(HP210→120特殊KO)なら大幅プラス
+      const eMir0 = makeMainEngine(lib, regMoona, moonaMap, gozaruMap, { firstPlayer: 0, turn: 7, p0TurnCount: 4, p1TurnCount: 3 });
+      eMir0.state.players[0].center = mh(eMir0, 0, ['hBP08-054', 'hBP09-060', 'hBP09-059'], { cheers: ['hY04-001', 'hY04-001', 'hY04-001'] });
+      eMir0.state.players[0].back = [mh(eMir0, 0, ['hBP06-053', 'hBP09-060', 'hBP09-059'], { cheers: ['hY04-001'] })];
+      eMir0.state.players[1].center = mh(eMir0, 1, ['hBP06-027', 'hBP06-026', 'hBP01-048'], { cheers: ['hY02-001', 'hY02-001'], damage: 0 });
+      refreshMainPending(eMir0, 0);
+      installTraps(eMir0, 18, 5, 6);
+      const scMir0 = scoreOptions(eMir0, 0);
+      const eMir120 = makeMainEngine(lib, regMoona, moonaMap, gozaruMap, { firstPlayer: 0, turn: 7, p0TurnCount: 4, p1TurnCount: 3 });
+      eMir120.state.players[0].center = mh(eMir120, 0, ['hBP08-054', 'hBP09-060', 'hBP09-059'], { cheers: ['hY04-001', 'hY04-001', 'hY04-001'] });
+      eMir120.state.players[0].back = [mh(eMir120, 0, ['hBP06-053', 'hBP09-060', 'hBP09-059'], { cheers: ['hY04-001'] })];
+      eMir120.state.players[1].center = mh(eMir120, 1, ['hBP06-027', 'hBP06-026', 'hBP01-048'], { cheers: ['hY02-001', 'hY02-001'], damage: 120 });
+      refreshMainPending(eMir120, 0);
+      installTraps(eMir120, 18, 5, 6);
+      const scMir120 = scoreOptions(eMir120, 0);
+      assert(scMir120.collab_0 > scMir0.collab_0 + 80 && scMir120.collab_0 >= 100,
+        `ダメージミラーコラボは被ダメ120(確定KO)で大幅高評価であるべき (0:${scMir0.collab_0}, 120:${scMir120.collab_0})`);
+
+      // (c) エールデッキ残り1枚: 1枚加速Bloomを先撃ちし、0枚条件LIMITEDサポートを後回しにする順序制御
+      const eOrd = makeMainEngine(lib, regMoona, moonaMap, gozaruMap, { firstPlayer: 0, turn: 9, p0TurnCount: 5, p1TurnCount: 4 });
+      eOrd.state.players[0].center = mh(eOrd, 0, ['hBP06-053', 'hBP09-060', 'hBP09-059'], { cheers: ['hY04-001', 'hY04-001', 'hY04-001', 'hY04-001'] });
+      eOrd.state.players[0].back = [mh(eOrd, 0, ['hBP09-059'])];
+      eOrd.state.players[0].hand = [mc('hBP06-095'), mc('hBP01-090')];
+      eOrd.state.players[1].center = mh(eOrd, 1, ['hBP06-027', 'hBP06-026', 'hBP01-048'], { cheers: ['hY02-001', 'hY02-001'], damage: 50 });
+      refreshMainPending(eOrd, 0);
+      installTraps(eOrd, 12, 4, 1);
+      const scOrd = scoreOptions(eOrd, 0);
+      assert(scOrd.support_0 < 0 && scOrd.bloom_1_back_0 > 70,
+        `エール山1枚時は加速Bloomを先撃ちし0枚条件サポートを後回しにすべき (${JSON.stringify(scOrd)})`);
+      assertEq(new HeuristicAI(0).choose(eOrd), 'bloom_1_back_0', '加速Bloomを先に選ぶべき');
+
+      // (d) 任意5青エール破棄: 確定KO到達(collab含む)ならYES、素点/特攻で既にKO(オーバーキル)ならNO
+      const eOptOver = makeMainEngine(lib, regMoona, moonaMap, gozaruMap, { firstPlayer: 0, turn: 9, p0TurnCount: 5, p1TurnCount: 4 });
+      eOptOver.state.players[0].center = mh(eOptOver, 0, ['hBP09-062', 'hBP09-060', 'hBP09-059'], { cheers: ['hY04-001', 'hY04-001', 'hY04-001', 'hY04-001', 'hY04-001'] });
+      eOptOver.state.players[1].center = mh(eOptOver, 1, ['hBP01-048'], { cheers: ['hY02-001'] }); // HP120, base 120 KO
+      installTraps(eOptOver, 12, 4, 0);
+      const scOver = scoreOptions(eOptOver, 0, {
+        type: 'effectChoice', player: 0,
+        request: {
+          kind: 'confirm', intent: 'optionalCheerCost', sourceNumber: 'hBP09-062',
+          cheerCostCount: 5, cheerCostType: 'selfCheer', costReward: { bonusArtDmgFlat: 100 },
+          pendingArtDmg: 120, pendingArtTargetPos: { zone: 'center', index: 0 },
+        },
+        options: [{ id: 'yes', value: true }, { id: 'no', value: false }],
+      });
+      assert(scOver.yes < 0, `オーバーキル時の5エール破棄は見送るべき (yes=${scOver.yes})`);
+
+      const eOptKo = makeMainEngine(lib, regMoona, moonaMap, gozaruMap, { firstPlayer: 0, turn: 9, p0TurnCount: 5, p1TurnCount: 4 });
+      eOptKo.state.players[0].center = mh(eOptKo, 0, ['hBP09-059']);
+      eOptKo.state.players[0].collab = mh(eOptKo, 0, ['hBP09-062', 'hBP09-060', 'hBP09-059'], { cheers: ['hY04-001', 'hY04-001', 'hY04-001', 'hY04-001', 'hY04-001'] });
+      eOptKo.state.players[1].center = mh(eOptKo, 1, ['hBP06-027', 'hBP06-026', 'hBP01-048'], { cheers: ['hY02-001', 'hY02-001'] }); // HP210, base 120 -> +100=220 KO
+      installTraps(eOptKo, 12, 4, 0);
+      const scKo = scoreOptions(eOptKo, 0, {
+        type: 'effectChoice', player: 0,
+        request: {
+          kind: 'confirm', intent: 'optionalCheerCost', sourceNumber: 'hBP09-062',
+          sourceHolomemUid: eOptKo.state.players[0].collab.uid,
+          sourceHolomemPos: { zone: 'collab', index: 0 },
+          cheerCostCount: 5, cheerCostType: 'selfCheer', costReward: { bonusArtDmgFlat: 100 },
+          pendingArtDmg: 120, pendingArtTargetPos: { zone: 'center', index: 0 },
+        },
+        options: [{ id: 'yes', value: true }, { id: 'no', value: false }],
+      });
+      assert(scKo.yes > 80, `コラボ位置でもKO到達の5エール破棄は実行すべき (yes=${scKo.yes})`);
+
+      // (e) 反応型特殊20推しスキル: エール山0でSP死滅なら発動、また確定KO(180/200)ならSP温存より発動優先
+      const eOshi = makeMainEngine(lib, regMoona, moonaMap, gozaruMap, { firstPlayer: 0, turn: 9, p0TurnCount: 5, p1TurnCount: 4 });
+      eOshi.state.players[0].holoPower = [mc('hBP09-059'), mc('hBP09-059')];
+      eOshi.state.players[1].center = mh(eOshi, 1, ['hBP06-027', 'hBP06-026', 'hBP01-048'], { damage: 190 }); // 残20
+      installTraps(eOshi, 12, 4, 4);
+      const scOshiKo = scoreOptions(eOshi, 0, {
+        type: 'effectChoice', player: 0,
+        request: {
+          kind: 'confirm', intent: 'oshiSkillConfirm', sourceNumber: eOshi.state.players[0].oshi.number,
+          oshiSkillKey: 'onSpecialDamageDealtOshiSkill', oshiSkillCost: 1, isSpOshiSkill: false,
+        },
+        options: [{ id: 'yes', value: true }, { id: 'no', value: false }],
+      });
+      assert(scOshiKo.yes > 60, `確定KOを生む反応型特殊ダメ推しスキルはSP温存より優先すべき (yes=${scOshiKo.yes})`);
+
+      // (f) ステージ5人以上条件ギフト: 4人→5人到達するDebut配置に加点
+      const eSt = makeMainEngine(lib, regMoona, moonaMap, gozaruMap, { firstPlayer: 0, turn: 7, p0TurnCount: 4, p1TurnCount: 3 });
+      eSt.state.players[0].center = mh(eSt, 0, ['hBP09-062', 'hBP09-060', 'hBP09-059']);
+      eSt.state.players[0].back = [mh(eSt, 0, ['hBP09-059']), mh(eSt, 0, ['hBP09-059']), mh(eSt, 0, ['hBP09-059'])];
+      const d5 = mc('hBP09-059');
+      eSt.state.players[0].hand = [d5];
+      installTraps(eSt, 12, 4, 2);
+      const scPlace5 = scorePlaceDebut(eSt, 0, d5);
+      eSt.state.players[0].back.push(mh(eSt, 0, ['hBP09-059']));
+      const scPlace6 = scorePlaceDebut(eSt, 0, d5);
+      assert(scPlace5 > scPlace6 + 40, `5人閾値到達Debut配置は6人目より大幅高評価であるべき (5th:${scPlace5}, 6th:${scPlace6})`);
+
+      // (g) active onSourceDown (相手センターダウン時ライフ-1) がある時はセンター撃破をコラボ撃破より大幅優先
+      const eMod = makeMainEngine(lib, regMoona, moonaMap, gozaruMap, { firstPlayer: 0, turn: 9, p0TurnCount: 5, p1TurnCount: 4 });
+      eMod.state.players[0].center = mh(eMod, 0, ['hBP08-054', 'hBP09-060', 'hBP09-059'], { cheers: ['hY04-001', 'hY04-001', 'hY04-001'] });
+      eMod.state.players[1].center = mh(eMod, 1, ['hBP01-048']);
+      eMod.state.players[1].collab = mh(eMod, 1, ['hBP01-048']);
+      eMod.state.modifiers.push({
+        kind: 'onSourceDown', ownerIdx: 0, fromTurn: 9,
+        match: (h) => (h.stack[0].tags || []).includes('ID1期生'),
+        description: 'このターン、#ID1期生が相手センターをダウンさせた時 相手のライフ-1',
+      });
+      installTraps(eMod, 10, 4, 0);
+      eMod.state.step = 'performance';
+      eMod.state.perfUsed = { center: false, collab: false };
+      eMod.state.perfUsedBy = { center: null, collab: null };
+      const scMod = scoreOptions(eMod, 0, { type: 'performance', player: 0, options: eMod._performanceActions() });
+      assert(scMod.art_center_0_center_0 > scMod.art_center_0_collab_0 + 100,
+        `センター撃破ライフ-1修飾子有効時はセンター撃破を最優先すべき (${JSON.stringify(scMod)})`);
+
+      assertEq(trapHits, 0, '戦術38の全経路で非公開領域へのアクセスは0回であるべき');
+      log(`thr=${scThr2.c0.toFixed(1)}/${scThr4.c0.toFixed(1)} | mir=${scMir0.collab_0.toFixed(1)}->${scMir120.collab_0.toFixed(1)} | ord=${scOrd.support_0}/${scOrd.bloom_1_back_0.toFixed(1)} | opt=${scOver.yes}/${scKo.yes} | oshi=${scOshiKo.yes} | place=${scPlace5.toFixed(1)}/${scPlace6.toFixed(1)} | trapHits=${trapHits}`);
+    });
+
+    // ------------------------------------------------------------------
+    // 39. 進化見越しエールキャップ ＆ 純粋エールデッキ加速型 SP 発火タイミング最適化 ＆ Proxy罠
+    // ------------------------------------------------------------------
+    await testAsync('戦術39: 進化見越しエールキャップ(既知領域/主力ソフト上限)と純粋エール加速SP発火最適化・Proxy罠0回', async (log) => {
+      let uidSeq = 1;
+      const mc = (num) => cardCopy(lib, num, `t39_${uidSeq++}`);
+      const mh = (e, ownerIdx, nums, { cheers = [], attachments = [], damage = 0 } = {}) => {
+        const h = e._createHolomem(mc(nums[0]), ownerIdx);
+        h.stack = nums.map((n) => mc(n));
+        h.cheers = cheers.map((n) => mc(n));
+        h.attachments = attachments.map((n) => mc(n));
+        h.damage = damage;
+        return h;
+      };
+      let trapHits = 0;
+      const trap = (label, len) => new Proxy(new Array(len), {
+        get(target, prop) {
+          if (prop === 'length') return target.length;
+          if (typeof prop === 'string' && /^\d+$/.test(prop)) {
+            trapHits++;
+            throw new Error(`非公開領域 ${label}[${prop}] が直接参照された！`);
+          }
+          if (prop === Symbol.iterator) {
+            trapHits++;
+            throw new Error(`非公開領域 ${label} が反復参照された！`);
+          }
+          return target[prop];
+        },
+      });
+      const installTraps = (e, p0DeckLen, p0LifeLen, p0CdLen, p1HandLen = 5) => {
+        const p0 = e.state.players[0];
+        const p1 = e.state.players[1];
+        p0.deck = trap('p0.deck', p0DeckLen);
+        p0.life = trap('p0.life', p0LifeLen);
+        p0.cheerDeck = trap('p0.cheerDeck', p0CdLen);
+        p1.hand = trap('p1.hand', p1HandLen);
+        p1.deck = trap('p1.deck', p1.deck.length);
+      };
+
+      // (a) 進化見越しエールキャップ: 手札/アーカイブに高閾値2ndがあるDebutは higherFormArts=[] でも cap>=4/5
+      const eCapHand = makeMainEngine(lib, regMoona, moonaMap, gozaruMap, { firstPlayer: 0, turn: 5, p0TurnCount: 3, p1TurnCount: 2 });
+      eCapHand.state.players[0].center = mh(eCapHand, 0, ['hBP09-059'], { cheers: ['hY04-001', 'hY04-001'] });
+      eCapHand.state.players[0].hand = [mc('hBP06-053')]; // 4エール閾値2nd
+      eCapHand.state.players[0].back = [mh(eCapHand, 0, ['hBP09-059'])];
+      eCapHand.state.players[1].center = mh(eCapHand, 1, ['hBP01-048'], { cheers: ['hY02-001'] });
+      installTraps(eCapHand, 20, 5, 10);
+      const capHand4 = effectiveCheerCapFor(eCapHand, eCapHand.state.players[0].center, 0, [], { includeHand: true });
+      assert(capHand4 >= 4, `手札に4エール閾値2ndがあれば higherFormArts=[] でも Debut の cap>=4 であるべき (actual=${capHand4})`);
+      const capOppBlind = effectiveCheerCapFor(eCapHand, eCapHand.state.players[0].center, 0, [], { includeHand: false });
+      assertEq(capOppBlind, 3, 'includeHand=false では手札の2ndを見ずに主力Debut汎用上限3となるべき');
+
+      eCapHand.state.players[0].hand = [];
+      eCapHand.state.players[0].archive = [mc('hBP09-062')]; // 5エールコスト2nd
+      const capArch5 = effectiveCheerCapFor(eCapHand, eCapHand.state.players[0].center, 0, [], { includeHand: false });
+      assert(capArch5 >= 5, `アーカイブ(公開)に5エール2ndがあれば includeHand=false でも cap>=5 であるべき (actual=${capArch5})`);
+
+      // (b) 既知領域に2ndが無くても主力センターDebutは3エールまでハードキャップ(-100)されない
+      const eCapSoft = makeMainEngine(lib, regMoona, moonaMap, gozaruMap, { firstPlayer: 0, turn: 5, p0TurnCount: 3, p1TurnCount: 2 });
+      eCapSoft.state.players[0].center = mh(eCapSoft, 0, ['hBP09-059'], { cheers: ['hY04-001', 'hY04-001'] });
+      eCapSoft.state.players[0].back = [mh(eCapSoft, 0, ['hBP09-059'])];
+      eCapSoft.state.players[1].center = mh(eCapSoft, 1, ['hBP01-048']);
+      installTraps(eCapSoft, 20, 5, 10);
+      const capSoft3 = effectiveCheerCapFor(eCapSoft, eCapSoft.state.players[0].center, 0, [], { includeHand: true });
+      assertEq(capSoft3, 3, '主力センターDebutは上位未公開でも汎用次段階 cap=3 であるべき');
+      const scSoft = scoreOptions(eCapSoft, 0, {
+        type: 'attachCheer', player: 0, cheer: mc('hY04-001'),
+        options: [{ id: 'c0', pos: { zone: 'center', index: 0 } }, { id: 'b0', pos: { zone: 'back', index: 0 } }],
+      });
+      assert(scSoft.c0 > scSoft.b0 && scSoft.c0 > 0, `主力センターDebutへの2→3エール付与は減点キャップされずバックDebutより高評価であるべき (${JSON.stringify(scSoft)})`);
+
+      // (c) 純粋エール加速SP: 序盤空撃ち(cd=9, hp=2, 2nd無し, 即時打点増無し)は温存
+      const eSpHold = makeMainEngine(lib, regMoona, moonaMap, gozaruMap, { firstPlayer: 0, turn: 5, p0TurnCount: 3, p1TurnCount: 2 });
+      eSpHold.state.players[0].center = mh(eSpHold, 0, ['hBP09-060', 'hBP09-059'], { cheers: ['hY04-001', 'hY04-001'] });
+      eSpHold.state.players[0].back = [mh(eSpHold, 0, ['hBP09-059'], { cheers: ['hY04-001', 'hY04-001'] })];
+      eSpHold.state.players[0].holoPower = [mc('hBP09-059'), mc('hBP09-059')];
+      eSpHold.state.players[1].center = mh(eSpHold, 1, ['hBP01-048'], { cheers: ['hY02-001', 'hY02-001'] });
+      refreshMainPending(eSpHold, 0);
+      installTraps(eSpHold, 18, 5, 9);
+      const spSkillObj = eSpHold.state.players[0].oshi.oshiSkills.find((sk) => sk.sp);
+      const tHold = analyzeCheerDeckRampSpTiming(eSpHold, eSpHold.state.players[0], 0, spSkillObj, { includeHand: true });
+      assertEq(tHold.shouldHold, true, '序盤空撃ち(cd=9, hp=2, 2nd無し, 即時打点増無し)は shouldHold=true であるべき');
+      const scSpHold = scoreOptions(eSpHold, 0);
+      const spOptHold = eSpHold.state.pending.options.find((o) => o.kind === 'oshiSkill');
+      assert(spOptHold && scSpHold[spOptHold.id] < 0, `序盤空撃ちSPは負スコアで温存されるべき (${scSpHold[spOptHold?.id]})`);
+
+      // (d) 純粋エール加速SP: 即時閾値達成(Tidal Eclipse c=2→4)なら cd=8, hp=2 でも積極発火
+      const eSpThr = makeMainEngine(lib, regMoona, moonaMap, gozaruMap, { firstPlayer: 0, turn: 7, p0TurnCount: 4, p1TurnCount: 3 });
+      eSpThr.state.players[0].center = mh(eSpThr, 0, ['hBP06-053', 'hBP09-060', 'hBP09-059'], { cheers: ['hY04-001', 'hY04-001'] });
+      eSpThr.state.players[0].back = [mh(eSpThr, 0, ['hBP09-059'], { cheers: ['hY04-001', 'hY04-001'] })];
+      eSpThr.state.players[0].holoPower = [mc('hBP09-059'), mc('hBP09-059')];
+      eSpThr.state.players[1].center = mh(eSpThr, 1, ['hBP06-027', 'hBP06-026', 'hBP01-048'], { cheers: ['hY02-001', 'hY02-001'] });
+      refreshMainPending(eSpThr, 0);
+      installTraps(eSpThr, 16, 4, 8);
+      const tThr = analyzeCheerDeckRampSpTiming(eSpThr, eSpThr.state.players[0], 0, spSkillObj, { includeHand: true });
+      assert(tThr.immediateThrUnlock && !tThr.shouldHold, `即時閾値達成時は発火すべき (${JSON.stringify(tThr)})`);
+      const scSpThr = scoreOptions(eSpThr, 0);
+      const spOptThr = eSpThr.state.pending.options.find((o) => o.kind === 'oshiSkill');
+      assert(spOptThr && scSpThr[spOptThr.id] >= 48, `即時閾値達成SPは高スコアであるべき (${scSpThr[spOptThr?.id]})`);
+
+      // (e) 純粋エール加速SP: エール山<=3枚＋エール山0枚条件サポート手札あり → 最優先発火
+      const eSpEmpty = makeMainEngine(lib, regMoona, moonaMap, gozaruMap, { firstPlayer: 0, turn: 11, p0TurnCount: 6, p1TurnCount: 5 });
+      eSpEmpty.state.players[0].center = mh(eSpEmpty, 0, ['hBP09-060', 'hBP09-059'], { cheers: ['hY04-001', 'hY04-001'] });
+      eSpEmpty.state.players[0].back = [mh(eSpEmpty, 0, ['hBP09-059'], { cheers: ['hY04-001', 'hY04-001'] })];
+      eSpEmpty.state.players[0].hand = [mc('hBP06-095')];
+      eSpEmpty.state.players[0].holoPower = [mc('hBP09-059'), mc('hBP09-059')];
+      eSpEmpty.state.players[1].center = mh(eSpEmpty, 1, ['hBP01-048'], { cheers: ['hY02-001', 'hY02-001'] });
+      refreshMainPending(eSpEmpty, 0);
+      installTraps(eSpEmpty, 14, 4, 3);
+      const tEmpty = analyzeCheerDeckRampSpTiming(eSpEmpty, eSpEmpty.state.players[0], 0, spSkillObj, { includeHand: true });
+      assert(tEmpty.emptiesCheerDeck && tEmpty.enablesZeroCheerSupport && !tEmpty.shouldHold, `エール山掘り切り＋0枚サポート手札を検出するべき (${JSON.stringify(tEmpty)})`);
+      const scSpEmpty = scoreOptions(eSpEmpty, 0);
+      const spOptEmpty = eSpEmpty.state.pending.options.find((o) => o.kind === 'oshiSkill');
+      assert(spOptEmpty && scSpEmpty[spOptEmpty.id] >= 80, `エール山0枚条件サポート連動SPは最優先スコアであるべき (${scSpEmpty[spOptEmpty?.id]})`);
+
+      // (f) 純粋エール加速SP: ホロパワー潤沢(hp=3 >= spCost+reactiveCost)＋2nd在場 → 積極発火
+      const eSpRich = makeMainEngine(lib, regMoona, moonaMap, gozaruMap, { firstPlayer: 0, turn: 9, p0TurnCount: 5, p1TurnCount: 4 });
+      eSpRich.state.players[0].center = mh(eSpRich, 0, ['hBP08-054', 'hBP09-060', 'hBP09-059'], { cheers: ['hY04-001', 'hY04-001', 'hY04-001'] });
+      eSpRich.state.players[0].back = [mh(eSpRich, 0, ['hBP09-059'], { cheers: ['hY04-001', 'hY04-001'] })];
+      eSpRich.state.players[0].holoPower = [mc('hBP09-059'), mc('hBP09-059'), mc('hBP09-059')];
+      eSpRich.state.players[1].center = mh(eSpRich, 1, ['hBP01-048'], { cheers: ['hY02-001'] });
+      refreshMainPending(eSpRich, 0);
+      installTraps(eSpRich, 14, 4, 8);
+      const tRich = analyzeCheerDeckRampSpTiming(eSpRich, eSpRich.state.players[0], 0, spSkillObj, { includeHand: true });
+      assert(tRich.richHp && tRich.has2ndOnStage && !tRich.shouldHold, `HP潤沢＋2nd在場時は温存しないべき (${JSON.stringify(tRich)})`);
+      const scSpRich = scoreOptions(eSpRich, 0);
+      const spOptRich = eSpRich.state.pending.options.find((o) => o.kind === 'oshiSkill');
+      assert(spOptRich && scSpRich[spOptRich.id] >= 32, `HP潤沢＋2nd在場時SPは発火推奨スコアであるべき (${scSpRich[spOptRich?.id]})`);
+
+      assertEq(trapHits, 0, '戦術39の全経路で非公開領域へのアクセスは0回であるべき');
+      log(`cap=${capHand4}/${capOppBlind}/${capArch5}/${capSoft3} | soft=${scSoft.c0.toFixed(1)}/${scSoft.b0.toFixed(1)} | sp=${scSpHold[spOptHold.id]}/${scSpThr[spOptThr.id]}/${scSpEmpty[spOptEmpty.id]}/${scSpRich[spOptRich.id]} | trapHits=${trapHits}`);
     });
   } finally {
     Math.random = origRandom;

@@ -20,6 +20,7 @@ export default {
           type: 'selfCheer',
           count: 2,
           optional: true,
+          costReward: { drawCards: 2 },
           title: 'エール2枚をアーカイブして2枚引きますか？',
         });
         if (paid.paid) ctx.draw(2);

@@ -1775,16 +1775,23 @@ export function* payCost(ctx, spec = {}) {
     optional = false,
     ability = true,
     title = null,
+    condMet = undefined,
+    costReward = undefined,
   } = spec;
   const { min, max } = resolveRange(spec);
   const p = ctx.player;
   const items = [];
+  const confirmMeta = {
+    ...(condMet !== undefined ? { condMet: !!condMet } : {}),
+    ...(costReward ? { costReward: { ...costReward } } : {}),
+    ...(condMet !== undefined || costReward ? { sourceHolomem: ctx.sourceHolomem || null, costType: type, costMin: min, costMax: max } : {}),
+  };
 
   if (type === 'hand') {
     const avail = p.hand.filter((c) => matchCard(ctx, c, match));
     if (avail.length < min) return { paid: false, items: [], count: 0 };
     if (optional && min > 0) {
-      const ok = yield ctx.confirm(title || `手札${min}枚をアーカイブして発動しますか？`);
+      const ok = yield ctx.confirm(title || `手札${min}枚をアーカイブして発動しますか？`, '発動する', '発動しない', confirmMeta);
       if (!ok) return { paid: false, items: [], count: 0 };
     }
     const takeMax = all ? avail.length : max;
@@ -1802,6 +1809,7 @@ export function* payCost(ctx, spec = {}) {
         title: title || `アーカイブする手札を選択（${effMin === effMax ? effMax : `${effMin}〜${effMax}`}枚）`,
         intent: 'discard',
         ...(spec.discardForArchiveBloom ? { discardForArchiveBloom: true } : {}),
+        ...(costReward ? { costReward } : {}),
       });
       for (const card of toList(chosen)) {
         if (!card) continue;
@@ -1830,6 +1838,7 @@ export function* payCost(ctx, spec = {}) {
         skipLabel: 'これ以上払わない',
         intent: 'discard',
         ...(spec.discardForArchiveBloom ? { discardForArchiveBloom: true } : {}),
+        ...(costReward ? { costReward } : {}),
       });
       if (!card) break;
       if (ability) yield* ctx.archiveHandCard(card);
@@ -1851,7 +1860,7 @@ export function* payCost(ctx, spec = {}) {
   if (type === 'holoPower') {
     if (p.holoPower.length < min) return { paid: false, items: [], count: 0 };
     if (optional && min > 0) {
-      const ok = yield ctx.confirm(title || `ホロパワー${min}枚をアーカイブして発動しますか？`);
+      const ok = yield ctx.confirm(title || `ホロパワー${min}枚をアーカイブして発動しますか？`, '発動する', '発動しない', confirmMeta);
       if (!ok) return { paid: false, items: [], count: 0 };
     }
     const archived = yield* archiveHoloPowerTop(ctx, all ? p.holoPower.length : max);
@@ -1905,8 +1914,10 @@ export function* payCost(ctx, spec = {}) {
         cheerCostCount: min,
         cheerCostFrom: from || null,
         sourceHolomem: ctx.sourceHolomem || null,
-        bonusSpecialDamage: spec.bonusSpecialDamage ?? (spMatch ? Number(spMatch[1]) : null),
-        bonusArtsDamage: spec.bonusArtsDamage ?? (artMatch ? Number(artMatch[1]) : null),
+        ...(condMet !== undefined ? { condMet: !!condMet } : {}),
+        ...(costReward ? { costReward: { ...costReward } } : {}),
+        bonusSpecialDamage: spec.bonusSpecialDamage ?? costReward?.bonusSpecialDmg ?? (spMatch ? Number(spMatch[1]) : null),
+        bonusArtsDamage: spec.bonusArtsDamage ?? costReward?.bonusArtDmgFlat ?? (artMatch ? Number(artMatch[1]) : null),
         allBackTarget: /バック[^。]*全員/.test(costTitle),
         centerOnlyTarget: /相手(?:の)?センター/.test(costTitle) && !/バック|コラボ/.test(costTitle),
         backOnlyTarget: /相手(?:の)?バック/.test(costTitle) && !/センター|コラボ/.test(costTitle),
@@ -1996,7 +2007,7 @@ export function* payCost(ctx, spec = {}) {
     const lower = () => h.stack.slice(1).filter((c) => matchCard(ctx, c, match));
     if (lower().length < min) return { paid: false, items: [], count: 0 };
     if (optional && min > 0) {
-      const ok = yield ctx.confirm(title || `重なっているホロメン${min}枚をアーカイブして発動しますか？`);
+      const ok = yield ctx.confirm(title || `重なっているホロメン${min}枚をアーカイブして発動しますか？`, '発動する', '発動しない', confirmMeta);
       if (!ok) return { paid: false, items: [], count: 0 };
     }
     if (max > 1) {
@@ -2052,7 +2063,7 @@ export function* payCost(ctx, spec = {}) {
     };
     if (getPairs().length < min) return { paid: false, items: [], count: 0 };
     if (optional && min > 0) {
-      const ok = yield ctx.confirm(title || `装着カード${min}枚をアーカイブして発動しますか？`);
+      const ok = yield ctx.confirm(title || `装着カード${min}枚をアーカイブして発動しますか？`, '発動する', '発動しない', confirmMeta);
       if (!ok) return { paid: false, items: [], count: 0 };
     }
     if (max > 1) {
@@ -2101,7 +2112,7 @@ export function* payCost(ctx, spec = {}) {
     const filter = (e) => !e.holomem.rested && matchHolomem(ctx, e, from);
     if (ctx.holomems('self', filter).length < min) return { paid: false, items: [], count: 0 };
     if (optional && min > 0) {
-      const ok = yield ctx.confirm(title || `ホロメン${min}人をお休みにして発動しますか？`);
+      const ok = yield ctx.confirm(title || `ホロメン${min}人をお休みにして発動しますか？`, '発動する', '発動しない', confirmMeta);
       if (!ok) return { paid: false, items: [], count: 0 };
     }
     for (let i = 0; i < max; i++) {
@@ -2121,7 +2132,7 @@ export function* payCost(ctx, spec = {}) {
   if (type === 'cheerDeckTop') {
     if (p.cheerDeck.length < min) return { paid: false, items: [], count: 0 };
     if (optional && min > 0) {
-      const ok = yield ctx.confirm(title || `エールデッキの上から${min}枚をアーカイブして発動しますか？`);
+      const ok = yield ctx.confirm(title || `エールデッキの上から${min}枚をアーカイブして発動しますか？`, '発動する', '発動しない', confirmMeta);
       if (!ok) return { paid: false, items: [], count: 0 };
     }
     const archived = archiveCheerDeckTop(ctx, max);
