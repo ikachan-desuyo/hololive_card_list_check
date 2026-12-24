@@ -19,6 +19,7 @@
  */
 
 import { COLORLESS } from '../constants.js';
+import { isFrontlineMoveBlocked } from '../zones.js';
 import { BeliefState } from './belief.js';
 import { detectProfile, detectPairNames } from './deck-profiles.js';
 
@@ -469,14 +470,15 @@ function canRecoverArchiveCheers(engine, targetIdx, viewerIdx = targetIdx, opts 
 /** プレイヤー p（idx）の盤面総合力 */
 export function boardPower(engine, p, idx) {
   const mems = engine._stageHolomems(p);
+  const isTurnOwner = !engine.state || engine.state.turnPlayer === idx;
   let power = 0;
   for (const h of mems) {
-    // センター=1.0（毎ターン殴れる）／コラボ=0.7（今ターンのみ・次は休む）／バック・お休み=0.4。
-    const aw = h.rested ? 0.4 : h === p.center ? 1 : h === p.collab ? 0.7 : 0.4;
+    // センター=1.0（毎ターン殴れる）／自ターン中のコラボ=0.7（今ターンのみ・相手ターン中は次リセットでお休みの為0.4）／バック・お休み=0.4。
+    const aw = h.rested ? 0.4 : h === p.center ? 1 : (isTurnOwner && h === p.collab) ? 0.7 : 0.4;
     power += holomemBoardValue(engine, h, idx, aw);
   }
   if (p.center && !p.center.rested) power += WEIGHTS.centerActive;
-  if (p.collab && !p.collab.rested) power += WEIGHTS.collabActive;
+  if (isTurnOwner && p.collab && !p.collab.rested) power += WEIGHTS.collabActive;
   return power;
 }
 
@@ -954,10 +956,120 @@ export function artBuiltInSpecialDmgToCenter(engine, attackerH, art, attackerIdx
   return toIntJaEval(m[1]);
 }
 
+/** 次ターンのリセットステップでお休みにならない（またはコラボ移動禁止で残る）ホロメンか */
+function skipsResetRestForThreat(engine, h, ownerIdx) {
+  if (!h) return false;
+  if (h.skipResetRest) return true;
+  const def = engine.registry?.get?.(h.stack?.[0]?.number);
+  if (def?.noRestOnReset && def.noRestOnReset(h, engine, ownerIdx)) return true;
+  if (def?.skipResetRest && (typeof def.skipResetRest === 'function' ? def.skipResetRest(h, engine, ownerIdx) : true)) return true;
+  if ((engine.state?.modifiers || []).some((m) => (m.kind === 'noRestOnReset' || m.kind === 'skipResetRest')
+    && (m.ownerIdx == null || m.ownerIdx === ownerIdx)
+    && (m.targetUid == null || m.targetUid === h.uid)
+    && (!m.targetUids || (h.uid != null && m.targetUids.includes(h.uid)))
+    && (!m.match || m.match(h)))) return true;
+  return isFrontlineMoveBlocked(engine.state, h, ownerIdx);
+}
+
+/**
+ * 候補アタッカーごとの「追加エール k 枚 (0..budget) を割り当てた時の最大到達打点カーブ」を算出。
+ *   - 総合ルール 7.2.3: 次ターン予測(includeBackAttackers && turnPlayer !== attackerIdx)では、
+ *     現在の collab はリセットでお休みになってバックへ戻るため除外する（お休み無効・移動禁止を除く）。
+ *   - baseAt[k]: 現フォームのみ / evoAt[k]: 1段階上位ブルーム込み（手札が1枚以上ある場合のみ）。
+ */
+function attackerDamageCurves(engine, attacker, attackerIdx, defColor, {
+  extraCheers = 0,
+  includeBackAttackers = false,
+  includeHigherForms = false,
+  includeSpecial = false,
+  includeMirror = false,
+} = {}) {
+  if (!attacker) return [];
+  const budget = Math.max(0, Math.min(6, Math.floor(extraCheers || 0)));
+  const isNextTurn = includeBackAttackers && engine.state?.turnPlayer !== attackerIdx;
+  const allowEvo = includeHigherForms;
+
+  const pool = [];
+  if (attacker.center) pool.push({ h: attacker.center, isBack: false });
+  if (attacker.collab) {
+    if (!isNextTurn || skipsResetRestForThreat(engine, attacker.collab, attackerIdx)) {
+      pool.push({ h: attacker.collab, isBack: false });
+    }
+  }
+  if (includeBackAttackers) {
+    for (const b of (attacker.back || [])) {
+      if (b) pool.push({ h: b, isBack: true });
+    }
+  }
+
+  const curves = [];
+  for (const { h, isBack } of pool) {
+    if (!h || h.rested) continue;
+    const baseAt = new Array(budget + 1).fill(0);
+    const fill = (arr, arts) => {
+      for (const a of arts) {
+        const need = canPayCheersPerf(engine, h.cheers, a.cost, h, attackerIdx)
+          ? 0
+          : unmetCostFor(engine, h.cheers, a.cost, h, attackerIdx);
+        if (need > budget) continue;
+        const baseArt = artDamageVs(engine, h, a, defColor, attackerIdx);
+        const spArt = includeSpecial ? artBuiltInSpecialDmgToCenter(engine, h, a, attackerIdx) : 0;
+        const mirror = (includeMirror && baseArt > 0 && hasDamageMirrorGift(h.stack[0])) ? baseArt : 0;
+        const d = baseArt + spArt + mirror;
+        if (d <= 0) continue;
+        for (let k = need; k <= budget; k++) {
+          if (d > arr[k]) arr[k] = d;
+        }
+      }
+    };
+    fill(baseAt, h.stack[0].arts || []);
+    const evoAt = allowEvo ? [...baseAt] : baseAt;
+    if (allowEvo) {
+      fill(evoAt, oneStepHigherFormArts(engine, h.stack[0]));
+    }
+    if (evoAt[budget] > 0) {
+      curves.push({ h, isBack, baseAt, evoAt });
+    }
+  }
+  return curves;
+}
+
+/** 共有エール予算 budget を最大2体の相異なるアタッカーに配分した時の最大合計打点 */
+function bestSharedBudgetTotal(curves, budget, { allowTwoBacks = true, maxEvoUsers = 1 } = {}) {
+  if (curves.length === 0) return 0;
+  const B = Math.max(0, Math.min(6, Math.floor(budget || 0)));
+  let best = 0;
+  for (let i = 0; i < curves.length; i++) {
+    const ci = curves[i];
+    const single = maxEvoUsers >= 1 ? ci.evoAt[B] : ci.baseAt[B];
+    if (single > best) best = single;
+    for (let j = i + 1; j < curves.length; j++) {
+      const cj = curves[j];
+      if (!allowTwoBacks && ci.isBack && cj.isBack) continue;
+      for (let k = 0; k <= B; k++) {
+        const k2 = B - k;
+        const baseSum = ci.baseAt[k] + cj.baseAt[k2];
+        if (baseSum > best) best = baseSum;
+        if (maxEvoUsers >= 1) {
+          const e1 = ci.evoAt[k] + cj.baseAt[k2];
+          if (e1 > best) best = e1;
+          const e2 = ci.baseAt[k] + cj.evoAt[k2];
+          if (e2 > best) best = e2;
+        }
+        if (maxEvoUsers >= 2) {
+          const eBoth = ci.evoAt[k] + cj.evoAt[k2];
+          if (eBoth > best) best = eBoth;
+        }
+      }
+    }
+  }
+  return best;
+}
+
 /**
  * 公開情報のみに基づく相手次ターンの現実的な最大到達打点見積り（Buzzリスク制御等）。
  *   - maxSingle: 相手ステージのアクティブなホロメン1体が現在エール＋extraCheers(既定+1)＋公開バフ・特攻で出せる最大単体打点
- *   - maxTurnTotal: 同条件の上位2体合計打点（1ターンに倒され得る現実的上限）
+ *   - maxTurnTotal: 同条件・共有エール予算内での上位2体合計打点（1ターンに倒され得る現実的上限）
  *   - 非公開情報（opp.hand要素 / opp.deck / 未公開進化先 higherFormArts）は一切参照しない
  */
 export function estimateOppReachDamage(engine, attacker, attackerIdx, targetCard, {
@@ -966,27 +1078,22 @@ export function estimateOppReachDamage(engine, attacker, attackerIdx, targetCard
 } = {}) {
   if (!attacker || !targetCard) return { maxSingle: 0, maxTurnTotal: 0 };
   const defColor = targetCard.color ?? null;
-  const pool = [attacker.center, attacker.collab];
-  if (includeBackAttackers) pool.push(...(attacker.back || []));
-  const perAttacker = [];
-  for (const h of pool) {
-    if (!h || h.rested) continue;
-    let best = 0;
-    for (const a of (h.stack[0].arts || [])) {
-      if (canPayCheersPerf(engine, h.cheers, a.cost, h, attackerIdx)
-        || unmetCostFor(engine, h.cheers, a.cost, h, attackerIdx) <= extraCheers) {
-        const baseArt = artDamageVs(engine, h, a, defColor, attackerIdx);
-        const spArt = artBuiltInSpecialDmgToCenter(engine, h, a, attackerIdx);
-        const d = baseArt + spArt + (baseArt > 0 && hasDamageMirrorGift(h.stack[0]) ? baseArt : 0);
-        if (d > best) best = d;
-      }
-    }
-    if (best > 0) perAttacker.push(best);
+  const B = Math.max(0, Math.min(6, Math.floor(extraCheers || 0)));
+  const curves = attackerDamageCurves(engine, attacker, attackerIdx, defColor, {
+    extraCheers: B,
+    includeBackAttackers,
+    includeHigherForms: false,
+    includeSpecial: true,
+    includeMirror: true,
+  });
+  let maxSingle = 0;
+  for (const c of curves) {
+    if (c.baseAt[B] > maxSingle) maxSingle = c.baseAt[B];
   }
-  perAttacker.sort((x, y) => y - x);
+  const allowTwoBacks = !(includeBackAttackers && attacker.center);
   return {
-    maxSingle: perAttacker[0] || 0,
-    maxTurnTotal: perAttacker.slice(0, 2).reduce((s, d) => s + d, 0),
+    maxSingle,
+    maxTurnTotal: bestSharedBudgetTotal(curves, B, { allowTwoBacks, maxEvoUsers: 0 }),
   };
 }
 
@@ -1486,61 +1593,38 @@ export function cheerBudgetThisTurn(engine, idx) {
  * includeBackAttackers: 相手の脅威見積り用。相手は次ターンに「センター＋バックから1体コラボ」して殴ってくるため、
  *   バックのアクティブなホロメンも攻撃要員候補に含める（攻撃できるのは最大2体なので上位2体ぶんを合計）。
  */
-export function incomingDamageToCenter(engine, attacker, attackerIdx, defenderCenter, { extraCheers = 0, includeBackAttackers = false } = {}) {
-  if (!defenderCenter) return 0;
+export function incomingDamageToCenter(engine, attacker, attackerIdx, defenderCenter, {
+  extraCheers = 0,
+  includeBackAttackers = false,
+  includeHigherForms = includeBackAttackers,
+  maxEvoUsers = 1,
+} = {}) {
+  if (!defenderCenter || !attacker) return 0;
   const defColor = defenderCenter.stack[0].color;
-  const pool = [attacker.center, attacker.collab];
-  if (includeBackAttackers) pool.push(...(attacker.back || [])); // 次ターンにコラボへ上げてくる候補
-  const perAttacker = [];
-  for (const h of pool) {
-    if (!h || h.rested) continue; // お休み中は次ターンにコラボへ出せない
-    // 相手の脅威見積りでは「次ターンにブルームして上位フォームの大技を撃つ」も候補に含める（公開のカードプールから）
-    const arts = [...(h.stack[0].arts || [])];
-    if (includeBackAttackers) arts.push(...oneStepHigherFormArts(engine, h.stack[0]));
-    let best = 0;
-    for (const a of arts) {
-      // 今払える、または最善の色で extraCheers 枚足せば払える（=今/今ターン到達可能。エールはブルームしても引き継ぐ）
-      if (canPayCheersPerf(engine, h.cheers, a.cost, h, attackerIdx)
-        || unmetCostFor(engine, h.cheers, a.cost, h, attackerIdx) <= extraCheers) {
-        best = Math.max(best, artDamageVs(engine, h, a, defColor, attackerIdx));
-      }
-    }
-    if (best > 0) perAttacker.push(best);
-  }
-  // 1ターンに攻撃できるのは最大2体（センター＋コラボ）なので、火力上位2体ぶんを脅威とみなす
-  perAttacker.sort((x, y) => y - x);
-  return perAttacker.slice(0, 2).reduce((s, d) => s + d, 0);
-}
-
-/** attacker の上位2体の対 targetColor 最大ダメージ（[top1, top2]）を算出 */
-function topTwoDamagesVs(engine, attacker, attackerIdx, defColor, { extraCheers = 0, includeBackAttackers = false } = {}) {
-  const pool = [attacker.center, attacker.collab];
-  if (includeBackAttackers) pool.push(...(attacker.back || []));
-  const perAttacker = [];
-  for (const h of pool) {
-    if (!h || h.rested) continue;
-    const arts = [...(h.stack[0].arts || [])];
-    if (includeBackAttackers) arts.push(...oneStepHigherFormArts(engine, h.stack[0]));
-    let best = 0;
-    for (const a of arts) {
-      if (canPayCheersPerf(engine, h.cheers, a.cost, h, attackerIdx)
-        || unmetCostFor(engine, h.cheers, a.cost, h, attackerIdx) <= extraCheers) {
-        best = Math.max(best, artDamageVs(engine, h, a, defColor, attackerIdx));
-      }
-    }
-    if (best > 0) perAttacker.push({ h, dmg: best });
-  }
-  return perAttacker;
+  const B = Math.max(0, Math.min(6, Math.floor(extraCheers || 0)));
+  const curves = attackerDamageCurves(engine, attacker, attackerIdx, defColor, {
+    extraCheers: B,
+    includeBackAttackers,
+    includeHigherForms,
+  });
+  const allowTwoBacks = !(includeBackAttackers && attacker.center);
+  return bestSharedBudgetTotal(curves, B, { allowTwoBacks, maxEvoUsers: includeHigherForms ? maxEvoUsers : 0 });
 }
 
 /**
- * 2面（センター＋コラボ）に対する最大期待ライフ損失を見積もる（最大2体攻撃・Buzz=2ライフ重み付き）。
- * 同一アタッカーをセンターとコラボの両方に二重計上せず、4通りの割当（集中/分割）から最大損失を返す。
+ * 2面（センター＋コラボ）に対する最大期待ライフ損失を見積もる（最大2体攻撃・共有エール予算・Buzz=2ライフ重み付き）。
+ * 同一アタッカーや追加エールを二重計上せず、集中/分割から最大損失を返す。
  */
 export function evaluateIncomingThreat(engine, attacker, attackerIdx, defender, opts = {}) {
   const center = defender?.center || null;
   const collab = defender?.collab || null;
   if (!center && !collab) return { maxLifeLoss: 0, centerThreat: 0, collabThreat: 0, gameLethal: false };
+
+  const B = Math.max(0, Math.min(6, Math.floor(opts.extraCheers || 0)));
+  const includeBackAttackers = !!opts.includeBackAttackers;
+  const includeHigherForms = opts.includeHigherForms != null ? !!opts.includeHigherForms : includeBackAttackers;
+  const maxEvoUsers = includeHigherForms ? (opts.maxEvoUsers != null ? opts.maxEvoUsers : 1) : 0;
+  const allowTwoBacks = !(includeBackAttackers && attacker?.center);
 
   const cRemain = center ? remainHp(engine, center) : Infinity;
   const lRemain = collab ? remainHp(engine, collab) : Infinity;
@@ -1551,26 +1635,37 @@ export function evaluateIncomingThreat(engine, attacker, attackerIdx, defender, 
   const cLoss = center ? expectedLifeLossOf(center, engine, defIdx) : 0;
   const lLoss = collab ? expectedLifeLossOf(collab, engine, defIdx) : 0;
 
-  const listC = center && canHitCenter ? topTwoDamagesVs(engine, attacker, attackerIdx, center.stack[0].color, opts) : [];
-  const listL = collab && canHitCollab ? topTwoDamagesVs(engine, attacker, attackerIdx, collab.stack[0].color, opts) : [];
+  const curveOpts = { extraCheers: B, includeBackAttackers, includeHigherForms };
+  const listC = center && canHitCenter ? attackerDamageCurves(engine, attacker, attackerIdx, center.stack[0].color, curveOpts) : [];
+  const listL = collab && canHitCollab ? attackerDamageCurves(engine, attacker, attackerIdx, collab.stack[0].color, curveOpts) : [];
 
-  const sumTop2 = (list) => list.map((x) => x.dmg).sort((a, b) => b - a).slice(0, 2).reduce((s, d) => s + d, 0);
-  const centerThreat = sumTop2(listC);
-  const collabThreat = sumTop2(listL);
+  const centerThreat = bestSharedBudgetTotal(listC, B, { allowTwoBacks, maxEvoUsers });
+  const collabThreat = bestSharedBudgetTotal(listL, B, { allowTwoBacks, maxEvoUsers });
 
   let maxLifeLoss = 0;
   if (center && centerThreat >= cRemain) maxLifeLoss = Math.max(maxLifeLoss, cLoss);
   if (collab && collabThreat >= lRemain) maxLifeLoss = Math.max(maxLifeLoss, lLoss);
 
-  // 分割2面取り（別々のアタッカー2体がセンターとコラボをそれぞれKO）
+  // 分割2面取り（別々のアタッカー2体が共有エール予算内でセンターとコラボをそれぞれKO）
   if (center && collab && listC.length > 0 && listL.length > 0) {
-    const canSoloC = listC.filter((x) => x.dmg >= cRemain);
-    const canSoloL = listL.filter((x) => x.dmg >= lRemain);
     let canDouble = false;
-    for (const ac of canSoloC) {
-      if (canSoloL.some((al) => al.h !== ac.h)) {
-        canDouble = true;
-        break;
+    for (const ac of listC) {
+      if (canDouble) break;
+      for (const al of listL) {
+        if (al.h === ac.h) continue;
+        if (!allowTwoBacks && ac.isBack && al.isBack) continue;
+        for (let k = 0; k <= B; k++) {
+          const k2 = B - k;
+          const okBase = ac.baseAt[k] >= cRemain && al.baseAt[k2] >= lRemain;
+          const okEvo1 = maxEvoUsers >= 1 && ac.evoAt[k] >= cRemain && al.baseAt[k2] >= lRemain;
+          const okEvo2 = maxEvoUsers >= 1 && ac.baseAt[k] >= cRemain && al.evoAt[k2] >= lRemain;
+          const okEvoBoth = maxEvoUsers >= 2 && ac.evoAt[k] >= cRemain && al.evoAt[k2] >= lRemain;
+          if (okBase || okEvo1 || okEvo2 || okEvoBoth) {
+            canDouble = true;
+            break;
+          }
+        }
+        if (canDouble) break;
       }
     }
     if (canDouble) maxLifeLoss = Math.max(maxLifeLoss, cLoss + lLoss);

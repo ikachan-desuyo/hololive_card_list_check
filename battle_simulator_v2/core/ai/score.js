@@ -135,6 +135,10 @@ function cardKeepValue(card, engine = null, idx = -1) {
     const def = engine.registry?.get?.(card.number);
     const kv = resolveHint(def?.ai?.keepValue, { engine, idx, player: p, card });
     if (kv != null) v = kv;
+    // ステージ満杯(6/6)時の純粋なDebut展開サポートは即座に腐るため保持価値を下げる
+    if (card.kind === 'support' && isDevelopSupport(engine, card) && engine._stageCount(p) >= 6) {
+      v = Math.min(v, 10);
+    }
     const prof = gamePlanOf(engine, idx).profile;
     if (prof?.keyCards?.includes(card.number)) v += 25; // テーマの要は手放さない
     // ペア名称デッキの片割れ保護（ステージにも手札にも最後の1枚なら破棄コスト大幅引き上げ）
@@ -457,14 +461,17 @@ function buzzRiskDelta(engine, idx, p, opp, h, newCard, zoneAfter, { oldLossOver
   const newLoss = expectedLifeLossOfCard(newCard, h, engine, idx);
 
   // リスク解消進化（例: フロント Buzz → 非Buzz 2nd でライフ喪失 2→1）
+  // ただし軽減後も敗北確定（例: 残ライフ1で 2→1）ならライフ損失軽減の価値は0（残HP・打点を優先）
   if (oldLoss >= 2 && newLoss < oldLoss) {
+    if (myLife <= newLoss) return 0;
     if (myLife <= oldLoss) return 95;
     if (myLife === oldLoss + 1) return 28;
     return 0;
   }
 
   // Buzz（またはライフ喪失2枚以上）をフロントへ出す／維持するリスク判定
-  if (newLoss < 2 || myLife > newLoss + 1) return 0;
+  // ただし現時点の損失で既に敗北確定（例: 残ライフ1で 1→2）なら追加ペナルティ無し（残HPが高い方を優先）
+  if (newLoss < 2 || myLife > newLoss + 1 || (myLife <= oldLoss && oldLoss >= 1 && oldLoss < newLoss)) return 0;
   const afterRemain = Math.max(0, effectiveHpWithCard(engine, h, newCard) - (h.damage || 0));
   const oppReach = estimateOppReachDamage(engine, opp, 1 - idx, newCard, { extraCheers: 1, includeBackAttackers: true });
   const threatDmg = Math.max(oppReach.maxSingle, oppReach.maxTurnTotal);
@@ -1174,7 +1181,19 @@ function estimateEffectText(text, engine, p) {
   if (/デッキ(から|の中)/.test(text) && /(手札に加える|公開)/.test(text)) v = Math.max(v, 24);
   if (/ステージに出す|登場させる/.test(text)) v = Math.max(v, engine._stageCount(p) < 4 ? 26 : 8);
   const sd = text.match(/特殊ダメージ(\d+)/); if (sd) v = Math.max(v, 16 + Number(sd[1]) * 0.4);
-  if (/エール/.test(text) && /(付ける|送る|アタッチ)/.test(text)) v = Math.max(v, 18);
+  if (/エール/.test(text) && /(付ける|送る|アタッチ)/.test(text)) {
+    const isDeckRamp = /自分の?エールデッキ(?:から|の上から)/.test(text);
+    if (isDeckRamp) {
+      if ((p?.cheerDeck?.length || 0) > 0) {
+        const cntM = text.match(/([0-9０-９]+)(?:[～〜\-−]([0-9０-９]+))?\s*枚/);
+        const maxCnt = Math.min(3, p.cheerDeck.length, cntM ? (toIntJa(cntM[2] || cntM[1]) || 1) : 1);
+        const colorChoice = /エールデッキから[、,\s]*(?:[白緑赤青紫黄]|好きな色)/.test(text) ? 2 : 0;
+        v = Math.max(v, 18 + maxCnt * 8 + colorChoice);
+      }
+    } else {
+      v = Math.max(v, 18);
+    }
+  }
   if (/回復/.test(text)) v = Math.max(v, 14);
   if (/(アーカイブから|手札に戻|回収)/.test(text)) v = Math.max(v, 16);
   return v;
@@ -1238,7 +1257,9 @@ function collabValueOf(engine, p, card, holomem) {
       }
       return best;
     }
-    return estimateEffectText(kt, engine, p);
+    const est = estimateEffectText(kt, engine, p);
+    // 後攻1T目限定コラボは今ターンを逃すと永続的に不発になる（機会損失ゼロの無償アド）
+    return est >= 14 && isGoingSecondT1OnlyCollab(card) ? est + 12 : est;
   }
   return def?.collabEffect ? 18 : 0;
 }
@@ -1496,7 +1517,9 @@ function scoreCheerTargets(engine, idx, pending, out) {
   const isDoomedHost = (h) => {
     if (!h) return false;
     const rem = Math.max(0, engine.effectiveHp(h) - h.damage);
-    const thr = incomingDamageToCenter(engine, opp, 1 - idx, h, { extraCheers: oppExtra, includeBackAttackers: true });
+    // 確定ダウン減点(-35)は未確認の上位進化ではなく公開盤面＋現実的な共有エール予算で判定
+    const thr = incomingDamageToCenter(engine, opp, 1 - idx, h,
+      { extraCheers: oppExtra, includeBackAttackers: true, includeHigherForms: false });
     return thr > 0 && thr >= rem;
   };
   const myCenterDoomed = isDoomedHost(p.center);
@@ -1744,9 +1767,10 @@ function scoreMainActions(engine, idx, pending, out) {
   const oppIdx = 1 - idx;
   const myCenter = p.center;
   const myCenterRemain = myCenter ? engine.effectiveHp(myCenter) - myCenter.damage : 0;
-  // 相手の脅威は「次ターンに（基本＋見えている効果で）エールを付け、バックからもう1体コラボ」する前提（防御不足を防ぐ）
+  // 相手の脅威は公開盤面の攻撃要員＋共有エール予算で現実的に算出（未確認の上位進化の過大退避・過剰減点を防止）
+  const oppExtra = opponentExtraCheerProjection(engine, oppIdx);
   const oppThreat = incomingDamageToCenter(engine, opp, oppIdx, myCenter,
-    { extraCheers: opponentExtraCheerProjection(engine, oppIdx), includeBackAttackers: true });
+    { extraCheers: oppExtra, includeBackAttackers: true, includeHigherForms: false });
   const underLethal = !!myCenter && oppThreat > 0 && oppThreat >= myCenterRemain;
 
   for (const opt of pending.options) {
@@ -1797,8 +1821,35 @@ function scoreMainActions(engine, idx, pending, out) {
         const bloomKwText = (newCard.keywords || []).filter((k) => /ブルーム/.test(k.subtype || '')).map((k) => k.text || '').join(' ');
         const bloomRampsSelf = bloomCanUse && effVal > 0 && /エールデッキの上から/.test(bloomKwText);
         const savesFromLethal = underLethal && h === myCenter && ((newCard.hp || 0) - h.damage > oppThreat);
+        const oldRank = BLOOM_LEVEL_RANK[top.bloomLevel] ?? 0;
+        const newRank = BLOOM_LEVEL_RANK[newCard.bloomLevel] ?? 0;
         if (canAttackNow && !isFirstTurnGoingFirstBloom && oldBestEff > 0 && newBestEff === 0 && !savesFromLethal && !bloomRampsSelf && effVal < 40) {
-          score -= 55;
+          // 同レベル／下位レベルで攻撃不能へ転落する自爆Bloomは上位進化(1st→2nd＋SP加速等)よりさらに強く抑止して確実に枝刈り
+          score -= newRank <= oldRank ? (70 + Math.min(30, Math.round(oldBestEff * 0.4))) : 55;
+        }
+        // 同レベル／下位レベルへの無利得Bloom（HP増なし・即時打点増なし・ブルーム効果なし・致死回避なし・コラボ効果改善なし・エール付き将来強化なし）は
+        // 手札1枚とBloom枠を純損するだけなので大幅減点（低HP・無エールの死にかけ2ndへの無駄重ね等を防止）
+        const buzzDelta = buzzRiskDelta(engine, idx, p, opp, h, newCard, opt.pos.zone);
+        if (newRank <= oldRank && hpGain <= 0 && immediateGain <= 0 && effVal <= 0 && !savesFromLethal && buzzDelta <= 0) {
+          const isSameCard = newCard.number === top.number;
+          const tdef = isSameCard ? bdef : engine.registry.get(top.number);
+          const canTriggerBetterCollab = !isSameCard && opt.pos.zone === 'back' && !h.rested && !p.collab && !p.usedCollabThisTurn
+            && collabValueOf(engine, p, newCard, h) > collabValueOf(engine, p, top, h);
+          const hasThr = (c) => (c.arts || []).some((a) => parseArtCheerThresholds(a).some((thr) => meetsThresholdOshi(engine, idx, thr)));
+          const hasCheerUpgrade = !isSameCard && (h.cheers?.length || 0) > 0 && (
+            futureGain > 0 || (hasThr(newCard) && !hasThr(top))
+          );
+          const hasNewDef = (k) => !!bdef?.[k] && !tdef?.[k];
+          const hasNewTrig = (k) => !!bdef?.triggers?.[k] && !tdef?.triggers?.[k];
+          const hasPassiveUpgrade = !isSameCard && (
+            hasNewDef('auraArtsPlus') || hasNewDef('auraHpPlus') || hasNewDef('auraDamageDelta')
+            || hasNewDef('oppArtsTargetRestrict') || hasNewTrig('onDown') || hasNewTrig('onOpponentDown')
+          );
+          const hasOnBloomTrigger = !!(p.oshi && engine.registry.get(p.oshi.number)?.triggers?.onBloom)
+            || (h.attached || []).some((at) => !!engine.registry.get(at?.number)?.triggers?.onBloom);
+          if (!canTriggerBetterCollab && !hasCheerUpgrade && !hasPassiveUpgrade && !hasOnBloomTrigger) {
+            score -= 55;
+          }
         }
         // ゲームプラン一致ボーナス: 主役ラインのBloom（勝ち筋の完成）を「他の同格Bloomより」優先する。
         // あくまで正の価値があるBloom同士の順位付けであり、利益ゼロ/負のBloomを実行させる加点にはしない。
@@ -1809,7 +1860,7 @@ function scoreMainActions(engine, idx, pending, out) {
           if (newRemain > oppThreat) score += 80;
         }
         // Buzzホロメンの終盤低ライフ＆相手公開打点連動リスク制御（リスク解消進化の加点含む）
-        score += buzzRiskDelta(engine, idx, p, opp, h, newCard, opt.pos.zone);
+        score += buzzDelta;
         break;
       }
       case 'place': {
@@ -2169,8 +2220,16 @@ function scoreMainActions(engine, idx, pending, out) {
 
         // 正当な理由による便益
         let benefit = 0;
-        if (underLethal && backRemain > oppThreat && backRemain > centerRemain) {
-          benefit = Math.max(benefit, 70);
+        if (underLethal && backRemain > centerRemain) {
+          const backThreat = incomingDamageToCenter(engine, opp, oppIdx, back,
+            { extraCheers: oppExtra, includeBackAttackers: true, includeHigherForms: false });
+          if (backRemain > backThreat) {
+            const cLoss = expectedLifeLossOf(center, engine, idx);
+            const myLife = p.life?.length ?? 99;
+            // 敗北回避/Buzz(2ライフ)退避は強く評価、通常1ライフ退避はバトンエール消費に見合う範囲に抑制
+            const retreatVal = myLife <= cLoss ? 110 : (cLoss >= 2 ? 75 : 45);
+            benefit = Math.max(benefit, retreatVal);
+          }
         }
         // 大技投資中のセンター保護（0コスト攻めバトンで明確に打点/KOが伸びる場合は許可）
         const cArts = center.stack[0].arts || [];
@@ -2848,6 +2907,7 @@ function scoreSupportAttach(engine, idx, p, opp, oppIdx, card, h, pos) {
     ? incomingDamageToCenter(engine, opp, oppIdx, h, {
       extraCheers: opponentExtraCheerProjection(engine, oppIdx),
       includeBackAttackers: true,
+      includeHigherForms: false,
     })
     : 0;
   const isDoomedFront = isFront && hostOppThreat > 0 && (remainHp + hpPlus <= hostOppThreat);
@@ -4524,12 +4584,21 @@ function scoreOptionalCheerCost(engine, idx, p, opp, req, sourceDef) {
   }
 
   // 自前衛が次ターン相手打点で倒されるなら、道連れ前にエールをダメージへ変換
+  // エール山枯渇時は仮想上振れ(oneStepHigherForm+oppExtra)で誤って確定ダウン扱いしないよう現実打点で判定
   const srcZone = srcH ? engine._zoneOf(srcH) : null;
-  const srcDoomed = !!(srcH && (srcZone === 'center' || srcZone === 'collab')
-    && incomingDamageToCenter(engine, opp, 1 - idx, srcH, {
-      extraCheers: opponentExtraCheerProjection(engine, 1 - idx),
-      includeBackAttackers: true,
-    }) >= Math.max(0, engine.effectiveHp(srcH) - (srcH.damage || 0)));
+  const cdEmpty = (p.cheerDeck?.length || 0) === 0;
+  const srcRemainHp = srcH ? Math.max(0, engine.effectiveHp(srcH) - (srcH.damage || 0)) : 0;
+  const srcDoomed = !!(srcH && (srcZone === 'center' || srcZone === 'collab') && (
+    cdEmpty
+      ? (() => {
+        const reach = estimateOppReachDamage(engine, opp, 1 - idx, srcCard, { extraCheers: 1, includeBackAttackers: true });
+        return Math.max(reach.maxSingle, reach.maxTurnTotal) >= srcRemainHp;
+      })()
+      : incomingDamageToCenter(engine, opp, 1 - idx, srcH, {
+        extraCheers: opponentExtraCheerProjection(engine, 1 - idx),
+        includeBackAttackers: true,
+      }) >= srcRemainHp
+  ));
 
   const cr = req.costReward || null;
   const bonusSp = Number(req.bonusSpecialDamage ?? cr?.bonusSpecialDmg) || 0;
@@ -4614,7 +4683,9 @@ function scoreOptionalCheerCost(engine, idx, p, opp, req, sourceDef) {
     )) || (p.hand || []).some((hc) => hc?.kind === 'holomen' && (hc.keywords || []).some((kw) => /ブルーム/.test(kw.subtype || '') && recoverRe.test(kw.text || '')));
     const otherReady = engine._stageHolomems(p).some((h) => h !== srcH && !h.rested
       && (h.stack[0].arts || []).some((a) => canPayCheersPerf(engine, h.cheers, a.cost, h, idx)));
-    const strandedPenalty = (!hasSurplus && !srcDoomed && !hasArchiveRecover && !otherReady && costCount >= 3 && (p.hand?.length || 0) >= 3) ? 14 : 0;
+    const strandedPenalty = (!hasSurplus && !srcDoomed && !hasArchiveRecover && !otherReady && costCount >= 3 && (cdEmpty || (p.hand?.length || 0) >= 3))
+      ? (cdEmpty ? 40 : 14)
+      : 0;
     const cheerOpportunityCost = (hasSurplus || srcDoomed)
       ? 0
       : Math.max(4, costCount * (hasArchiveRecover ? 6 : 10) - (inActiveArt ? 4 : 0)) + strandedPenalty;

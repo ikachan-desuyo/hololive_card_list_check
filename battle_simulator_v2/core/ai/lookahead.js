@@ -196,8 +196,10 @@ function pickBestEntry(entries, useWinProb = true) {
       if (e.opt?.kind === 'collab') {
         const margin = (Number.isFinite(e.prior) && e.prior < 0)
           ? COLLAB_SAFETY_MARGIN
-          : (Number.isFinite(e.prior) && e.prior >= 20 ? 0 : PASS_SAFETY_MARGIN);
-        if (e.winProb <= passEntry.winProb + margin) return false;
+          : (Number.isFinite(e.prior) && e.prior >= 35
+            ? -WIN_PROB_TIE_EPS
+            : (Number.isFinite(e.prior) && e.prior >= 20 ? 0 : PASS_SAFETY_MARGIN));
+        if (margin > 0 ? e.winProb <= passEntry.winProb + margin : e.winProb < passEntry.winProb + margin) return false;
       } else if ((e.opt?.kind === 'baton' || e.opt?.kind === 'oshiSkill') && Number.isFinite(e.prior) && e.prior >= 20) {
         // 高評価の攻めバトン／キーサーチ推しスキルは微差勝率のpassに潰されないようにする
         if (e.winProb < passEntry.winProb) return false;
@@ -214,7 +216,7 @@ function pickBestEntry(entries, useWinProb = true) {
   let best = null;
   let bestKey = -Infinity;
   for (const e of tied) {
-    const priorTie = Math.tanh((Number.isFinite(e.prior) ? e.prior : 0) / 120) * 0.002;
+    const priorTie = Math.tanh((Number.isFinite(e.prior) ? e.prior : 0) / 80) * 0.006;
     const key = e.winProb + priorTie;
     if (!best || key > bestKey || (key === bestKey && e.score > best.score)) {
       best = e;
@@ -624,7 +626,6 @@ export class LookaheadAI {
 
     const evaluateRootInWorld = (baseWorld, wIdx, optId) => {
       const simSeed = hashInts(decisionSeed, wIdx, 0xc2b2ae35);
-      const rolloutSeed = hashInts(decisionSeed, wIdx, 0x85ebca6b);
 
       const probe = baseWorld.clone();
       probe.rng = createRng(simSeed);
@@ -644,7 +645,7 @@ export class LookaheadAI {
           initialTransitions: st.transitions,
           prevTurnPlayer: st.prevTP,
           maxRolloutMoves: rolloutMoveCap,
-          rng: wIdx > 0 ? createRng(rolloutSeed) : null,
+          rng: null,
           winProbScale: this.winProbScale,
           evalOpts,
         });
@@ -662,7 +663,7 @@ export class LookaheadAI {
           initialTransitions: st.transitions,
           prevTurnPlayer: st.prevTP,
           maxRolloutMoves: rolloutMoveCap,
-          rng: wIdx > 0 ? createRng(rolloutSeed) : null,
+          rng: null,
           winProbScale: this.winProbScale,
           evalOpts,
         });
@@ -688,7 +689,7 @@ export class LookaheadAI {
           initialTransitions: subTrans,
           prevTurnPlayer: subPrevTP,
           maxRolloutMoves: rolloutMoveCap,
-          rng: wIdx > 0 ? createRng(rolloutSeed) : null,
+          rng: null,
           winProbScale: this.winProbScale,
           evalOpts,
         });
@@ -757,10 +758,14 @@ export class LookaheadAI {
     if (entries.length === 0) return this.fallback.choose(engine);
 
     if (this.noiseTemperature > 0 && this.useWinProb) {
-      const maxWP = Math.max(...entries.map((e) => e.winProb));
+      const passEntry = entries.find((e) => e.opt?.kind === 'pass' || e.id === 'pass');
+      const hasBetter = passEntry && entries.some((e) => e !== passEntry
+        && Number.isFinite(e.prior) && e.prior >= 40 && e.winProb >= passEntry.winProb);
+      const noisePool = hasBetter ? entries.filter((e) => e !== passEntry) : entries;
+      const maxWP = Math.max(...noisePool.map((e) => e.winProb));
       if (Number.isFinite(maxWP)) {
         const noiseRng = createRng(hashInts(decisionSeed, 0x27d4eb2d));
-        const picked = softmaxSelectWinProb(entries, maxWP, this.noiseTemperature, noiseRng);
+        const picked = softmaxSelectWinProb(noisePool, maxWP, this.noiseTemperature, noiseRng);
         if (picked != null) return picked;
       }
     }
@@ -883,7 +888,7 @@ export class LookaheadAI {
         const res = runRollout(sim, this.playerIdx, st.id, {
           turns: effTurns,
           maxRolloutMoves: this.maxRolloutMoves,
-          rng: useStochasticRollout ? createRng(rolloutSeedBase) : null,
+          rng: (!this.determinize && useStochasticRollout) ? createRng(rolloutSeedBase) : null,
           winProbScale: this.winProbScale,
           evalOpts,
         });
@@ -935,10 +940,14 @@ export class LookaheadAI {
     if (entries.length === 0) return this.fallback.choose(engine);
 
     if (this.noiseTemperature > 0 && this.useWinProb) {
-      const maxWP = Math.max(...entries.map((e) => e.winProb));
+      const passEntry = entries.find((e) => e.opt?.kind === 'pass' || e.id === 'pass');
+      const hasBetter = passEntry && entries.some((e) => e !== passEntry
+        && Number.isFinite(e.prior) && e.prior >= 40 && e.winProb >= passEntry.winProb);
+      const noisePool = hasBetter ? entries.filter((e) => e !== passEntry) : entries;
+      const maxWP = Math.max(...noisePool.map((e) => e.winProb));
       if (Number.isFinite(maxWP)) {
         const noiseRng = createRng(hashInts(decisionSeed, 0x27d4eb2d));
-        const picked = softmaxSelectWinProb(entries, maxWP, this.noiseTemperature, noiseRng);
+        const picked = softmaxSelectWinProb(noisePool, maxWP, this.noiseTemperature, noiseRng);
         if (picked != null) return picked;
       }
     }
