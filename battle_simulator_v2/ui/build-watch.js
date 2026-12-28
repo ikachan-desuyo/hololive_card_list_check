@@ -15,6 +15,7 @@ export const CORE_WATCH_FILES = [
   'ui/pointer-dnd.js', 'ui/inspector.js', 'ui/fx-overlay.js',
   'core/engine.js', 'core/cards.js', 'core/constants.js', 'core/rng.js',
   'core/zones.js', 'core/deck-rules.js', 'core/knowledge.js',
+  'core/ai/generative.js',
   'core/rules/setup.js', 'core/rules/turns.js', 'core/rules/actions.js',
   'core/rules/performance.js', 'core/rules/check-timing.js', 'core/rules/costs.js',
   'core/effects/context.js', 'core/effects/registry.js', 'core/effects/text-compiler.js',

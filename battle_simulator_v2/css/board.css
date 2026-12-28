@@ -186,6 +186,14 @@ button, input, select, textarea {
   #setup-screen .setup-image-import-btn { flex: 1 1 100%; }
 }
 .setup-section-label { margin-top: 12px; }
+#setup-generative {
+  margin-top: 12px;
+  padding: 8px 10px;
+  border: 1px solid #44488a;
+  border-radius: 6px;
+}
+#setup-generative summary { cursor: pointer; color: #b8c2ea; }
+#generative-ai-status, #result-generative-ai { white-space: pre-line; overflow-wrap: anywhere; }
 #setup-screen label { display: block; margin: 8px 0 4px; color: #b8c2ea; font-size: 0.88em; }
 #setup-screen select, #setup-screen input {
   width: 100%;

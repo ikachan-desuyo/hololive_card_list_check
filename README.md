@@ -76,6 +76,9 @@ ES Modules で構築された、公式総合ルール（ver.1.10.1）準拠の�
 - **3D盤面UI & 操作 (`battle_simulator_v2/ui/`)**: CSS 3D Transform による立体盤面（`board.js`）、ポインタドラッグ&ドロップ（`pointer-dnd.js`）、カードインスペクタ（`inspector.js`）、演出オーバーレイ（`fx-overlay.js`）、リプレイ管理（`replays.js`）、オンラインUI（`online-ui.js`）、「↩ 1手戻す」、難易度選択UI
 - **全1,529種100%カバレッジ（3層効果システム）**: 手書き効果定義（`cards/*.js` **1,230種**・`cards/index.js` 全登録）＋定型テキストを自動解釈するテキストコンパイラ（`core/effects/text-compiler.js` **63種**）＋ネイティブ処理（エクストラ能力のみ **47種**・純バニラ **189種**）＝ **未実装 0種**
 - **CPU / AI (`core/ai/`)**: 公開観測からの相手デッキ予測（`belief.js`）＋完全フェア不完全情報決定化（`determinize.js`）＋勝率予測モンテカルロ先読み（`lookahead.js`: Sequential Halving・CRN）を搭載。**難易度4段階（`easy` / `normal` / `hard` / `master`）**、主役ライン・必要エール色自動導出（`gameplan.js`）、テーマ別デッキプロファイル21種（`deck-profiles.js`）に対応（ソロ専用）
+- **生成AI同士の対戦検証**。デッキ選択画面の「生成AI連携（対戦検証用）」に Chat Completions 互換APIの完全なURL、必要に応じてAPIキー、両プレイヤーのモデルIDを入力して開始します。同じ接続先のモデルを左右で指定できます。APIからブラウザーの接続元を許可してください。ローカルAPIにも対応しています。生成AI連携は任意で、モデルIDを入力しなければ従来どおり「CPU（自動操作するプレイヤー）」の設定で対戦します。
+
+  タイムアウトや不正な応答で既存CPUに切り替わった場合は、勝敗画面と保存リプレイに記録します。リプレイにはモデルIDと判断回数が入り、APIキーやURLは入りません。生成AIの応答は変わり得るため、同じ試合を見直すときは操作順が入ったリプレイを使ってください。
 - **オンライン対戦・観戦（β）(`battle_simulator_v2/online/`)**: Firebase Realtime Database を中継ハブとして手順ID列を同期するフレンド1対1対戦および観戦機能（P2視点自動切替・途中入室追従対応。詳細は `battle_simulator_v2/online/README.md` 参照）
 
 ---

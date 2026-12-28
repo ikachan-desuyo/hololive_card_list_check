@@ -36,7 +36,7 @@
             </div>
             <div id="deck-preview-p2" class="deck-preview" aria-live="polite"></div>
           </div>
-          <label for="seed-input">シード値（空欄でランダム / 同じ値で同じ展開を再現）</label>
+          <label for="seed-input">シード値（空欄でランダム / シャッフルなどの乱数を再現）</label>
           <input id="seed-input" type="number" placeholder="例: 42">
           <div class="settings-label setup-section-label">CPU（自動操作するプレイヤー）</div>
           <div class="settings-row" id="setup-ai-buttons">
@@ -53,6 +53,19 @@
             </div>
             <div class="settings-note" id="setup-difficulty-note"></div>
           </div>
+          <details id="setup-generative">
+            <summary>生成AI連携（対戦検証用）</summary>
+            <label for="generative-endpoint">Chat Completions互換APIのURL</label>
+            <input id="generative-endpoint" type="url" placeholder="例: http://localhost:11434/v1/chat/completions" autocomplete="off" spellcheck="false">
+            <label for="generative-key">APIキー（接続先が要求する場合）</label>
+            <input id="generative-key" type="password" autocomplete="off">
+            <label for="generative-model-0">プレイヤー1のモデルID</label>
+            <input id="generative-model-0" type="text" autocomplete="off" spellcheck="false" maxlength="200">
+            <label for="generative-model-1">プレイヤー2のモデルID</label>
+            <input id="generative-model-1" type="text" autocomplete="off" spellcheck="false" maxlength="200">
+            <p class="settings-note">モデルを入力した側が生成AIになります。両方に入力すると生成AI同士で対戦し、空欄の側には上のCPU設定が適用されます。</p>
+            <p class="settings-note">操作側の手札・公開盤面・選択肢を指定先へ送ります。キーは保存しません。通信に失敗した側は残りの対戦を既存CPUで進めます。</p>
+          </details>
           <button id="start-button">ゲーム開始</button>
           <div id="setup-error"></div>
         </div>
@@ -183,7 +196,7 @@
         </div>
         <div class="settings-section">
           <div class="settings-note" id="seed-display"></div>
-          <div class="settings-note">（同じシード値とデッキで同じ展開を再現できます）</div>
+          <div class="settings-note">（同じシード値・デッキ・操作順で対戦を再現できます）</div>
         </div>
       </div>
 
@@ -195,6 +208,7 @@
       <div id="side-panel">
         <div id="panel-sheet-handle" class="mobile-only">▼ 閉じる</div>
         <div id="status"></div>
+        <div id="generative-ai-status" class="settings-note" role="status" hidden></div>
         <div id="actions"></div>
         <div id="log"></div>
       </div>
@@ -288,6 +302,7 @@
 
       <div id="result-overlay">
         <div id="result-message"></div>
+        <div id="result-generative-ai" class="settings-note" hidden></div>
         <div id="result-buttons">
           <button id="save-replay-button">💾 リプレイを保存</button>
           <button id="view-board-button">盤面を確認</button>

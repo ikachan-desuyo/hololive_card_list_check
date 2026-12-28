@@ -21,6 +21,7 @@ import { CardLibrary } from '../core/cards.js';
 import { Engine, cloneGameDeck } from '../core/engine.js';
 import { EffectRegistry } from '../core/effects/registry.js';
 import { HeuristicAI } from '../core/ai/heuristic.js';
+import { GenerativeAI, validateGenerativeEndpoint } from '../core/ai/generative.js';
 import { AI_DIFFICULTIES, createAIForDifficulty } from '../core/ai/lookahead.js';
 import { scoreOptions, bestOptionId } from '../core/ai/score.js';
 import { STEP_NAMES } from '../core/constants.js';
@@ -318,7 +319,15 @@ async function initSetupScreen() {
       });
     });
   }
-  document.getElementById('start-button').addEventListener('click', () => startGame());
+  const startBtn = document.getElementById('start-button');
+  startBtn.addEventListener('click', async () => {
+    startBtn.disabled = true;
+    try {
+      await startGame({ useGenerative: true });
+    } finally {
+      startBtn.disabled = false;
+    }
+  });
 
   // デッキ選択画面のCPU設定（設定パネルと同じ settings.aiPlayers を読み書き＝自動的に同期）
   document.getElementById('setup-ai-buttons').addEventListener('click', (e) => {
@@ -351,6 +360,7 @@ async function startGame(opts = {}) {
   const errBox = document.getElementById('setup-error');
   errBox.textContent = '';
   try {
+    const connectedPlayers = opts.useGenerative ? readGenerativePlayers() : [null, null];
     const key1 = opts.key1 != null ? opts.key1 : document.getElementById('deck-p1').value;
     const key2 = opts.key2 != null ? opts.key2 : document.getElementById('deck-p2').value;
     // デッキ構成: 明示マップ(リプレイの自己完結データ)を最優先。無ければデッキ名から解決。
@@ -410,6 +420,7 @@ async function startGame(opts = {}) {
       .map((id) => lib.get(id)?.number)
       .filter(Boolean);
     await registry.preload(numbers, lib);
+    clearDriveTimers();
     engine = new Engine({
       decks: [deck1, deck2],
       seed,
@@ -426,12 +437,15 @@ async function startGame(opts = {}) {
     isReplaying = !!opts.isReplay;
     online.setOnline(!!opts.online);
     aiAgents[0] = aiAgents[1] = null; // 新規対局ごとにAIインスタンスとBeliefキャッシュを初期化
+    generativePlayers = connectedPlayers;
+    updateGenerativeStatus();
     fx.resetForNewGame(); // 対戦開始の先攻/後攻アナウンスを新規対局ごとに出し直す
     renderedLogCount = 0;
     renderedFirstLog = '';
     clearClickSelection();
     closeChooser();
     updateModeUI(); // モード（ソロ/観戦再生/オンライン）に応じて設定UIを出し分ける
+    refreshSettingsUI();
     engine.start();
     updateBoardScale();
     // 詳細ログ用: 各プレイヤーが「人間 / CPU(難易度・探索方式)」のどれかを記録
@@ -623,7 +637,8 @@ function clearDriveTimers() {
   if (aiTimer) { clearTimeout(aiTimer); aiTimer = null; }
   if (pauseTimer) { clearTimeout(pauseTimer); pauseTimer = null; }
   if (diceDelayTimer) { clearTimeout(diceDelayTimer); diceDelayTimer = null; }
-  aiBusy = false;
+  aiJob?.abort();
+  aiJob = null;
 }
 
 /** 1手戻す。押すたびに直前の「自分（人間）の決定」をやり直せる地点へ戻る。 */
@@ -739,6 +754,7 @@ function setupReplayUI() {
     // デッキ名(表示用)＋デッキ構成(自己完結データ)をリプレイに含める＝再生時にドロップダウンに依存しない。
     const a = currentDeckKeys?.[0]; const b = currentDeckKeys?.[1];
     const replay = buildReplayFromEngine(engine, a, b, currentSeed, currentDeckMaps?.[0], currentDeckMaps?.[1]);
+    if (generativePlayers.some(Boolean)) replay.generativeAI = generativeResults();
     const id = saveReplayToCache(replay);
     btn.textContent = id ? '✅ 保存しました' : '⚠ 保存失敗';
     setTimeout(() => { btn.textContent = '💾 リプレイを保存'; }, 1800);
@@ -2139,12 +2155,13 @@ const DIFFICULTY_DESCRIPTIONS = {
 };
 
 const aiAgents = [null, null];
+let generativePlayers = [null, null];
 let aiOverride = null; // URLパラメータによる一時上書き（保存しない）
 let difficultyOverride = null; // ?difficulty=easy|normal|hard|master による一時上書き（保存しない）
 let lookaheadOverride = null; // ?lookahead=0|1|2|3|both で先読みAIを使うプレイヤー（後方互換・実験用）
 let lookaheadTurnsOverride = null; // ?deep= / ?lookahead=3 による一時上書き（保存しない）
 let aiTimer = null;
-let aiBusy = false; // AI処理中フラグ。apply中の再入render→handleAIが古いpending向けタイマーを予約するのを防ぐ
+let aiJob = null; // 実行中の決定。局面を作り直すときは通信も取り消す
 // CPUの「1手ごと」の進行間隔。設定パネルの速度（stepSpeed）に連動させる＝速い/普通/ゆっくりでCPUの指す速さも変わる。
 // 「手動」はステップ境界だけ手動送りにするモードで、CPUの各決定（配置/ブルーム/攻撃など）はステップ境界ではないため
 // 自動で進む必要がある→0にはせず普通速度にする（CPUが止まらないように）。
@@ -2186,8 +2203,40 @@ function customLookaheadTurns() {
 
 function aiEnabled(idx) {
   if (online.isOnline) return false; // オンラインは常にAI無効（対人戦での不正・自動操作防止）
+  if (generativePlayers[idx]) return true;
   if (aiOverride) return aiOverride[idx];
   return !!(getSettings().aiPlayers || [false, false])[idx];
+}
+
+function readGenerativePlayers() {
+  const models = [0, 1].map((idx) => document.getElementById(`generative-model-${idx}`).value.trim());
+  if (!models.some(Boolean)) return [null, null];
+  const endpoint = validateGenerativeEndpoint(document.getElementById('generative-endpoint').value.trim());
+  const key = document.getElementById('generative-key').value.trim();
+  return models.map((model) => (model ? new GenerativeAI({ endpoint, key, model }) : null));
+}
+
+function generativeResults() {
+  return generativePlayers.map((agent) => agent && ({
+    model: agent.model,
+    decisions: agent.decisions,
+    requests: agent.requests,
+    fallback: agent.failure,
+  }));
+}
+
+function updateGenerativeStatus(waitingIdx = null) {
+  const lines = generativeResults().flatMap((result, idx) => {
+    if (!result) return [];
+    const state = result.fallback ? ` / CPUに切替（${result.fallback}）`
+      : waitingIdx === idx ? ' / 応答待ち' : '';
+    return [`P${idx + 1} 生成AI（${result.model}）: ${result.decisions}判断 / ${result.requests}回呼び出し${state}`];
+  });
+  for (const id of ['generative-ai-status', 'result-generative-ai']) {
+    const el = document.getElementById(id);
+    el.hidden = lines.length === 0;
+    el.textContent = lines.join('\n');
+  }
 }
 
 function lookaheadEnabled(idx) {
@@ -2212,6 +2261,7 @@ function effectiveDisplayTurns() {
 
 function describePlayerMode(idx) {
   if (!aiEnabled(idx)) return '人間';
+  if (generativePlayers[idx]) return `生成AI（${generativePlayers[idx].model}）`;
   const laOn = lookaheadEnabled(idx);
   if (lookaheadOverride && !laOn) return 'CPU(簡易AI)';
   const diff = resolveEffectiveDifficulty(laOn);
@@ -2266,23 +2316,41 @@ function handleAI(s) {
   if (!s.pending || s.phase === 'ended') return;
   const idx = s.pending.player;
   if (!aiEnabled(idx)) return;
-  if (aiTimer || aiBusy) return; // 既に予約済み／処理中なら何もしない（再入で古いタイマーを増やさない）
+  if (aiTimer || aiJob) return;
   const weight = fx.consumeEventWeight();
   const pendingRef = s.pending;
-  aiTimer = setTimeout(() => {
+  const game = engine;
+  aiTimer = setTimeout(async () => {
     aiTimer = null;
-    if (!engine || engine.state.pending !== pendingRef) {
+    if (engine !== game || game.state.pending !== pendingRef) {
       // pending が既に進んでいた場合でも、現局面でAIを再起動して停止を防ぐ（タイマー空振りで止まらないように）
       if (engine && engine.state.pending && engine.state.phase !== 'ended') handleAI(engine.state);
       return;
     }
-    aiBusy = true; // この間の apply→render→handleAI 再入はタイマーを予約しない（古いpending向けタイマーを作らない）
+    const job = new AbortController();
+    aiJob = job;
     try {
       const wasChooseFirst = pendingRef.type === 'chooseFirstPlayer';
       const chooserIdx = pendingRef.player;
-      const id = getAgent(idx).choose(engine);
+      const agent = generativePlayers[idx];
+      let choice;
+      if (agent && !agent.failure) {
+        const response = agent.choose(game, job.signal);
+        updateGenerativeStatus(pendingRef.multiSelect || pendingRef.options.length > 1 ? idx : null);
+        try {
+          choice = await response;
+        } catch (e) {
+          if (job.signal.aborted || game !== engine || game.state.pending !== pendingRef) return;
+          agent.failure = e.message;
+          game.log(`生成AI P${idx + 1}: ${agent.failure}。既存CPUに切り替えました。`);
+        }
+        if (job.signal.aborted || game !== engine || game.state.pending !== pendingRef
+          || game.state.phase === 'ended' || online.isOnline || isReplaying) return;
+      }
+      const id = choice ? choice.id : getAgent(idx).choose(game);
       if (id != null) {
-        engine.apply(id);
+        game.apply(id);
+        if (choice?.generated) agent.decisions++;
         if (wasChooseFirst && engine.state.firstPlayer != null && engine.state.players[chooserIdx]) {
           const pickedRole = engine.state.firstPlayer === chooserIdx ? '先攻' : '後攻';
           const pName = engine.state.players[chooserIdx].name;
@@ -2293,6 +2361,8 @@ function handleAI(s) {
       let guard = 0;
       while (engine.state.pending?.type === 'effectChoice' && engine.state.pending.multiSelect
         && aiEnabled(engine.state.pending.player) && guard++ < 60) {
+        const nextAgent = generativePlayers[engine.state.pending.player];
+        if (nextAgent && !nextAgent.failure) break;
         const nid = getAgent(engine.state.pending.player).choose(engine);
         if (nid == null) break;
         engine.apply(nid);
@@ -2300,10 +2370,12 @@ function handleAI(s) {
     } catch (e) {
       console.error('AIの手の適用に失敗:', e);
     } finally {
-      aiBusy = false;
+      if (aiJob === job) {
+        aiJob = null;
+        if (generativePlayers.some(Boolean)) updateGenerativeStatus();
+        if (engine) handleAI(engine.state);
+      }
     }
-    // 最終局面でAIの手番が続くなら、ここで次の1手を予約する（再入renderには予約させない）
-    if (engine && engine.state.pending && engine.state.phase !== 'ended') handleAI(engine.state);
   }, aiDelayMs(weight));
 }
 
@@ -2384,7 +2456,7 @@ function setupSettingsPanel() {
   // AI適用（CPUが操作するプレイヤーの切り替え）
   document.getElementById('ai-buttons').addEventListener('click', (e) => {
     const idx = e.target.dataset?.ai;
-    if (idx == null) return;
+    if (idx == null || generativePlayers[Number(idx)]) return;
     const current = getSettings().aiPlayers || [false, false];
     current[Number(idx)] = !current[Number(idx)];
     aiOverride = null; // 手動変更したらURL上書きは解除
@@ -2403,7 +2475,11 @@ function setupSettingsPanel() {
     });
     if (!ok || !engine) return;
     if (online.isOnline) online.concede(); // オンラインは手ログ経由で全員に同期
-    else engine.concede(idx);
+    else {
+      clearDriveTimers();
+      engine.concede(idx);
+      updateGenerativeStatus();
+    }
     document.getElementById('settings-panel').classList.remove('open');
   };
   document.getElementById('concede-p1-button').addEventListener('click', () => doConcede(0));
@@ -2449,6 +2525,11 @@ function refreshSettingsUI() {
   // 設定パネルとデッキ選択画面、両方のCPUトグルを同期表示する
   for (const btn of document.querySelectorAll('#ai-buttons button, #setup-ai-buttons button')) {
     btn.classList.toggle('active', aiEnabled(Number(btn.dataset.ai)));
+    if (btn.parentElement.id === 'ai-buttons') {
+      const connected = !!generativePlayers[Number(btn.dataset.ai)];
+      btn.disabled = connected;
+      btn.title = connected ? '対戦前に選択した生成AI' : '';
+    }
   }
   // 設定パネルとデッキ選択画面、両方の難易度セレクタを同期表示する
   const diff = aiDifficulty();
