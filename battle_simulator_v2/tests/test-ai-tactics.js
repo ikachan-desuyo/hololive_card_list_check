@@ -20,6 +20,7 @@ import {
   analyzeCheerDeckRampSpTiming,
 } from '../core/ai/evaluate.js';
 import { buildBeliefForViewer } from '../core/ai/determinize.js';
+import { gamePlanOf } from '../core/ai/gameplan.js';
 import {
   scoreOptions,
   scorePlaceDebut,
@@ -3208,6 +3209,7 @@ export async function runAiTacticsTests() {
       assert(scOver.yes < 0, `オーバーキル時の5エール破棄は見送るべき (yes=${scOver.yes})`);
 
       const eOptKo = makeMainEngine(lib, regMoona, moonaMap, gozaruMap, { firstPlayer: 0, turn: 9, p0TurnCount: 5, p1TurnCount: 4 });
+      assertEq(gamePlanOf(eOptKo, 0).profile?.key, 'moona-id1', 'ムーナ単を構成から判別');
       eOptKo.state.players[0].center = mh(eOptKo, 0, ['hBP09-059']);
       eOptKo.state.players[0].collab = mh(eOptKo, 0, ['hBP09-062', 'hBP09-060', 'hBP09-059'], { cheers: ['hY04-001', 'hY04-001', 'hY04-001', 'hY04-001', 'hY04-001'] });
       eOptKo.state.players[1].center = mh(eOptKo, 1, ['hBP06-027', 'hBP06-026', 'hBP01-048'], { cheers: ['hY02-001', 'hY02-001'] }); // HP210, base 120 -> +100=220 KO
@@ -3224,6 +3226,37 @@ export async function runAiTacticsTests() {
         options: [{ id: 'yes', value: true }, { id: 'no', value: false }],
       });
       assert(scKo.yes > 80, `コラボ位置でもKO到達の5エール破棄は実行すべき (yes=${scKo.yes})`);
+      eOptKo.state.step = 'performance';
+      const [m0, m1] = eOptKo.state.players;
+      m0.center = mh(eOptKo, 0, ['hBP08-054', 'hBP09-060', 'hBP09-059'], { cheers: Array(3).fill('hY04-001') });
+      m0.back = Array.from({ length: 3 }, () => mh(eOptKo, 0, ['hBP09-059']));
+      m1.collab = mh(eOptKo, 1, ['hBP01-048'], { damage: 85 });
+      const attack = (id, zone, target) => ({ id, kind: 'art', zone, artIndex: 0, target: { zone: target, index: 0 } });
+      const scFinish = scoreOptions(eOptKo, 0, {
+        type: 'performance', player: 0,
+        options: [attack('boostAndGift', 'collab', 'center'), attack('takeCollab', 'center', 'collab')],
+      });
+      assert(scFinish.boostAndGift > scFinish.takeCollab, `青5枚でセンターを取りギフト特殊50で2面を取れる攻撃を優先 (${JSON.stringify(scFinish)})`);
+
+      // 同じダウンを未行動のセンターのアーツ（130）でも取れるなら、青5枚は残す
+      const eKeep = makeMainEngine(lib, regMoona, moonaMap, gozaruMap, { firstPlayer: 0, turn: 9, p0TurnCount: 5, p1TurnCount: 4 });
+      eKeep.state.step = 'performance';
+      eKeep.state.players[0].center = mh(eKeep, 0, ['hBP08-054', 'hBP09-060', 'hBP09-059'], { cheers: Array(3).fill('hY04-001') });
+      eKeep.state.players[0].collab = mh(eKeep, 0, ['hBP09-062', 'hBP09-060', 'hBP09-059'], { cheers: Array(5).fill('hY04-001') });
+      eKeep.state.players[1].center = mh(eKeep, 1, ['hBP06-027', 'hBP06-026', 'hBP01-048'], { cheers: ['hY02-001', 'hY02-001'] }); // HP210
+      installTraps(eKeep, 12, 4, 0);
+      const scKeep = scoreOptions(eKeep, 0, {
+        type: 'effectChoice', player: 0,
+        request: {
+          kind: 'confirm', intent: 'optionalCheerCost', sourceNumber: 'hBP09-062',
+          sourceHolomemUid: eKeep.state.players[0].collab.uid,
+          sourceHolomemPos: { zone: 'collab', index: 0 },
+          cheerCostCount: 5, cheerCostType: 'selfCheer', costReward: { bonusArtDmgFlat: 100, cheerCostColor: '青' },
+          pendingArtDmg: 120, pendingArtTargetPos: { zone: 'center', index: 0 },
+        },
+        options: [{ id: 'yes', value: true }, { id: 'no', value: false }],
+      });
+      assert(scKeep.yes < 0, `別のアーツで同じダウンが取れるなら青5枚の破棄を見送る (yes=${scKeep.yes})`);
 
       // (e) 反応型特殊20推しスキル: エール山0でSP死滅なら発動、また確定KO(180/200)ならSP温存より発動優先
       const eOshi = makeMainEngine(lib, regMoona, moonaMap, gozaruMap, { firstPlayer: 0, turn: 9, p0TurnCount: 5, p1TurnCount: 4 });

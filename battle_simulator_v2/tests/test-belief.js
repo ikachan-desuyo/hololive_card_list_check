@@ -546,6 +546,16 @@ export async function runBeliefTests() {
     });
 
     // ------------------------------------------------------------------
+    // 推し一致を必須にしたデッキは、その推しが見えている対面にだけ混ぜる。
+    await testAsync('ムーナ単の事後分布は公開された推しに一致する対面だけに適用する', async () => {
+      const observedOppCards = { 'hBP09-059': 2, 'hBP09-060': 1, 'hBP09-061': 1 };
+      const moona = new BeliefState(lib, { oshi: 'hBP06-006', observedOppCards });
+      assertEq(moona.getProfilePosterior()[0].key, 'moona-id1', 'ムーナ推しではムーナ単を推定');
+      const mixed = new BeliefState(lib, { oshi: 'hBP08-005', observedOppCards });
+      assert(!mixed.getProfilePosterior().some((p) => p.key === 'moona-id1'), '別の推しではムーナ単を候補から外す');
+    });
+
+    // ------------------------------------------------------------------
     // 3. エール色推定（単色・推し不一致・2色・無色有無）
     // ------------------------------------------------------------------
     await testAsync('3-1. エール色推定: 単色・推し不一致単色・2色デッキの色分布と無色エール扱い', async (detail) => {

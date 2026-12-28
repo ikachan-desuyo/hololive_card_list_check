@@ -640,6 +640,12 @@ function cheerThresholdStepInfo(engine, h, cheersBefore, cheersAfter, idx, allAr
   return { advanced, bonus, justReached };
 }
 
+/** Artの支払いに必要な追加エール。ベンチから出る次の攻撃役や任意コスト後の比較に使う。 */
+function attackCheerGap(engine, idx, holomem, cheers = holomem.cheers) {
+  return Math.min(Infinity, ...(holomem.stack[0].arts || []).map((art) =>
+    unmetCostFor(engine, cheers, art.cost, holomem, idx)));
+}
+
 /** 手札Debutの place 優先スコア（高HP・有効コラボ効果持ち・人数閾値達成を先に出す） */
 export function scorePlaceDebut(engine, idx, card) {
   const p = engine.state.players[idx];
@@ -1346,6 +1352,11 @@ export function scoreOptions(engine, idx, pending = engine.state.pending) {
         // デッキプロファイルのセンター優先名（持続アタッカー/推しステージスキルの発動条件。
         // FUWAMOCO=モココ・ルイ系=鷹嶺ルイ等）。別名（としても扱う）にも一致させる
         if (h) {
+          if (!h.rested && gamePlanOf(engine, idx).profile?.developmentTag) {
+            const artDamage = bestPayableEffDmg(engine, h, idx);
+            const oneNextCheer = p.cheerDeck.length > 0 && attackCheerGap(engine, idx, h) === 1;
+            v += artDamage > 0 ? Math.min(36, artDamage * 0.24) : (oneNextCheer ? 8 : 0);
+          }
           const prefer = gamePlanOf(engine, idx).profile?.centerPreferNames;
           const names = [h.stack[0].name, ...(h.stack[0].nameAliases || [])];
           if (prefer?.some((n) => names.includes(n))) v += 60;
@@ -1772,6 +1783,7 @@ function scoreMainActions(engine, idx, pending, out) {
   const oppThreat = incomingDamageToCenter(engine, opp, oppIdx, myCenter,
     { extraCheers: oppExtra, includeBackAttackers: true, includeHigherForms: false });
   const underLethal = !!myCenter && oppThreat > 0 && oppThreat >= myCenterRemain;
+  const profile = gamePlanOf(engine, idx).profile;
 
   for (const opt of pending.options) {
     let score = 0;
@@ -1819,10 +1831,33 @@ function scoreMainActions(engine, idx, pending, out) {
           ? engine._isFirstTurnGoingFirst(idx)
           : (engine.state.firstPlayer != null && idx === engine.state.firstPlayer && engine.state.turn === 1)) && !p.forcePerformanceStep;
         const bloomKwText = (newCard.keywords || []).filter((k) => /ブルーム/.test(k.subtype || '')).map((k) => k.text || '').join(' ');
-        const bloomRampsSelf = bloomCanUse && effVal > 0 && /エールデッキの上から/.test(bloomKwText);
+        const bloomRampsSelf = bloomCanUse && effVal > 0 && (/エールデッキの上から/.test(bloomKwText)
+          || (profile?.developmentTag && p.cheerDeck.length > 0 && /エールデッキ[^。]*エール[^。]*送/.test(bloomKwText)));
         const savesFromLethal = underLethal && h === myCenter && ((newCard.hp || 0) - h.damage > oppThreat);
         const oldRank = BLOOM_LEVEL_RANK[top.bloomLevel] ?? 0;
         const newRank = BLOOM_LEVEL_RANK[newCard.bloomLevel] ?? 0;
+        if (newRank === 2 && canAttackNow && !isFirstTurnGoingFirstBloom && opp.center && profile?.developmentTag) {
+          const target = opp.center;
+          const remain = engine.effectiveHp(target) - target.damage;
+          const targetColor = target.stack[0].color;
+          const reachesDown = (form, allowCost) => {
+            h.stack[0] = form;
+            try {
+              return (form.arts || []).some((art) => {
+                const dmg = artTotalPotentialDmg(engine, h, art, h.cheers, idx, target.stack[0], target);
+                if (dmg <= 0) return false;
+                const base = engine._artEffectiveDamage(h, art, idx, targetColor, target);
+                return dmg >= remain || (allowCost && optionalArtDownDamage(engine, idx, h, art, base, remain) >= remain);
+              });
+            } finally {
+              h.stack[0] = top;
+            }
+          };
+          if (!reachesDown(top, true)) {
+            if (reachesDown(newCard, false)) score += 24;
+            else if (reachesDown(newCard, true)) score += 16;
+          }
+        }
         if (canAttackNow && !isFirstTurnGoingFirstBloom && oldBestEff > 0 && newBestEff === 0 && !savesFromLethal && !bloomRampsSelf && effVal < 40) {
           // 同レベル／下位レベルで攻撃不能へ転落する自爆Bloomは上位進化(1st→2nd＋SP加速等)よりさらに強く抑止して確実に枝刈り
           score -= newRank <= oldRank ? (70 + Math.min(30, Math.round(oldBestEff * 0.4))) : 55;
@@ -1854,6 +1889,12 @@ function scoreMainActions(engine, idx, pending, out) {
         // ゲームプラン一致ボーナス: 主役ラインのBloom（勝ち筋の完成）を「他の同格Bloomより」優先する。
         // あくまで正の価値があるBloom同士の順位付けであり、利益ゼロ/負のBloomを実行させる加点にはしない。
         if (score > 0) score += planLineBonus(engine, idx, newCard, 10, 6);
+        if (score > 0 && newRank === 1 && oldRank === 0 && p.turnCount <= 3
+          && profile?.developmentTag && top.tags?.includes(profile.developmentTag)) {
+          const hasNextBloom = p.hand.some((c) => c.bloomLevel === '2nd' && engine._nameIs(newCard, c.name));
+          if (hasNextBloom && bloomRampsSelf) score += 20;
+          if (!hasNextBloom && /手札に加える/.test(bloomKwText)) score += 20;
+        }
         if (h.damage > 0 && hpGain > 0) score += 10;
         if (underLethal && h === myCenter) {
           const newRemain = (newCard.hp || 0) - h.damage;
@@ -2061,6 +2102,19 @@ function scoreMainActions(engine, idx, pending, out) {
         }
 
         score = ret - risk;
+
+        // センターまで危険な時に、追加のコラボが相手の2面ダウンの窓を開くか。
+        if (underLethal && oneShotRisk >= 0.72 && profile?.developmentTag) {
+          const reply = evaluateIncomingThreat(engine, opp, oppIdx, { ...p, collab: h, back: p.back.filter((b) => b !== h) },
+            { extraCheers: oppBasicExtra, includeBackAttackers: true, includeHigherForms: false });
+          const currentLoss = expectedLifeLossOf(myCenter, engine, idx);
+          const secondLoss = reply.maxLifeLoss > Math.max(currentLoss, lifeLoss);
+          if (secondLoss && !canLethalThisTurnWithCard(engine, idx, p, opp, h, top, 'collab')) {
+            const centerLifeRisk = engine.registry.get(opp.oshi?.number)?.ai?.emptyCheerDeckCenterLifeRisk;
+            const extraLife = opp.cheerDeck.length === 0 ? (centerLifeRisk || 0) : 0;
+            if (reply.maxLifeLoss + extraLife >= p.life.length) score -= 40;
+          }
+        }
 
         // Buzzホロメンの終盤低ライフ＆相手公開打点連動リスク制御（バックBuzzの不要なコラボ晒しを抑制）
         score += buzzRiskDelta(engine, idx, p, opp, h, top, 'collab', { oldLossOverride: 1 });
@@ -2400,6 +2454,24 @@ function scoreMainActions(engine, idx, pending, out) {
       for (const so of cdEmptySupOpts) {
         const sc = p.hand[so.handIndex];
         const lifeCut = /相手のライフ-1/.test(sc.supportText || '') && !!opp?.center;
+        if (lifeCut && profile?.developmentTag) {
+          const target = opp.center;
+          const remain = engine.effectiveHp(target) - target.damage;
+          const fronts = [p.center, p.collab].filter((h) => h && !h.rested);
+          const reach = fronts.reduce((sum, h) => sum + Math.max(0, ...(h.stack[0].arts || []).map((art) => {
+            const dmg = artTotalPotentialDmg(engine, h, art, h.cheers, idx, target.stack[0], target);
+            return dmg > 0 ? optionalArtDownDamage(engine, idx, h, art, dmg, remain) : 0;
+          })), 0);
+          const handHasDepth = ['1st', '2nd'].every((level) =>
+            p.hand.some((c) => c.bloomLevel === level && c.tags?.includes(profile.developmentTag)));
+          if (reach < remain && handHasDepth && engine._stageCount(p) >= 3) {
+            // そのターンの追加ライフに届くまで、手札最後の1枚を温存。
+            if (!p.hand.some((c) => c !== sc && c.number === sc.number)) {
+              out[so.id] = -6;
+              continue;
+            }
+          }
+        }
         out[so.id] = Math.max(out[so.id] ?? 0, 50) + (lifeCut ? 45 : 22);
       }
     } else {
@@ -3402,11 +3474,14 @@ function parseArtSpecialDamage(engine, idx, h, art, opp) {
 
 /** アーツ付随特殊ダメージの追加スコア（同一対象Exact KO・別対象追加KO・2面同時KO・リーサル到達） */
 function estimateArtSpecialDamageBonus(engine, idx, h, art, opp, mainTargetObj, mainDmg, mainRemain, teamReach) {
-  const spec = parseArtSpecialDamage(engine, idx, h, art, opp);
+  const mainAlreadyKO = mainDmg >= mainRemain;
+  const downDamage = mainAlreadyKO && resolveHint(engine.registry.get(h.stack[0].number)?.ai?.onArtDownSpecialDamage,
+    { engine, idx });
+  const spec = downDamage > 0 ? { mode: 'any', amount: downDamage }
+    : parseArtSpecialDamage(engine, idx, h, art, opp);
   if (!spec || spec.amount <= 0) return 0;
 
   const mainKey = `${mainTargetObj.zone}:${mainTargetObj.index ?? 0}`;
-  const mainAlreadyKO = mainDmg >= mainRemain;
   const srcCard = h.stack[0];
 
   const evalSingleTarget = (te, extraKOBase) => {
@@ -3482,9 +3557,28 @@ function estimateArtSpecialDamageBonus(engine, idx, h, art, opp, mainTargetObj, 
   let best = 0;
   for (const te of candidates) {
     const r = evalSingleTarget(te, mainAlreadyKO);
-    if (r.score > best) best = r.score;
+    if (r.didKO && downDamage > 0) {
+      const primary = engine._targetHolomem(opp, mainTargetObj);
+      const extraLife = mainTargetObj.zone === 'center' && hasActiveCenterLifeBonus(engine, idx, h) ? 1 : 0;
+      const life = r.lifeLoss + expectedLifeLossOf(primary, engine, 1 - idx) + extraLife;
+      if (opp.life.length > 0 && life >= opp.life.length) r.score += 80;
+    }
+    best = Math.max(best, r.score);
   }
   return best;
+}
+
+/** アーツ選択時にも、人数依存の任意加算で届くダウンを候補に入れる。 */
+function optionalArtDownDamage(engine, idx, h, art, dmg, remain) {
+  if (dmg >= remain) return dmg;
+  for (const cost of parseArtCheerThresholds(art)) {
+    if (cost.kind !== 'discard' || !cost.perTagName || !meetsThresholdOshi(engine, idx, cost)) continue;
+    if (countMatchingCheersForThr(engine, h, idx, cost) < cost.minCount) continue;
+    const stage = engine._stageHolomems(engine.state.players[idx]);
+    const bonus = stage.filter((member) => member.stack[0].tags?.includes(cost.perTagName)).length * cost.perTagBonus;
+    if (dmg + bonus >= remain) return dmg + bonus;
+  }
+  return dmg;
 }
 
 /** アーツテキストから再行動付与仕様（同アーツ再アーツ / 別アーツ再アーツ）を汎用抽出 */
@@ -3667,6 +3761,9 @@ function scorePerformance(engine, idx, pending, out) {
       effDmgWithMirror += previewSpecialDamage(engine, idx, h, false, h.stack[0], te, (target.damage || 0) + dmg);
     }
     const remain = engine.effectiveHp(target) - target.damage;
+    const boostedDamage = optionalArtDownDamage(engine, idx, h, art, dmg, remain);
+    const needsCost = boostedDamage > dmg;
+    effDmgWithMirror = Math.max(effDmgWithMirror, boostedDamage);
     // 脅威の即時性: コラボは次の相手ターンにお休み（バックへ移動）＝次ターンは攻撃できない＝即時脅威が低い。
     // センターは毎ターン攻撃してくる持続的脅威。よって「倒せるなら脅威度の高いセンター」を優先して除去する。
     const restsNextTurn = opt.target.zone === 'collab';
@@ -3687,6 +3784,7 @@ function scorePerformance(engine, idx, pending, out) {
         }
       }
       if (lifeLoss > 0 && oppGainsOnDown(engine, target)) score -= 12; // ダウンで相手が得をするなら控えめ
+      if (needsCost && opp.life.length > lifeLoss) score -= 30;
     } else {
       // 倒せない時は「脅威の高い相手（毎ターン殴ってくるセンター）」を優先的に削る（次ターンのKO＝脅威除去に繋げる）。
       score += threat * 0.08 + target.damage * 0.05;
@@ -3694,7 +3792,7 @@ function scorePerformance(engine, idx, pending, out) {
       // この一撃で相手が「自軍の到達火力で次に倒せる残HP」まで落ちるなら、脅威除去の布石として加点（高HPの大型脅威を崩す価値）。
       if (remain - effDmgWithMirror <= teamReach && remain > effDmgWithMirror) score += threat * 0.05;
     }
-    score += estimateArtSpecialDamageBonus(engine, idx, h, art, opp, opt.target, dmg, remain, teamReach);
+    score += estimateArtSpecialDamageBonus(engine, idx, h, art, opp, opt.target, boostedDamage, remain, teamReach);
     score += estimateForcedRetreatLockBonus(engine, p, art, target, opt.target, dmg, remain);
     score += twoFrontOrderBonus(engine, idx, p, opp, opt.zone, h, art, target, opt.target, dmg, remain);
     score += reArtsAndNthOrderBonus(engine, idx, p, opp, opt.zone, h, art, opt, target, opt.target, dmg, remain);
@@ -3730,7 +3828,9 @@ function cardGainValue(engine, idx, card, purpose = 'search') {
       } else {
         // 土台あり＝即戦力。ただし同名のブルーム札を既に手札に持っているなら冗長＝価値↓（足りているものは持ってこない）。
         const dupInHand = p.hand.some((c) => c !== card && c.kind === 'holomen'
-          && (order[c.bloomLevel] ?? 0) >= 1 && sameName(c, card));
+            && (gamePlanOf(engine, idx).profile?.developmentTag
+              ? c.bloomLevel === card.bloomLevel
+              : (order[c.bloomLevel] ?? 0) >= 1) && sameName(c, card));
         if (dupInHand) v *= 0.6;
       }
     }
@@ -4645,16 +4745,36 @@ function scoreOptionalCheerCost(engine, idx, p, opp, req, sourceDef) {
       const rem = Math.max(0, engine.effectiveHp(t) - (t.damage || 0));
       const pDmg = Number(req.pendingArtDmg) || 0;
       const lifeLoss = expectedLifeLoss(engine, t, 1 - idx);
+      const centerBonus = req.pendingArtTargetPos.zone === 'center' && hasActiveCenterLifeBonus(engine, idx, srcH) ? 1 : 0;
+      const nextGap = (() => {
+        if (!srcH || costCount < 5 || hasSurplus) return 0;
+        let paid = 0;
+        const remaining = srcH.cheers.filter((cheer) => {
+          if (paid >= costCount || (cr?.cheerCostColor && !engine._cheerEffectiveColors(srcH, cheer, idx).has(cr.cheerCostColor))) return true;
+          paid++;
+          return false;
+        });
+        const nextAttackers = [p.center, ...p.back].filter((h) => h && !h.rested && !h.faceDown && !(h === srcH && srcDoomed));
+        return Math.min(Infinity, ...nextAttackers.map((h) => attackCheerGap(engine, idx, h, h === srcH ? remaining : h.cheers)));
+      })();
       if (rem > 0 && pDmg >= rem) {
         return -45; // 素点・特攻のみで既に確定KOできるなら重い任意エール破棄を回避（オーバーキル防止）
       }
       if (pDmg < rem && pDmg + bonusArt >= rem) {
-        return 95 + Math.max(0, lifeLoss - 1) * 25 + (opp.life.length <= lifeLoss ? 100 : 0);
+        const finishes = opp.life.length <= lifeLoss + centerBonus;
+        if (!finishes && costCount >= 5 && !srcDoomed && !hasSurplus && engine.state.step === 'performance') {
+          const otherZone = srcH === p.center ? 'collab' : 'center';
+          const followUp = engine._performanceActions().some((o) => o.kind === 'art' && o.zone === otherZone
+            && o.target.zone === req.pendingArtTargetPos.zone && o.target.index === req.pendingArtTargetPos.index
+            && pDmg + o.artMeta.predictedDmg >= rem);
+          if (followUp) return -35;
+        }
+        return 95 + Math.max(0, lifeLoss - 1) * 25 + (finishes ? 100 : 0);
       }
       // 非KOでも重い破棄（>=5枚）は大打点＋次ターンKO圏内化または撤退前のみ許容
       if (costCount >= 5) {
         if (srcDoomed && bonusArt >= 40) return 55;
-        if (bonusArt >= 80 && rem - (pDmg + bonusArt) <= 100) return 28;
+        if (bonusArt >= 80 && rem - (pDmg + bonusArt) <= 100) return nextGap <= 1 ? 28 : 8;
         return -18;
       }
     }

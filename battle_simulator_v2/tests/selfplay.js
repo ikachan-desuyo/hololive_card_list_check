@@ -155,7 +155,10 @@ function runGame(lib, dmA, dmB, registry, seed, turns) {
   for (const key of turnBaton) if (!turnAttacked.has(key)) m.batonNoAtk[Number(key.split('_')[1])]++;
   // 単発で倒せる攻撃があったのに、そのターンKOできなかった（=倒し切りの取りこぼし）
   for (const key of hadKO) if (!turnKO.has(key)) m.missedKO[Number(key.split('_')[1])]++;
-  for (let pl = 0; pl < 2; pl++) m.lifeTaken[pl] = 5 - e.state.players[1 - pl].life.length;
+  for (let pl = 0; pl < 2; pl++) {
+    const opponent = e.state.players[1 - pl];
+    m.lifeTaken[pl] = opponent.initialLife - opponent.life.length;
+  }
 
   // エンジンの公式勝者を使う（0/1/'draw'）。未終了は-2。
   let winner = -2;

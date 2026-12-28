@@ -7,12 +7,16 @@
  *   自分の推しホロメンが〈ムーナ・ホシノヴァ〉なら、このホロメンの青エール5枚をアーカイブできる：
  *   自分のステージの#ID1期生を持つホロメン1人につき、このアーツ+20。
  */
+function countId1(ctx) {
+  return ctx.findHolomems('self', { tag: 'ID1期生' }).length;
+}
+
 export default {
   number: 'hBP09-062',
 
   triggers: {
     *onOpponentDown(ctx) {
-      if (ctx.findHolomems('self', { tag: 'ID1期生' }).length < 5) return;
+      if (countId1(ctx) < 5) return;
       yield* ctx.dealSpecialDamageTo({
         side: 'opp',
         amount: 50,
@@ -33,7 +37,7 @@ export default {
           0,
         );
         if (blueCount < 5) return;
-        const id1Count = ctx.findHolomems('self', { tag: 'ID1期生' }).length;
+        const id1Count = countId1(ctx);
         const ok = yield ctx.confirm(
           `青エール5枚をアーカイブしてアーツ+${id1Count * 20}しますか？`,
           'アーカイブする',
@@ -42,7 +46,7 @@ export default {
             intent: 'optionalCheerCost',
             cheerCostCount: 5,
             cheerCostType: 'selfCheer',
-            costReward: { bonusArtDmgFlat: id1Count * 20 },
+            costReward: { bonusArtDmgFlat: id1Count * 20, cheerCostColor: '青' },
           },
         );
         if (!ok) return;
@@ -62,5 +66,6 @@ export default {
   ai: {
     roleTags: ['removal', 'finisher'],
     synergyWith: { names: ['ムーナ・ホシノヴァ'], tags: ['ID1期生'] },
+    onArtDownSpecialDamage: ({ engine, idx }) => countId1(engine._effectContext(idx)) >= 5 ? 50 : 0,
   },
 };

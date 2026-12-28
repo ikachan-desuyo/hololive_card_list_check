@@ -1,7 +1,12 @@
 /** ムーナ・ホシノヴァ (hBP06-006) 推しホロメン */
 export default {
   number: 'hBP06-006',
-  ai: { roleTags: ['removal', 'ramp'], synergyWith: { tags: ['ID1期生'] } },
+  ai: {
+    roleTags: ['removal', 'ramp'],
+    synergyWith: { tags: ['ID1期生'] },
+    // IDENTIFY -AREA 15- を構えられる公開条件。手札の有無は参照しない。
+    emptyCheerDeckCenterLifeRisk: 1,
+  },
   onSpecialDamageDealtOshiSkill: {
     cost: 1,
     title: '推しスキル「満月の輝き」: 相手のセンター/コラボに特殊ダメージ20を与えますか？',

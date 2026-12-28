@@ -16,6 +16,7 @@
  *   oshi:         推しホロメン番号（いずれか一致で強マッチ）
  *   signature:    シグネチャカード番号（ユニーク一致数 >= signatureMin でマッチ）
  *   signatureMin: マッチに必要な一致数（既定: ceil(len*0.6)）
+ *   requireOshi: 推しの一致を必須にする（推しスキルが成立条件のテーマ向け）
  *   lines:        主役ライン上書き [{ names: [...], colors: [...] }]（gameplan の自動導出を置換）
  *   keyCards:     温存・優先確保するカード番号（ペナルティ戻し/破棄で残す・サーチで優先）
  *   supportHints: { 番号: 値 | ({engine,player,card})=>値 } サポート使用価値の上書き
@@ -172,6 +173,18 @@ export const PROFILES = [
     keyCards: ['hBP08-067', 'hBP08-109'],
     centerPreferNames: ['鷹嶺ルイ'], // 推しステージスキル（手札4枚補充）の発動条件=センターがルイ
     notes: '手札使い切り型。推しステージスキル（センタールイ＋コラボ有→ターン終了時4枚補充）が生命線＝毎ターンコラボ必須',
+  },
+  {
+    key: 'moona-id1',
+    name: 'ムーナ単（#ID1期生・エール加速と追加ライフ）',
+    oshi: ['hBP06-006'],
+    signature: ['hBP09-059', 'hBP09-060', 'hBP09-061', 'hBP09-062', 'hBP06-095'],
+    signatureMin: 3,
+    requireOshi: true,
+    lines: [{ names: ['ムーナ・ホシノヴァ'], colors: ['青'] }],
+    keyCards: ['hBP06-095'],
+    developmentTag: 'ID1期生',
+    notes: '先後で加速・布陣を切り替え、前衛と次のアタッカーを育成。エール山を使い切るターンはAREA 15を構える。',
   },
   {
     key: 'tsuki-rui',
@@ -347,6 +360,7 @@ function _detect(PROFILES, numsSet, oshiNumber) {
   }
   // 2) シグネチャのみ（推し変更した改造デッキ向け）
   for (const pr of PROFILES) {
+    if (pr.requireOshi) continue;
     const sig = pr.signature || [];
     if (!sig.length) continue;
     const need = pr.signatureMin ?? Math.ceil(sig.length * 0.6);

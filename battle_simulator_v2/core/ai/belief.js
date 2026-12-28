@@ -824,8 +824,9 @@ export class BeliefState {
   _computeProfilePosterior(oshiCtx, obsSum) {
     const hypotheses = [];
     let anyOshiMatched = false;
+    const profiles = this.profiles.filter((pr) => !pr.requireOshi || pr.oshi?.includes(oshiCtx.number));
 
-    for (const pr of this.profiles) {
+    for (const pr of profiles) {
       const oshiMatched = Boolean(oshiCtx.number && (pr.oshi || []).includes(oshiCtx.number));
       if (oshiMatched) anyOshiMatched = true;
 
@@ -920,7 +921,7 @@ export class BeliefState {
     if (obsSum.oshiLineContradicted) genericScore += 2.0;
     // 未登録新弾セットのカードが観測されたら generic を優位化
     const knownProfileCards = new Set();
-    for (const pr of this.profiles) {
+    for (const pr of profiles) {
       for (const n of pr.signature || []) knownProfileCards.add(n);
       for (const n of pr.keyCards || []) knownProfileCards.add(n);
     }

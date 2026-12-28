@@ -563,6 +563,30 @@ export async function runHbp09Tests() {
     assert(!e._canAttachSupport(p0.center, shield), '3枚目は不可');
   });
 
+  const { default: moonaOshi } = await import('../cards/hBP06-006.js');
+  reg.register(moonaOshi.number, moonaOshi);
+  test('hBP09-060: 推しの特殊20は特殊10が相手1人に入ったときだけ発動できる (Q752)', () => {
+    for (const withCollab of [false, true]) {
+      const e = makeEngine(reg, { step: 'performance' });
+      const [p0, p1] = e.state.players;
+      p0.oshi = fakeCard({ number: moonaOshi.number, name: 'ムーナ・ホシノヴァ', kind: CardKind.OSHI, life: 5 });
+      p0.holoPower = [fakeCard({ name: 'ホロパワー' })];
+      p0.center = e._createHolomem(realCard('hBP09-060'), 0);
+      p0.center.cheers = [cheer('青', 'q752a'), cheer('青', 'q752b')];
+      if (withCollab) p1.collab = e._createHolomem(fakeCard({ name: '相手コラボ', hp: 130 }), 1);
+      e._queuePerformancePending();
+      e.apply(e.actions().find((a) => a.kind === 'art' && a.target.zone === 'center').id);
+      let offered = false;
+      drivePending(e, (p) => {
+        if (p.request?.oshiSkillKey === 'onSpecialDamageDealtOshiSkill') offered = true;
+        return p.options.find((o) => o.value === false)?.id;
+      });
+      assertEq(offered, !withCollab, '特殊ダメージが当たった人数で発動可否が変わる');
+      assertEq(p1.center.damage, 60, 'センターにアーツ50と特殊10');
+      if (withCollab) assertEq(p1.collab.damage, 10, 'コラボにも特殊10');
+    }
+  });
+
   test('hBP09-062 (ムーナ 2nd): #ID1期生5人以上でダウン時特殊50 (Q771) & 青5枚破棄ボーナス', () => {
     const e = makeEngine(reg, { step: 'performance' });
     const p0 = e.state.players[0];
@@ -578,6 +602,33 @@ export async function runHbp09Tests() {
     drivePending(e, (p) => p.options.find((o) => o.label?.includes('後衛敵'))?.id || p.options[0].id);
     assertEq(p0.center.cheers.length, 0, '青エール5枚アーカイブ');
     assertEq(p1.back[0].damage, 50, 'ダウン時特殊50が選んだバック敵に飛ぶ');
+  });
+
+  test('hBP09-062: 特殊50によるダウンからギフトが連鎖する (Q773)', () => {
+    const e = makeEngine(reg, { step: 'performance' });
+    const [p0, p1] = e.state.players;
+    p0.oshi = fakeCard({ name: 'ムーナ・ホシノヴァ', kind: CardKind.OSHI, life: 5 });
+    p0.center = e._createHolomem(realCard('hBP09-062'), 0);
+    p0.center.cheers = Array.from({ length: 5 }, (_, i) => cheer('青', `blue${i}`));
+    p0.back = Array.from({ length: 4 }, (_, i) =>
+      e._createHolomem(fakeCard({ name: `ID${i}`, tags: ['ID1期生'] }), 0));
+    p1.center.stack[0].hp = 100;
+    const fragile = fakeCard({ name: '連鎖でダウンする相手', hp: 50 });
+    const survivor = e._createHolomem(fakeCard({ name: '連鎖先', hp: 160 }), 1);
+    p1.back = [e._createHolomem(fragile, 1), survivor];
+    e._queuePerformancePending();
+    e.apply(e.actions().find((a) => a.kind === 'art').id);
+    let specialTargets = 0;
+    drivePending(e, (p) => {
+      if (p.request?.intent === 'specialDamage') {
+        const name = specialTargets++ === 0 ? fragile.name : survivor.stack[0].name;
+        return p.options.find((o) => o.label?.includes(name))?.id;
+      }
+      return p.options.find((o) => o.value === false)?.id;
+    });
+    assert(p1.archive.includes(fragile), '最初の特殊50で相手がダウン');
+    assertEq(survivor.damage, 50, '再発動した特殊50が残りの相手に届く');
+    assertEq(p0.center.cheers.length, 5, '素点でダウンするときに青エールを維持できる');
   });
 
   test('hBP09-068 (ヴィヴィ 1st): メイクアップ装着時 #FLOW GLOW (2タグ) サーチ', () => {
