@@ -42,6 +42,7 @@ export class OnlineSession {
     this._started = false;
     this._writtenSeq = -1; // 二重書き込み防止
     this._unsubs = [];
+    this._left = false; // leave() 済み（エンジン構築待ち中の退室で購読を始めない）
   }
 
   _status(t) { this.hooks.onStatus?.(t); }
@@ -113,13 +114,22 @@ export class OnlineSession {
       // 全員: playing になったらエンジン構築（1回だけ）→ 手ログ購読開始
       if (meta.status === 'playing' && !this._started) {
         this._started = true;
-        this.hooks.onStart?.({
-          a: meta.a, b: meta.b, deckA: meta.deckA, deckB: meta.deckB,
-          seed: meta.seed, first: typeof meta.first === 'number' ? meta.first : null,
-          myIdx: this.myIdx, myRole: this.myRole, spectator: this.myRole === 'spectator',
-        });
-        // エンジン構築後に手ログを適用開始（過去手にも遡って届く＝途中入室でも追いつく）
-        this._unsubs.push(this.room.child('moves').onChildAdded((mv) => this._onMove(mv)));
+        let started;
+        try {
+          started = this.hooks.onStart?.({
+            a: meta.a, b: meta.b, deckA: meta.deckA, deckB: meta.deckB,
+            seed: meta.seed, first: typeof meta.first === 'number' ? meta.first : null,
+            myIdx: this.myIdx, myRole: this.myRole, spectator: this.myRole === 'spectator',
+          });
+        } catch (e) { started = Promise.reject(e); }
+        // エンジン構築「完了後」に手ログを適用開始（過去手にも遡って届く＝途中入室でも追いつく）。
+        // 実UIの onStart は非同期（カード効果定義の preload 等を await してからエンジンを作る）。
+        // 完了を待たずに購読すると、既存の手が engine=null の間に届いて捨てられ、_expectedSeq だけ進んで
+        // 二度と再送されない（進行中の観戦途中入室で盤面が初期状態のまま／以後の手も不正手で同期崩壊）。
+        Promise.resolve(started).then(() => {
+          if (this._left) return; // 構築待ちの間に退室した
+          this._unsubs.push(this.room.child('moves').onChildAdded((mv) => this._onMove(mv)));
+        }, (e) => this._err('対局の開始に失敗: ' + (e?.message || e)));
       }
     }));
   }
@@ -155,6 +165,7 @@ export class OnlineSession {
 
   /** 退室。購読解除＋自分の痕跡を消す（任意）。 */
   async leave() {
+    this._left = true;
     for (const u of this._unsubs) { try { u(); } catch { /* noop */ } }
     this._unsubs = [];
     try {

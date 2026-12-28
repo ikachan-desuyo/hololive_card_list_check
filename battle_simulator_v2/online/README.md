@@ -44,4 +44,4 @@ GitHub Pages（静的ホスティング）上で、Firebase Realtime Database �
 
 ## テスト
 
-- `online/online-test.html` … Loopback（インメモリ）で host/guest/観戦の同期および相手手番での不正操作無視をヘッドレス検証（8/8 テスト、Firebase不要）。
+- `online/online-test.html` … Loopback（インメモリ）で host/guest/観戦の同期および相手手番での不正操作無視をヘッドレス検証（17/17 テスト、Firebase不要）。対局進行中の観戦途中入室（エンジン構築が非同期な実UIと同条件で、過去手の追いつき→以後の新着手の同期→決着まで一致）も含む。

@@ -146,6 +146,92 @@ export async function runOnlineSyncTest() {
   await sSpec.spectate(code, { name: '観戦' });
   check(specEngine && specEngine.state.appliedIds.join(',') === ha, '途中入室の観戦者が手ログ再適用で同一状態に追いついた');
 
+  await runMidGameSpectatorTest({ lib, registry, deckA, deckB });
+
   console.log(`\nONLINE-TEST: ${pass} passed / ${fail} failed`);
   if (fail > 0) throw new Error(`${fail} 件失敗`);
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function waitFor(fn, timeoutMs = 3000) {
+  const t0 = Date.now();
+  while (!fn()) { if (Date.now() - t0 > timeoutMs) return false; await sleep(5); }
+  return true;
+}
+
+/**
+ * 対局「進行中」に観戦者が途中入室するケース。
+ * 実UI（online-ui.js）と同じく onStart は非同期（startGame 内の registry.preload 等を待つ）で、
+ * エンジン構築前に届いた手は applyOnlineMove 同様に適用できない（engine=null）条件で検証する。
+ *   ①過去の手ログを再適用して追いつくこと ②その後の新しい手も同期し続けて決着まで一致すること
+ */
+async function runMidGameSpectatorTest({ lib, registry, deckA, deckB }) {
+  const world = 'room-midjoin';
+  const engines = {};
+  const ais = {};
+  const build = (cfg) => {
+    const e = new Engine({ decks: [lib.buildGameDeck(cfg.deckA), lib.buildGameDeck(cfg.deckB)], seed: cfg.seed, firstPlayer: cfg.first, names: ['P1', 'P2'], registry });
+    e.start();
+    return e;
+  };
+  const applyTo = (e, id) => {
+    if (!e) return false; // 実UIの applyOnlineMove と同じ: エンジン未構築なら適用できない
+    if (typeof id === 'string' && id.startsWith('__concede:')) { e.concede(Number(id.split(':')[1])); return true; }
+    try { e.apply(id); } catch (err) { console.log(`apply失敗 ${id}: ${err.message}`); }
+    return true;
+  };
+  const mk = (who) => new OnlineSession(createLoopbackNet(world), {
+    onStart: (cfg) => { engines[who] = build(cfg); ais[who] = [new HeuristicAI(0), new HeuristicAI(1)]; },
+    onMove: (seq, id) => applyTo(engines[who], id),
+  });
+  const sHost = mk('host');
+  const sGuest = mk('guest');
+  const code = await sHost.host({ name: 'ホスト', deckKey: 'FUWAMOCO', deckMap: deckA });
+  await sGuest.join(code, { name: 'ゲスト', deckKey: 'ござる', deckMap: deckB });
+  const sessByIdx = { 0: sHost, 1: sGuest };
+
+  const step = async () => {
+    const st = engines.host.state;
+    if (st.phase === 'ended' || !st.pending) return false;
+    const ridx = responsibleIdx(st);
+    const pd = st.pending;
+    let id;
+    if (pd.type === 'stepPause' || pd.player == null) id = autoId(pd);
+    else {
+      const e = ridx === 0 ? engines.host : engines.guest;
+      try { id = ais[ridx === 0 ? 'host' : 'guest'][ridx].choose(e); } catch { id = autoId(pd); }
+    }
+    if (id == null) return false;
+    await sessByIdx[ridx].writeMove(id);
+    return true;
+  };
+
+  // 対局を途中（60手）まで進める
+  let n = 0;
+  while (n < 60 && await step()) n++;
+  check(engines.host.state.phase !== 'ended' && n === 60, `対局進行中（${n}手適用済み・未決着）で観戦者を入室させる`);
+
+  // 観戦者: onStart は非同期（実UIの startGame と同じく await 後にエンジンが出来る）
+  let spec = null;
+  let dropped = 0;
+  const sSpec = new OnlineSession(createLoopbackNet(world), {
+    onStart: async (cfg) => { await sleep(30); spec = build(cfg); },
+    onMove: (seq, id) => { if (!applyTo(spec, id)) dropped++; },
+  });
+  const specJoin = sSpec.spectate(code, { name: '観戦' });
+  // エンジン構築待ちの最中にも対戦者が手を進める（追いつき中の新着手）
+  for (let i = 0; i < 5 && await step(); i++) n++;
+  await specJoin;
+  await waitFor(() => spec && spec.state.appliedIds.length === engines.host.state.appliedIds.length);
+  check(dropped === 0, `エンジン構築前に届いた手を取りこぼさない（取りこぼし ${dropped}手）`);
+  check(!!spec && spec.state.appliedIds.join(',') === engines.host.state.appliedIds.join(','),
+    `進行中の途中入室で過去の手ログに追いついた（観戦 ${spec?.state.appliedIds.length ?? 0}手 / host ${engines.host.state.appliedIds.length}手）`);
+
+  // 以後の新しい手も同期し続け、決着まで一致する
+  let applies = 0;
+  while (applies < 8000 && await step()) applies++;
+  check(engines.host.state.phase === 'ended', `観戦者入室後も対局が決着まで進んだ（追加 ${applies}手）`);
+  check(!!spec && spec.state.appliedIds.join(',') === engines.host.state.appliedIds.join(',')
+    && spec.state.winner === engines.host.state.winner, '観戦者が入室後の新しい手も同期し続け、最終状態・勝者が一致');
+  await sSpec.leave();
 }
