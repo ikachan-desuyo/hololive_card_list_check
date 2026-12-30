@@ -1454,6 +1454,26 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 }
 #settings-button:hover { border-color: var(--accent); color: #fff; }
 
+#replay-advance {
+  position: absolute;
+  top: 10px;
+  right: 380px;
+  height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  color: #fff;
+  background: linear-gradient(135deg, #2a4a8f, #4a3a9f);
+  font-weight: bold;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* 先攻後攻・引き直し・効果の選択を表示中も、観戦操作を使えるようにする。 */
+.is-replay #replay-advance,
+.is-replay:has(#pregame-modal.active, #choice-modal.active) #settings-button { z-index: 106; }
+.is-replay:has(#pregame-modal.active, #choice-modal.active) #settings-panel { z-index: 107; }
+
 /* 1手戻す（設定ボタンの左隣）。手動プレイ専用なので JS が表示/非表示を制御する */
 #undo-button {
   position: absolute;
@@ -2574,7 +2594,8 @@ body.choice-bar-open #turn-rights-hud {
     width: 20px;
     height: 28px;
   }
-  #mobile-advance {
+  #mobile-advance,
+  #replay-advance {
     position: absolute;
     top: 50px;
     right: 8px;
@@ -2614,6 +2635,7 @@ body.choice-bar-open #turn-rights-hud {
   }
   #choice-bar span { flex: 1 1 auto; min-width: 0; }
   #choice-bar button { min-height: 34px; padding: 4px 10px; }
+  .is-replay:has(#replay-advance:not([hidden])) #choice-bar { right: 104px; }
 
   /* 設定パネルは画面幅に収める */
   #settings-panel {
@@ -2888,7 +2910,8 @@ body.choice-bar-open #turn-rights-hud {
     padding: 0 8px;
     font-size: 11px;
   }
-  #mobile-advance {
+  #mobile-advance,
+  #replay-advance {
     top: 4px;
     right: 80px;
     height: 32px;
@@ -2911,6 +2934,7 @@ body.choice-bar-open #turn-rights-hud {
     flex: 0 1 18px;
   }
   #choice-bar { top: 40px; left: 8px; right: 8px; min-height: 36px; }
+  .is-replay:has(#replay-advance:not([hidden])) #choice-bar { right: 8px; }
   #update-banner { top: 42px; bottom: auto; }
   #effect-cutin-lane,
   #game-screen #effect-cutin-lane { top: 42px; left: 8px; width: min(210px, 34vw); }

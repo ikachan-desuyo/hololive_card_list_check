@@ -52,7 +52,7 @@ let currentDeckKeys = null; // 直近の [key1, key2]（デッキ名・表示用
 let showAllActions = false;
 let resumingStart = false; // リロード後の自動再開中はビルド更新チェックを行わない
 
-let replayTimer = null; // 再生中のタイマー（中断用）
+let replay = null;
 let isReplaying = false; // 観戦再生中か（設定UIの出し分けに使う）
 let boardViewIdx = 0; // 盤面で「手前(下=side-player)」に描くプレイヤー番号。オンラインP2は1（自分の盤面を手前に）。
 let selectedClickSrc = null; // 左クリック行動メニューで選択中のカード src（移動先ハイライト用）
@@ -101,7 +101,7 @@ const fx = createFxController({
 });
 
 const dnd = createDnDController({
-  getEngine: () => engine,
+  getEngine: () => isReplaying ? null : engine,
   onChoose: (x, y, opts) => showChooser(x, y, opts, '', (id) => engine?.apply(id), {
     onHover: (opt) => highlightActionOption(opt),
     onLeave: () => clearActionLinks(),
@@ -160,6 +160,7 @@ function clearClickSelection() {
 
 /** 指定 src で現在実行可能な選択肢を抽出（人間手番のみ） */
 function executableOptionsForSrc(src, extraMeta = null) {
+  if (isReplaying) return [];
   const s = engine?.state;
   const pending = s?.pending;
   if (!pending || pending.player == null) return [];
@@ -421,6 +422,8 @@ async function startGame(opts = {}) {
       .filter(Boolean);
     await registry.preload(numbers, lib);
     clearDriveTimers();
+    replay?.stop();
+    replay = null;
     engine = new Engine({
       decks: [deck1, deck2],
       seed,
@@ -452,6 +455,7 @@ async function startGame(opts = {}) {
     for (let i = 0; i < 2; i++) {
       engine.state.detailLogs.push(`[プレイヤー${i + 1}] = ${describePlayerMode(i)}`);
     }
+    return engine;
   } catch (e) {
     errBox.textContent = e.message;
   }
@@ -472,7 +476,7 @@ function sideElFor(playerIdx) {
 }
 
 // 再生スピード（1手の間隔）。進行速度設定(stepSpeed)に連動させる＝再生中は「進行速度」が再生スピードとして効く。
-const REPLAY_DELAYS = { fast: 350, normal: 1100, slow: 2200, manual: 1100 };
+const REPLAY_DELAYS = { fast: 350, normal: 1100, slow: 2200 };
 function replayDelayMs() { return REPLAY_DELAYS[getSettings().stepSpeed] ?? 1100; }
 
 /**
@@ -483,6 +487,8 @@ function replayDelayMs() { return REPLAY_DELAYS[getSettings().stepSpeed] ?? 1100
  */
 function updateModeUI() {
   const mode = online.isOnline ? 'online' : isReplaying ? 'replay' : 'solo';
+  document.getElementById('game-screen').classList.toggle('is-replay', isReplaying);
+  document.getElementById('replay-advance').hidden = true;
   const setSec = (id, show) => { const sec = document.getElementById(id)?.closest('.settings-section'); if (sec) sec.style.display = show ? '' : 'none'; };
   const setBtn = (id, show) => { const b = document.getElementById(id); if (b) b.style.display = show ? '' : 'none'; };
   // セクション可視性
@@ -502,6 +508,8 @@ function updateModeUI() {
   // 進行速度ラベル
   const label = document.getElementById('pause-speed-buttons')?.closest('.settings-section')?.querySelector('.settings-label');
   if (label) label.textContent = mode === 'replay' ? '再生速度（観戦）' : '進行速度（CPUの指す速さ・ステップ送り）';
+  document.getElementById('play-speed-note').hidden = isReplaying;
+  document.getElementById('replay-speed-note').hidden = !isReplaying;
 }
 
 // ============ リプレイ（観戦再生） ============
@@ -513,13 +521,12 @@ function updateModeUI() {
  *       現在選択中のデッキや、登録されていないデッキに影響されず、必ず記録どおりのデッキで再生する。
  */
 async function startReplay({ a, b, deckA, deckB, seed, first, applied, delay = undefined }) {
-  if (replayTimer) { clearTimeout(replayTimer); replayTimer = null; }
   if (pauseTimer) { clearTimeout(pauseTimer); pauseTimer = null; } // ステップ自動送りの予約を解除（競合防止）
   aiOverride = [false, false]; // 再生中はAIを動かさない（記録列だけ適用）
   aiAgents[0] = aiAgents[1] = null;
   const seq = Array.isArray(applied) ? applied : String(applied || '').split(',').map((x) => x.trim()).filter(Boolean);
   const hasFirstChoice = seq[0] === 'first_0' || seq[0] === 'first_1' || seq[0] === 'random';
-  await startGame({
+  const game = await startGame({
     map1: deckA || undefined, // 自己完結データ（最優先）
     map2: deckB || undefined,
     key1: a, key2: b,          // 無い時のフォールバック＋表示名
@@ -528,47 +535,70 @@ async function startReplay({ a, b, deckA, deckB, seed, first, applied, delay = u
     first: hasFirstChoice ? null : (first != null ? Number(first) : 0),
     isReplay: true,
   });
-  if (!engine || engine.state.phase === 'ended' || !engine.state.pending) {
+  if (!game || game !== engine || game.state.phase === 'ended' || !game.state.pending) {
     // デッキ解決に失敗（登録外＆自己完結データ無し等）。startGame が setup-error に理由を表示済み。
     console.warn('リプレイ再生: 対局を開始できませんでした');
     return;
   }
   let idx = 0;
-  // 1手の間隔: URL等で明示指定(delay)があればそれ、無ければ「進行速度」設定に連動（再生中に変更が即効く）。
-  const stepDelay = () => (delay != null ? delay : replayDelayMs());
+  let timer = null;
+  let fixedDelay = 900;
+  const canAdvance = () => game === engine && game.state.phase !== 'ended' && !!game.state.pending && idx < seq.length;
+  const stop = () => {
+    clearTimeout(timer);
+    timer = null;
+  };
+  const syncSpeed = () => {
+    const manual = getSettings().stepSpeed === 'manual';
+    const hasNext = canAdvance();
+    const button = document.getElementById('replay-advance');
+    const hidden = !manual || !hasNext;
+    if (button.hidden !== hidden) {
+      button.hidden = hidden;
+      updateBoardScale();
+    }
+    if (manual || !hasNext) {
+      stop();
+    } else if (timer === null) {
+      timer = setTimeout(() => {
+        timer = null;
+        if (getSettings().stepSpeed === 'manual') syncSpeed();
+        else advance();
+      }, fixedDelay ?? delay ?? replayDelayMs());
+    }
+  };
   const applyOne = () => {
-    const pd = engine.state.pending;
+    const pd = game.state.pending;
     const id = seq[idx++];
     const valid = pd.options.some((o) => o.id === id)
       || (pd.type === 'chooseFirstPlayer' && id === 'random')
       || (pd.multiSelect && id === 'confirm');
-    try { engine.apply(valid ? id : pd.options[0].id); }
+    try { game.apply(valid ? id : pd.options[0].id); }
     catch (e) { console.warn('観戦再生: 適用失敗', id, e.message); }
     if (!valid) console.warn('観戦再生: 記録とズレ', id, '→ 自動', pd.options[0]?.id);
   };
-  const drive = () => {
-    replayTimer = null;
-    if (!engine || engine.state.phase === 'ended' || idx >= seq.length) { console.log('▶ 観戦再生 終了'); return; }
-    let pd = engine.state.pending;
-    if (!pd) return;
+  const advance = () => {
+    if (!canAdvance()) return;
+    const pd = game.state.pending;
     // 複数選択(chooseCards)は「トグル列＋確定」を1ステップで一気に適用する。
     // 1枚ずつ遅延を挟むとモーダルが毎回再描画され、選択枚数表示がチラついて「1→2→1のループ」に見えるため。
     if (pd.multiSelect) {
       let guard = 0;
-      while (pd && pd.multiSelect && idx < seq.length && guard++ < 200) {
+      while (game.state.pending === pd && canAdvance() && guard++ < 200) {
         const wasConfirm = seq[idx] === 'confirm';
         applyOne();
-        pd = engine.state.pending;
         if (wasConfirm) break; // 確定で複数選択は終了
       }
-      replayTimer = setTimeout(drive, stepDelay());
-      return;
+      fixedDelay = null;
+    } else {
+      fixedDelay = pd.type === 'stepPause' || pd.options.length === 1 ? 220 : null;
+      applyOne();
     }
-    const trivial = pd.type === 'stepPause' || pd.options.length === 1;
-    applyOne();
-    replayTimer = setTimeout(drive, trivial ? 220 : stepDelay());
+    syncSpeed();
+    if (!canAdvance()) console.log('▶ 観戦再生 終了');
   };
-  replayTimer = setTimeout(drive, 900);
+  replay = { advance, stop, syncSpeed };
+  syncSpeed();
   console.log('▶ 観戦再生モード開始（記録手数=' + seq.length + '）');
 }
 
@@ -765,6 +795,7 @@ function setupReplayUI() {
 
 /** メインステップ中に発動可能な推しスキルのアクション一覧 */
 function oshiSkillActions(sideIdx) {
+  if (isReplaying) return [];
   const s = engine?.state;
   if (!s?.pending || s.pending.type !== 'main' || s.pending.player !== sideIdx) return [];
   if (aiEnabled(sideIdx)) return [];
@@ -1340,10 +1371,10 @@ function renderEffectChoiceModal(s) {
       const el = document.querySelector(`[data-drop="${s.pending.player}:mem:${opt.pos.zone}:${opt.pos.index}"]`);
       if (el) {
         el.classList.add('choice-target');
-        el.dataset.choiceId = opt.id;
+        if (!isReplaying) el.dataset.choiceId = opt.id;
         const pill = document.createElement('span');
         pill.className = 'choice-pill';
-        pill.textContent = '▼ 選択';
+        pill.textContent = isReplaying ? '▼ 候補' : '▼ 選択';
         el.appendChild(pill);
       }
     }
@@ -1358,7 +1389,7 @@ function renderEffectChoiceModal(s) {
     const label = document.createElement('span');
     const cheerName = s.pending.cheer?.name || 'エール';
     const src = s.pending.type === 'attachLifeCheer' ? 'ライフの ' : '';
-    label.textContent = `${src}${cheerName} を送るホロメンを選択`;
+    label.textContent = isReplaying ? `${src}${cheerName} の送り先候補` : `${src}${cheerName} を送るホロメンを選択`;
     bar.appendChild(label);
     bar.classList.add('active');
     return;
@@ -1394,10 +1425,10 @@ function renderEffectChoiceModal(s) {
       const el = document.querySelector(`[data-drop="${sideIdx}:mem:${opt.pos.zone}:${opt.pos.index}"]`);
       if (el) {
         el.classList.add('choice-target');
-        el.dataset.choiceId = opt.id;
+        if (!isReplaying) el.dataset.choiceId = opt.id;
         const pill = document.createElement('span');
         pill.className = 'choice-pill';
-        pill.textContent = '▼ 選択';
+        pill.textContent = isReplaying ? '▼ 候補' : '▼ 選択';
         el.appendChild(pill);
       }
     }
@@ -1417,6 +1448,7 @@ function renderEffectChoiceModal(s) {
     for (const opt of skipOptions) {
       const btn = document.createElement('button');
       btn.textContent = opt.label;
+      btn.disabled = isReplaying;
       btn.addEventListener('click', () => engine.apply(opt.id));
       bar.appendChild(btn);
     }
@@ -1523,11 +1555,11 @@ function renderEffectChoiceModal(s) {
     confirmBtn.textContent = ms.allowEmpty && ms.selected.length === 0
       ? `✔ 確定（選ばない）`
       : `✔ 確定 (${ms.selected.length})`;
-    confirmBtn.disabled = !okCount;
+    confirmBtn.disabled = isReplaying || !okCount;
     confirmBtn.addEventListener('click', () => engine.apply('confirm'));
   } else {
     confirmBtn.textContent = '✔ 確定';
-    confirmBtn.disabled = selectedChoiceId == null;
+    confirmBtn.disabled = isReplaying || selectedChoiceId == null;
     confirmBtn.addEventListener('click', () => {
       if (selectedChoiceId != null) engine.apply(selectedChoiceId);
     });
@@ -1583,6 +1615,7 @@ function renderEffectChoiceModal(s) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'choice-order-option';
+      btn.disabled = isReplaying;
       if (cardObj) wireCardPreviewAndInspect(btn, cardObj, '誘発能力の発生源');
       const numEl = document.createElement('span');
       numEl.className = 'order-idx';
@@ -1621,7 +1654,7 @@ function renderEffectChoiceModal(s) {
         const distinctBlocked = !!(msUsedKeys && !selected && candKey !== null && candKey !== undefined && msUsedKeys.has(candKey));
         const maxBlocked = !!(ms && !selected && ms.selected.length >= ms.max);
         const c = document.createElement('div');
-        c.className = 'archive-grid-card selectable'
+        c.className = (isReplaying ? 'archive-grid-card display-only' : 'archive-grid-card selectable')
           + (selected ? ' selected' : '')
           + (distinctBlocked ? ' is-distinct-blocked' : '')
           + (maxBlocked ? ' is-max-blocked' : '');
@@ -1632,28 +1665,31 @@ function renderEffectChoiceModal(s) {
         c.innerHTML = `<div class="choice-card-img-wrap"><img src="${opt.card.imageUrl || ''}" alt="${escapeText(opt.card.name)}" loading="lazy">${orderBadge}</div>${buildCardMiniBadgesHtml(opt.card)}<div class="archive-card-name">${escapeText(opt.card.name)}</div>`;
         if (distinctBlocked) c.title = '同じ条件のカードは選択できません';
         wireCardPreviewAndInspect(c, opt.card, '選択候補');
-        c.addEventListener('click', () => {
-          if (ms) {
-            if (distinctBlocked || maxBlocked) return;
-            engine.apply(opt.id); // トグル（エンジンが選択状態を保持→再描画）
-          } else {
-            selectedChoiceId = opt.id;
-            for (const el of grid.querySelectorAll('.selected')) el.classList.remove('selected');
-            c.classList.add('selected');
-            confirmBtn.disabled = false;
-          }
-        });
-        if (!ms) {
-          c.addEventListener('dblclick', (ev) => {
-            ev.preventDefault();
-            hidePreview();
-            engine.apply(opt.id);
+        if (!isReplaying) {
+          c.addEventListener('click', () => {
+            if (ms) {
+              if (distinctBlocked || maxBlocked) return;
+              engine.apply(opt.id); // トグル（エンジンが選択状態を保持→再描画）
+            } else {
+              selectedChoiceId = opt.id;
+              for (const el of grid.querySelectorAll('.selected')) el.classList.remove('selected');
+              c.classList.add('selected');
+              confirmBtn.disabled = false;
+            }
           });
+          if (!ms) {
+            c.addEventListener('dblclick', (ev) => {
+              ev.preventDefault();
+              hidePreview();
+              engine.apply(opt.id);
+            });
+          }
         }
         grid.appendChild(c);
       } else {
         const btn = document.createElement('button');
         btn.textContent = opt.label;
+        btn.disabled = isReplaying;
         if (isConfirmModal) {
           const isYes = opt.id === 'yes' || /^(発動する|はい|使う|行う|する|OK)/.test(opt.label || '');
           const isNo = opt.id === 'no' || /^(発動しない|いいえ|使わない|やめる|しない|スキップ)/.test(opt.label || '');
@@ -1665,7 +1701,7 @@ function renderEffectChoiceModal(s) {
       }
     }
   }
-  if (ms && ms.selected.length > 0) {
+  if (!isReplaying && ms && ms.selected.length > 0) {
     const clearBtn = document.createElement('button');
     clearBtn.type = 'button';
     clearBtn.className = 'choice-btn-secondary';
@@ -1759,7 +1795,7 @@ function renderMobileControls(s) {
 
   const advBtn = document.getElementById('mobile-advance');
   if (advBtn) {
-    const adv = primaryAdvanceOption(s);
+    const adv = isReplaying ? null : primaryAdvanceOption(s);
     advBtn.hidden = !adv;
     if (adv) { advBtn.textContent = adv.label; advBtn.dataset.applyId = adv.id; }
     else { advBtn.dataset.applyId = ''; }
@@ -1767,7 +1803,7 @@ function renderMobileControls(s) {
 
   const toggle = document.getElementById('panel-toggle-button');
   if (toggle) {
-    const hasActions = !!(s.pending
+    const hasActions = !!(!isReplaying && s.pending
       && s.pending.type !== 'stepPause' && s.pending.type !== 'effectChoice'
       && s.pending.type !== 'chooseFirstPlayer' && s.pending.type !== 'redraw'
       && (s.pending.player == null || !aiEnabled(s.pending.player))
@@ -1819,7 +1855,10 @@ function renderPregameModal(s) {
       modal.classList.add('active');
       return;
     }
-    if (online.isOnline) {
+    if (isReplaying) {
+      title.textContent = '🎲 先攻・後攻の選択';
+      body.textContent = `抽選の結果、${chooserName} が選択権を獲得しました。`;
+    } else if (online.isOnline) {
       title.textContent = '🎲 抽選に勝ちました！先攻・後攻を選んでください';
       body.innerHTML = '<div class="pregame-note">あなたが先攻・後攻の選択権を獲得しました。どちらで始めるか選んでください。</div>';
     } else if (isSelf) {
@@ -1829,7 +1868,7 @@ function renderPregameModal(s) {
       title.textContent = `🎲 抽選の結果、${chooserName} が先攻・後攻を選べます！`;
       body.innerHTML = `<div class="pregame-note">${escapeText(chooserName)} が選択権を獲得しました。どちらで始めるか選んでください。<br><span class="pregame-subnote">※【先攻】を選ぶと ${escapeText(chooserName)} 先攻、【後攻】を選ぶと ${escapeText(otherName)} 先攻で開始します</span></div>`;
     }
-    for (const opt of pending.options) {
+    for (const opt of isReplaying ? [] : pending.options) {
       const btn = document.createElement('button');
       const isFirstChoice = opt.role === 'first' || (chooser != null && opt.value === chooser);
       btn.className = 'pregame-btn' + (isFirstChoice ? ' primary' : '');
@@ -1845,7 +1884,8 @@ function renderPregameModal(s) {
       ? '※ カードをタップ／長押しで詳細確認'
       : '※ カードにカーソルを合わせると拡大プレビュー、右クリックで詳細確認';
     title.textContent = `🃏 ${p.name}：最初の手札（${p.hand.length}枚）`;
-    body.innerHTML = `<div class="pregame-note">この手札で対戦を始めますか？「引き直す」を選ぶと、手札を全てデッキに戻してシャッフルし、引き直します（このターンに1回だけ）。<br><span class="pregame-subnote">${hintTxt}</span></div>`;
+    const redrawPrompt = isReplaying ? '' : 'この手札で対戦を始めますか？「引き直す」を選ぶと、手札を全てデッキに戻してシャッフルし、引き直します（このターンに1回だけ）。<br>';
+    body.innerHTML = `<div class="pregame-note">${redrawPrompt}<span class="pregame-subnote">${hintTxt}</span></div>`;
     const hand = document.createElement('div');
     hand.className = 'pregame-hand';
     for (const c of p.hand) {
@@ -1880,7 +1920,7 @@ function renderPregameModal(s) {
       hand.appendChild(wrap);
     }
     body.appendChild(hand);
-    for (const opt of pending.options) {
+    for (const opt of isReplaying ? [] : pending.options) {
       const btn = document.createElement('button');
       btn.className = 'pregame-btn' + (opt.id === 'no' ? ' primary' : '');
       btn.textContent = opt.label;
@@ -1983,7 +2023,7 @@ function pendingHint(pending) {
 function renderActions(s) {
   const box = document.getElementById('actions');
   box.innerHTML = '';
-  if (!s.pending) return;
+  if (isReplaying || !s.pending) return;
   // オンライン: 自分の決定でない局面では操作を出さず待機表示（観戦者は常に操作不可）。
   // ※安全のためエンジンのapplyも非責任者のクリックを無視するが、UI上も明示する。
   if (online.isOnline && (online.isSpectator || online.responsibleIdx(s) !== online.myIdx)) {
@@ -2404,6 +2444,7 @@ function setupSettingsPanel() {
     if (!speed) return;
     saveSettings({ stepSpeed: speed });
     refreshSettingsUI();
+    replay?.syncSpeed();
   });
 
   // 任意効果の発動確認（確認する / 自動で発動）
@@ -2596,10 +2637,10 @@ function updateBoardScale() {
     if (isActive) {
       let measuredTop = 0;
       const topIds = document.body.classList.contains('choice-bar-open')
-        ? ['mobile-status', 'home-button', 'settings-button', 'choice-bar']
+        ? ['mobile-status', 'home-button', 'settings-button', 'choice-bar', 'replay-advance']
         : (isLand
-          ? ['mobile-status', 'turn-rights-hud', 'home-button', 'settings-button', 'panel-toggle-button', 'mobile-advance', 'undo-button', 'opp-hand']
-          : ['mobile-status', 'turn-rights-hud', 'home-button', 'settings-button', 'panel-toggle-button', 'opp-hand', 'undo-button', 'mobile-advance']);
+          ? ['mobile-status', 'turn-rights-hud', 'home-button', 'settings-button', 'panel-toggle-button', 'mobile-advance', 'replay-advance', 'undo-button', 'opp-hand']
+          : ['mobile-status', 'turn-rights-hud', 'home-button', 'settings-button', 'panel-toggle-button', 'opp-hand', 'undo-button', 'mobile-advance', 'replay-advance']);
       for (const id of topIds) {
         const el = document.getElementById(id);
         if (!el) continue;
@@ -2932,6 +2973,9 @@ async function main() {
   });
   document.getElementById('undo-button').addEventListener('click', () => {
     if (!undoOneMove()) console.log('↩ これ以上は戻せません');
+  });
+  document.getElementById('replay-advance').addEventListener('click', () => {
+    if (getSettings().stepSpeed === 'manual') replay?.advance();
   });
   setupSettingsPanel();
   setupMobileControls();

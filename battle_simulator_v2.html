@@ -125,6 +125,7 @@
 
       <!-- 設定ボタン（フィールド右上）と設定パネル -->
       <button id="settings-button" title="設定">⚙</button>
+      <button id="replay-advance" type="button" title="リプレイを1手進める" hidden>▶ 次へ</button>
       <div id="settings-panel">
         <div class="settings-title">設定</div>
         <div class="settings-section">
@@ -162,7 +163,8 @@
             <button data-speed="slow">ゆっくり</button>
             <button data-speed="manual">手動</button>
           </div>
-          <div class="settings-note">速い/普通/ゆっくり＝CPUが指す速さとステップ境界の自動送りが連動。手動＝ステップ境界は▶で手動送り（CPU自身は自動で進みます）。</div>
+          <div class="settings-note" id="play-speed-note">速い/普通/ゆっくり＝CPUが指す速さとステップ境界の自動送りが連動。手動＝ステップ境界は▶で手動送り（CPU自身は自動で進みます）。</div>
+          <div class="settings-note" id="replay-speed-note" hidden>手動では「▶ 次へ」を押すたびに、記録を1手ずつ再生します。</div>
         </div>
         <div class="settings-section">
           <div class="settings-label">任意効果の発動確認</div>
